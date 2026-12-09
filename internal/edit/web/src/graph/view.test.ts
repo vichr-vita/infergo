@@ -64,17 +64,18 @@ test('fit centres the whole graph in the room the controls leave, never past Act
   assert.deepEqual(inset, { x: 80 + (604 - 200) / 2, y: 250, k: 1 });
 });
 
-test('the first view fits when names stay readable, else starts at the left edge at the readable zoom', () => {
+test('the first view fits when names stay readable, else starts at the left end at Actual size', () => {
   const insets = { top: 24, right: 24, bottom: 24, left: 88 };
   const small = { x: 0, y: 0, width: 1000, height: 600 };
   assert.deepEqual(firstView(small, 1440, 856, insets), fitTransform(small, 1440, 856, insets));
-  const wide = { x: -50, y: 10, width: 3000, height: 800 };
+  // Fits at 0.6 or more: still Fit, below Actual size.
+  const medium = { x: 0, y: 0, width: 2000, height: 400 };
+  assert.equal(firstView(medium, 1440, 856, insets).k, (1440 - 88 - 24) / 2000);
+  assert.ok(readableZoom <= (1440 - 88 - 24) / 2000);
+  const wide = { x: -50, y: 10, width: 6000, height: 800 };
   const view = firstView(wide, 1440, 856, insets);
-  assert.equal(view.k, readableZoom);
-  // The left edge of the drawing sits at the inset, and the drawing is centred vertically.
-  assert.equal(view.x + wide.x * view.k, 88);
-  assert.equal(view.y + (wide.y + wide.height / 2) * view.k, 24 + (856 - 48) / 2);
-  // Too tall to fit: its top shows.
-  const tall = { x: 0, y: 0, width: 3000, height: 3000 };
-  assert.equal(firstView(tall, 1440, 856, insets).y, 24);
+  assert.equal(view.k, 1);
+  // The left end of the drawing sits at the inset, and its vertical middle at the middle of the room.
+  assert.equal(view.x + wide.x, 88);
+  assert.equal(view.y + wide.y + wide.height / 2, 24 + (856 - 48) / 2);
 });

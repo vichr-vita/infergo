@@ -38,24 +38,21 @@ export function fitTransform(bounds: Rect, width: number, height: number, insets
   };
 }
 
-/** Node names are 12 px; below this zoom they fall under 9 px on screen and stop being readable. */
-export const readableZoom = 0.75;
+/** Below this zoom 12 px names fall under 7 px on screen: a first view that would need it shows Actual size instead. */
+export const readableZoom = 0.6;
 
 /**
- * The first view of a graph: Fit when the whole graph fits at a readable zoom.
- * Otherwise the readable zoom with the graph's left edge (where inputs start)
- * at the left inset, centred vertically when it fits and showing its top
- * otherwise.
+ * The first view of a graph, also shown after Organize and its Undo: Fit
+ * (never above Actual size) when the whole graph fits at a readable zoom.
+ * Otherwise Actual size at the graph's left end, where inputs start, with the
+ * graph's vertical middle at the middle of the room the insets leave.
  */
 export function firstView(bounds: Rect, width: number, height: number, insets: Insets = noInsets): Transform {
   const fit = fitTransform(bounds, width, height, insets);
   if (fit.k >= readableZoom - 1e-6) return fit;
-  const k = readableZoom;
-  const roomHeight = height - insets.top - insets.bottom;
-  const y = bounds.height * k <= roomHeight
-    ? insets.top + (roomHeight - bounds.height * k) / 2 - bounds.y * k
-    : insets.top - bounds.y * k;
-  return { x: insets.left - bounds.x * k, y, k };
+  const middle = insets.top + (height - insets.top - insets.bottom) / 2;
+  // Whole pixels at Actual size keep text crisp.
+  return { x: Math.round(insets.left - bounds.x), y: Math.round(middle - (bounds.y + bounds.height / 2)), k: 1 };
 }
 
 /**
