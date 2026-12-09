@@ -6,6 +6,7 @@ See viewer/LICENSE-Inferrum.txt. The generated viewer bundle also retains the
 license notices for its third-party layout dependencies.
 
 The editor page that infergen edit serves is a bundle that retains the license
-notices of its third-party dependencies, namely the CodeMirror and Lezer
-packages and their helpers, and Dagre with its graph library. The notices are
-in the header of internal/edit/web/editor.js.
+notices of its third-party dependencies, namely Dagre with its graph library
+and the Lucide icons. The notices are in the header of
+internal/edit/web/editor.js. The page's colour tokens are adapted from T3 Code
+(github.com/pingdotgg/t3code) under the MIT License.

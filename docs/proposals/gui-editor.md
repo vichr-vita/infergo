@@ -4,6 +4,12 @@ Status: proposal, 23 November 2026. Nothing described here is built. A separate
 effort will build a prototype from this document, so the last third is a work
 plan with file ownership and acceptance criteria.
 
+Superseded in part, 9 December 2026: [gui-overhaul.md](gui-overhaul.md) replaced
+the page this document describes. The code pane, the `replace_source`
+operation, and CodeMirror are gone: rule bodies are edited only in the code
+editor that the Edit button opens. The server, the operations, and undo still
+follow this document.
+
 Claims are labelled measured, inferred, or guess. Measurements were taken on one
 machine with 8 cores and Go 1.27.3, against `ruleset/bonus` (26 rules).
 
