@@ -15,64 +15,75 @@ export type Size = { width: number; height: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 
 /** The fonts nodes draw their text in. graph.css uses the same sizes. */
-export type Font = 'rule' | 'fact' | 'type';
+export type Font = 'rule' | 'fact' | 'badge';
 export type Measure = (text: string, font: Font) => number;
 
 /**
  * Node geometry in canvas units (CSS pixels at zoom 1), from DESIGN.md, "The
- * canvas". graph.css draws the same paddings; change both together.
+ * canvas". Every horizontal part graph.css draws is counted here, borders
+ * included; change both together. A node one pixel too narrow ellipsizes its
+ * name, so a pixel of slack absorbs canvas text measurement rounding.
  */
 export const metrics = {
   rule: {
-    height: 36, minWidth: 160, maxWidth: 280,
-    /** Left padding, the 20 px icon tile, and the gap after it. */
-    lead: 8 + 20 + 8,
-    /** Room kept at the right for the Edit button (24 px) and padding. */
-    trail: 8 + 24 + 6,
+    height: 36, minWidth: 120, maxWidth: 320,
+    /** Border, left padding, the 20 px icon tile, and the gap after it. */
+    lead: 1 + 8 + 20 + 8,
+    /** Gap, the 24 px Edit button, right padding, and border. */
+    trail: 8 + 24 + 5 + 1,
   },
   fact: {
-    height: 26, minWidth: 96, maxWidth: 280,
-    /** Left padding, the 14 px kind icon, and the gap after it. */
-    lead: 8 + 14 + 6,
-    /** Gap between name and type. */
-    gap: 6,
-    trail: 12,
+    height: 26, minWidth: 72, maxWidth: 320,
+    /** Border, left padding, the 14 px kind icon, and the gap after it. */
+    lead: 1 + 8 + 14 + 6,
+    /** Right padding and border. */
+    trail: 12 + 1,
   },
-  /** A problem badge: its width per digit plus padding, and the gap before it. */
-  badge: { digit: 7, pad: 10, gap: 6 },
+  /** A problem badge: at least 18 px, 4 px padding each side, and the gap before it (the node's flex gap). */
+  badge: { minWidth: 18, pad: 8, gap: { rule: 8, fact: 6 } },
+  slack: 1,
 };
 
 /** What a node's size depends on. */
 export type NodeContent =
   | { kind: 'rule'; name: string; problems: number }
-  | { kind: 'fact'; name: string; type: string; problems: number };
+  | { kind: 'fact'; name: string; problems: number };
 
-function badgeWidth(problems: number): number {
-  if (!problems) return 0;
-  return Math.max(18, String(problems).length * metrics.badge.digit + metrics.badge.pad) + metrics.badge.gap;
+function badgeWidth(count: string, measure: Measure): number {
+  return Math.max(metrics.badge.minWidth, measure(count, 'badge') + metrics.badge.pad);
 }
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
-/** The size of a node: fixed height, width fitted to its text between the bounds, rounded up to whole pixels. */
+/**
+ * The size of a node: fixed height, width fitted to its whole name between the
+ * bounds, rounded up to whole pixels. A rule always keeps room for a badge of
+ * up to two digits beside its Edit button, so a finding appearing or the
+ * pointer arriving never changes its width. A fact makes room for a badge only
+ * while it has one.
+ */
 export function nodeSize(content: NodeContent, measure: Measure): Size {
   if (content.kind === 'rule') {
     const { height, minWidth, maxWidth, lead, trail } = metrics.rule;
-    const width = lead + measure(content.name, 'rule') + badgeWidth(content.problems) + trail;
+    const badge = badgeWidth(content.problems > 99 ? String(content.problems) : '99', measure) + metrics.badge.gap.rule;
+    const width = lead + measure(content.name, 'rule') + badge + trail + metrics.slack;
     return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
   }
-  const { height, minWidth, maxWidth, lead, gap, trail } = metrics.fact;
-  const width = lead + measure(content.name, 'fact') + (content.type ? gap + measure(content.type, 'type') : 0) + badgeWidth(content.problems) + trail;
+  const { height, minWidth, maxWidth, lead, trail } = metrics.fact;
+  const badge = content.problems ? badgeWidth(String(content.problems), measure) + metrics.badge.gap.fact : 0;
+  const width = lead + measure(content.name, 'fact') + badge + trail + metrics.slack;
   return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
 }
 
-/** Spacing of Organize and of placing a new node beside its neighbours. */
+/** Spacing of Organize and of placing a new node beside its neighbours, in canvas units. */
 export const spacing = {
-  /** Horizontal gap between ranks: a rule and the facts it reads or produces. */
-  rank: 48,
-  /** Vertical gap between nodes in one rank. */
-  node: 14,
-  /** Clear space kept around a placed node. */
+  /** Gap between a rule and a fact it produces: the two read as one step. */
+  produce: 24,
+  /** Gap between a fact and a rule that reads it: where one step hands over to the next. */
+  read: 56,
+  /** Vertical gap between nodes stacked in one column. */
+  node: 16,
+  /** Clear space kept around a placed node, and between nodes Organize packs side by side. */
   clearance: 12,
 };
 
@@ -95,41 +106,127 @@ export function boundsOf(rects: Iterable<Rect>): Rect | undefined {
   return Number.isFinite(x1) ? { x: x1, y: y1, width: x2 - x1, height: y2 - y1 } : undefined;
 }
 
-/** Wires of the canvas as dagre edges: rule to each fact it produces, fact to each rule that reads it. */
-function wiresOf(graph: Graph): [from: string, to: string][] {
-  return graph.edges.map(edge => edge.kind === 'produce' ? [ruleKey(edge.rule), factKey(edge.fact)] : [factKey(edge.fact), ruleKey(edge.rule)]);
+/** A wire of the canvas as a directed pair of node keys, and whether it is a produce (rule to its result). */
+type Wire = { from: string; to: string; produce: boolean };
+
+/** Wires of the canvas: rule to each fact it produces, fact to each rule that reads it. */
+function wiresOf(graph: Graph): Wire[] {
+  return graph.edges.map(edge => edge.kind === 'produce'
+    ? { from: ruleKey(edge.rule), to: factKey(edge.fact), produce: true }
+    : { from: factKey(edge.fact), to: ruleKey(edge.rule), produce: false });
 }
 
-/**
- * Lays out every node left to right with dagre: inputs at the left, each rule
- * right of what it reads, each fact right of its producer. Returns top-left
- * corners in whole canvas units, with the top-left of the drawing at (0, 0).
- * Throws when dagre returns geometry that cannot be drawn.
+/** The dagre settings Organize orders nodes with. Exported so experiments can compare settings. */
+export type Tuning = {
+  ranker: 'network-simplex' | 'tight-tree' | 'longest-path';
+  align?: 'UL' | 'UR' | 'DL' | 'DR';
+  /** Weight of a rule-to-result wire; higher keeps a result in the column right after its rule and level with it. */
+  produceWeight: number;
+};
+
+/*
+ * Organize, measured on the bonus ruleset (26 rules, 40 facts, 66 nodes) with
+ * names at 7.2 units per character, as Chromium draws 12 px monospace. Wire is
+ * the summed straight distance from each wire's start to its end. Fit is the
+ * zoom that shows everything on a 1440 x 900 window.
+ *
+ *   layout                                           box           wire     Fit
+ *   before: dagre ranks, one 48 gap, typed pills     6,727 x 479   16,028   0.20
+ *   packed, network-simplex, no align, node gap 20   6,172 x 537   22,829   0.22
+ *   packed, longest-path, no align                   6,172 x 495   19,770   0.22
+ *   packed, network-simplex, UL                      6,172 x 452   22,249   0.22
+ *   packed, network-simplex, UR                      6,172 x 614   21,033   0.22
+ *   packed, network-simplex, DL                      6,172 x 748   25,735   0.22
+ *   packed, network-simplex, DR                      6,172 x 657   19,298   0.22
+ *   packed, network-simplex, DR, node gap 16 (kept)  6,179 x 609   16,211   0.22
+ *   (tight-tree ranks this graph as network-simplex does; a produce weight of
+ *   1 or 8 changes nothing here, but 8 keeps results level with their rules
+ *   when a reader pulls the other way.)
+ *
+ * The width is the floor for a strictly left-to-right drawing: the chain from
+ * role through RoleRate, BaseBonus, ... to paymentReference is 27 nodes that
+ * must sit end to end, about 5,140 units of nodes plus 13 produce gaps and 13
+ * read gaps. Packing removes everything beyond that chain; only a narrower
+ * node or a drawing that wraps the chain could go further.
  */
-export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>): Map<string, Point> {
-  const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
-  // network-simplex (the default ranker) keeps wires short, so an input sits
-  // just before the first rule that reads it rather than all the way left.
-  // ranksep is the gap between a node's right edge and the next rank's left.
-  dagre.setGraph({ rankdir: 'LR', ranksep: spacing.rank, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
+export const tuning: Tuning = { ranker: 'network-simplex', align: 'DR', produceWeight: 8 };
+
+/**
+ * Lays out every node left to right. Dagre ranks and orders the nodes (each
+ * rule one column after what it reads, each result one column after its
+ * rule) and sets their vertical positions. Then the columns are packed: a
+ * node starts right after the nodes before it that it is wired to (24 units
+ * after its producer, 64 after a fact it reads) or that share its height band,
+ * not after the widest node of the column before. Last, a fact nothing
+ * produces (an input) moves right until it sits just before its first reader.
+ * Returns top-left corners in whole canvas units, with the top-left of the
+ * drawing at (0, 0). Throws when dagre returns geometry that cannot be drawn.
+ */
+export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, settings: Tuning = tuning): Map<string, Point> {
   const keys = nodeKeys(graph);
-  for (const key of keys) {
-    const size = sizes.get(key) ?? { width: 120, height: 30 };
-    dagre.setNode(key, { width: size.width, height: size.height });
-  }
-  for (const [from, to] of wiresOf(graph)) dagre.setEdge(from, to, {}, `${from}>${to}`);
+  const sizeOf = (key: string) => sizes.get(key) ?? { width: 120, height: 30 };
+  const wires = wiresOf(graph);
+  const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
+  dagre.setGraph({ rankdir: 'LR', ranker: settings.ranker, align: settings.align, ranksep: spacing.read, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
+  for (const key of keys) dagre.setNode(key, { ...sizeOf(key) });
+  for (const wire of wires) dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.produce ? settings.produceWeight : 1 }, `${wire.from}>${wire.to}`);
   dagreLayout(dagre);
-  const placed = new Map<string, Point>();
+
+  // Dagre puts every node of a rank on one vertical line, so the line is the rank.
+  type Box = { key: string; rank: number; x: number; y: number; width: number; height: number };
+  const boxes = new Map<string, Box>();
+  const lines: number[] = [];
   for (const key of keys) {
     const node = dagre.node(key);
-    const size = sizes.get(key) ?? { width: 120, height: 30 };
     const x = node?.x, y = node?.y;
     if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`Invalid node geometry: ${key}`);
-    placed.set(key, { x: x - size.width / 2, y: y - size.height / 2 });
+    const { width, height } = sizeOf(key);
+    boxes.set(key, { key, rank: Math.round(x), x: 0, y: y - height / 2, width, height });
+    lines.push(Math.round(x));
   }
-  const bounds = boundsOf([...placed].map(([key, at]) => rectAt(at, sizes.get(key) ?? { width: 0, height: 0 })));
-  const origin = bounds ?? { x: 0, y: 0 };
-  for (const [key, at] of placed) placed.set(key, { x: Math.round(at.x - origin.x), y: Math.round(at.y - origin.y) });
+  const ranks = [...new Set(lines)].sort((a, b) => a - b);
+  for (const box of boxes.values()) box.rank = ranks.indexOf(box.rank);
+
+  const before = new Map<string, Wire[]>(), after = new Map<string, Wire[]>();
+  for (const wire of wires) {
+    if (!boxes.has(wire.from) || !boxes.has(wire.to)) continue;
+    before.set(wire.to, [...before.get(wire.to) ?? [], wire]);
+    after.set(wire.from, [...after.get(wire.from) ?? [], wire]);
+  }
+  const gap = (wire: Wire) => wire.produce ? spacing.produce : spacing.read;
+  const sameBand = (a: Box, b: Box) => a.y < b.y + b.height + spacing.clearance && b.y < a.y + a.height + spacing.clearance;
+  const ordered = [...boxes.values()].sort((a, b) => a.rank - b.rank);
+
+  // Pack left to right. A wire against the rank order (a cycle dagre broke) constrains nothing.
+  for (const box of ordered) {
+    let x = 0;
+    for (const wire of before.get(box.key) ?? []) {
+      const from = boxes.get(wire.from)!;
+      if (from.rank < box.rank) x = Math.max(x, from.x + from.width + gap(wire));
+    }
+    for (const other of ordered) {
+      if (other.rank >= box.rank) break;
+      if (sameBand(other, box)) x = Math.max(x, other.x + other.width + spacing.produce);
+    }
+    box.x = x;
+  }
+  // Inputs move right to their first reader, rightmost first so one never passes another.
+  for (const box of [...ordered].reverse()) {
+    if ((before.get(box.key) ?? []).some(wire => boxes.get(wire.from)!.rank < box.rank)) continue;
+    let limit = Infinity;
+    for (const wire of after.get(box.key) ?? []) {
+      const to = boxes.get(wire.to)!;
+      if (to.rank > box.rank) limit = Math.min(limit, to.x - gap(wire) - box.width);
+    }
+    for (const other of ordered) {
+      if (other.rank > box.rank && sameBand(other, box)) limit = Math.min(limit, other.x - spacing.produce - box.width);
+    }
+    if (Number.isFinite(limit) && limit > box.x) box.x = limit;
+  }
+
+  const placed = new Map<string, Point>();
+  const bounds = boundsOf(boxes.values()) ?? { x: 0, y: 0 };
+  for (const box of boxes.values()) placed.set(box.key, { x: Math.round(box.x - bounds.x), y: Math.round(box.y - bounds.y) });
   return placed;
 }
 
@@ -176,8 +273,10 @@ export function besideNeighbours(graph: Graph, key: string, size: Size, placed: 
   const left = rects(before);
   const right = rects(after);
   let want: Point | undefined;
-  if (left.length) want = { x: Math.max(...left.map(rect => rect.x + rect.width)) + spacing.rank, y: middle(left) };
-  else if (right.length) want = { x: Math.min(...right.map(rect => rect.x)) - spacing.rank - size.width, y: middle(right) };
+  // A result goes just after its rule; a reader after its fact, and an input before its reader, at the wider gap.
+  const gap = key.startsWith('fact:') ? spacing.produce : spacing.read;
+  if (left.length) want = { x: Math.max(...left.map(rect => rect.x + rect.width)) + gap, y: middle(left) };
+  else if (right.length) want = { x: Math.min(...right.map(rect => rect.x)) - spacing.read - size.width, y: middle(right) };
   if (!want) return undefined;
   return freeSpot(want, size, allRects(placed, sizes));
 }
@@ -291,6 +390,20 @@ export function curve(start: Point, end: Point): string {
   const below = Math.max(start.y, end.y) + 56;
   return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(start.x + bend)},${r(below)} ${r(start.x)},${r(below)}`
     + ` L${r(end.x)},${r(below)} C${r(end.x - bend)},${r(below)} ${r(end.x - bend)},${r(end.y)} ${r(end.x)},${r(end.y)}`;
+}
+
+/**
+ * The wire being pulled, from a node's out port to `end`: one simple curve
+ * that leaves the port to the right. Over empty canvas it ends at the pointer
+ * from whatever side the pointer is on, so pulling left of the source never
+ * loops around it; snapped to a rule's in port (`snapped`), it arrives from
+ * the left as a wire does.
+ */
+export function pullPath(start: Point, end: Point, snapped: boolean): string {
+  const r = (value: number) => Math.round(value * 10) / 10;
+  const bend = Math.max(16, Math.min(96, Math.hypot(end.x - start.x, end.y - start.y) / 3));
+  const into = snapped ? { x: end.x - bend, y: end.y } : end;
+  return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(into.x)},${r(into.y)} ${r(end.x)},${r(end.y)}`;
 }
 
 /** The arrowhead: its length along the wire and its half-width. */

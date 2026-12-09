@@ -3,7 +3,7 @@ import test from 'node:test';
 import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
-import { besideNeighbours, metrics, nodeSize, organize, overlaps, reconcile, rectAt, type Measure, type Point, type Size } from './layout';
+import { besideNeighbours, boundsOf, metrics, nodeSize, organize, overlaps, reconcile, rectAt, spacing, type Measure, type Point, type Size } from './layout';
 
 // Seven units per character stands in for canvas measurement.
 const measure: Measure = text => Array.from(text).length * 7;
@@ -12,10 +12,13 @@ const graph = deriveGraph(fixtures.model);
 function sizesOf(of: Graph): Map<string, Size> {
   const sizes = new Map<string, Size>();
   for (const id of of.rules.keys()) sizes.set(ruleKey(id), nodeSize({ kind: 'rule', name: id, problems: 0 }, measure));
-  for (const info of of.facts.values()) sizes.set(factKey(info.name), nodeSize({ kind: 'fact', name: info.name, type: info.type, problems: 0 }, measure));
+  for (const info of of.facts.values()) sizes.set(factKey(info.name), nodeSize({ kind: 'fact', name: info.name, problems: 0 }, measure));
   return sizes;
 }
 const sizes = sizesOf(graph);
+
+// The bonus layout's box when Organize learned to pack columns, plus a little room. A layout change that widens it fails here.
+const BONUS_WIDTH = 6120, BONUS_HEIGHT = 640;
 
 function assertNoOverlap(positions: ReadonlyMap<string, Point>, sizeOf: ReadonlyMap<string, Size>) {
   const rects = [...positions].map(([key, at]) => [key, rectAt(at, sizeOf.get(key)!)] as const);
@@ -24,16 +27,28 @@ function assertNoOverlap(positions: ReadonlyMap<string, Point>, sizeOf: Readonly
   }
 }
 
-test('node size is fixed in height and fits the name within the width bounds', () => {
-  assert.deepEqual(nodeSize({ kind: 'rule', name: 'Cap', problems: 0 }, measure), { width: 160, height: 36 });
+test('node size fits the whole name, with room for the badge and Edit button, within the width bounds', () => {
+  const badge = Math.max(metrics.badge.minWidth, 2 * 7 + metrics.badge.pad) + metrics.badge.gap.rule;
+  assert.deepEqual(nodeSize({ kind: 'rule', name: 'X', problems: 0 }, measure), { width: 120, height: 36 });
   const long = nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 0 }, measure);
-  assert.equal(long.width, metrics.rule.lead + 24 * 7 + metrics.rule.trail);
-  // A badge widens the node; a very long name stops at the maximum.
-  assert.ok(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 3 }, measure).width > long.width);
-  assert.equal(nodeSize({ kind: 'rule', name: 'X'.repeat(80), problems: 0 }, measure).width, 280);
-  assert.deepEqual(nodeSize({ kind: 'fact', name: 'on', type: 'bool', problems: 0 }, measure), { width: 96, height: 26 });
-  assert.equal(nodeSize({ kind: 'fact', name: 'salaryCents', type: 'uint64', problems: 0 }, measure).width,
-    metrics.fact.lead + 11 * 7 + metrics.fact.gap + 6 * 7 + metrics.fact.trail);
+  assert.equal(long.width, metrics.rule.lead + 24 * 7 + badge + metrics.rule.trail + metrics.slack);
+  // A badge of up to two digits fits the room kept for it; a very long name stops at the maximum.
+  assert.equal(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 12 }, measure).width, long.width);
+  assert.ok(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 120 }, measure).width > long.width);
+  assert.equal(nodeSize({ kind: 'rule', name: 'X'.repeat(80), problems: 0 }, measure).width, 320);
+  // A fact fits its name alone: the type is not drawn.
+  assert.deepEqual(nodeSize({ kind: 'fact', name: 'on', problems: 0 }, measure), { width: 72, height: 26 });
+  const salary = nodeSize({ kind: 'fact', name: 'salaryCents', problems: 0 }, measure).width;
+  assert.equal(salary, metrics.fact.lead + 11 * 7 + metrics.fact.trail + metrics.slack);
+  assert.equal(nodeSize({ kind: 'fact', name: 'salaryCents', problems: 2 }, measure).width, salary + metrics.badge.minWidth + metrics.badge.gap.fact);
+});
+
+test('organize keeps the bonus ruleset compact', () => {
+  // Measured when Organize learned to pack columns (layout.ts lists the numbers): 6,100 x 609 at 7 units per
+  // character. The width is the 27-node chain from role to paymentReference end to end, so it cannot shrink much.
+  const box = boundsOf([...organize(graph, sizes)].map(([key, at]) => rectAt(at, sizes.get(key)!)))!;
+  assert.ok(box.width <= BONUS_WIDTH, `width ${box.width}`);
+  assert.ok(box.height <= BONUS_HEIGHT, `height ${box.height}`);
 });
 
 test('organize lays the bonus ruleset out left to right with no overlaps', () => {
@@ -46,6 +61,12 @@ test('organize lays the bonus ruleset out left to right with no overlaps', () =>
     const [from, to] = edge.kind === 'produce' ? [ruleKey(edge.rule), factKey(edge.fact)] : [factKey(edge.fact), ruleKey(edge.rule)];
     assert.ok(positions.get(from)!.x + sizes.get(from)!.width < positions.get(to)!.x, `${from} left of ${to}`);
   }
+  // A result sits just after its rule, level with it when it is the rule's only result.
+  const rule = positions.get('rule:CappedBonus')!, result = positions.get('fact:cappedBonusCents')!;
+  assert.equal(result.x, rule.x + sizes.get('rule:CappedBonus')!.width + spacing.produce);
+  // An input sits just before its first reader, not at the far left.
+  const reader = positions.get('rule:CappedBonus')!, budget = positions.get('fact:employeeBudgetCents')!;
+  assert.equal(budget.x + sizes.get('fact:employeeBudgetCents')!.width + spacing.read, reader.x);
   // Whole units, with the drawing's top-left corner at the origin.
   assert.ok([...positions.values()].every(at => Number.isInteger(at.x) && Number.isInteger(at.y)));
   assert.equal(Math.min(...[...positions.values()].map(at => at.x)), 0);

@@ -11,6 +11,7 @@
 //     .graph-overlay     unscaled: inline forms, the refused note, the toolbar drag ghost
 //     .graph-toolbar     Rule and Input tiles, Organize
 //     .graph-zoom        zoom out, zoom in, Fit
+//     .graph-minimap     the overview of a graph wider than the view (minimap.ts)
 //
 // Gestures. A press on a node's body moves it; on its out port it pulls a
 // wire (a fact's goes through the store's hold, aim, drop; a rule's makes a
@@ -25,9 +26,10 @@ import type { Diagnostic, Fact, Layout, Op, Point } from '../protocol';
 import type { Region, Shell } from '../region';
 import { matchesQuery, validTargets, type State, type Store } from '../store';
 import { Forms, type PlaceholderKind } from './forms';
+import { Minimap } from './minimap';
 import { neighbour, stepTarget, type Direction } from './keys';
 import {
-  arrowPath, boundsOf, curve, freeSpot, metrics, nodeSize, organize, placeAll, rectAt, reconcile, wirePath,
+  arrowPath, boundsOf, freeSpot, metrics, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, wirePath,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { Parts, round, setAttributes, svg } from './paint';
@@ -35,14 +37,18 @@ import { View, type Insets, type Transform } from './view';
 
 declare global {
   interface Window {
-    /** Read-only snapshots for tests: node positions by key, and the view transform. */
-    infergoCanvas?: { positions(): Record<string, Point>; transform(): Transform };
+    /**
+     * Read-only snapshots for tests: node positions by key, the view transform,
+     * and the keys of nodes whose name is cut off although the node is below
+     * its maximum width (always empty when sizing is right).
+     */
+    infergoCanvas?: { positions(): Record<string, Point>; transform(): Transform; truncated(): string[] };
   }
 }
 
 export const mount: Region = (root, store, shell) => {
   const canvas = new Canvas(root, store, shell);
-  window.infergoCanvas = { positions: () => canvas.positions(), transform: () => ({ ...canvas.transform }) };
+  window.infergoCanvas = { positions: () => canvas.positions(), transform: () => ({ ...canvas.transform }), truncated: () => canvas.truncated() };
 };
 
 const directions: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -59,11 +65,17 @@ const grab = { rule: { x: 26, y: 18 }, fact: { x: 18, y: 13 } };
 /** Placeholder sizes, for placing one at the centre of the view clear of other nodes. */
 const placeholderSize = { rule: { width: 200, height: metrics.rule.height }, fact: { width: 220, height: metrics.fact.height } };
 
-/** Canvas text measurement in the fonts graph.css draws node text in. Cached: names are measured once. */
+/**
+ * Canvas text measurement in the fonts graph.css draws node text in: names in
+ * --font-mono at 12 px, badge counts in --font-sans at 11 px. Cached: each
+ * text is measured once per font load.
+ */
 function canvasMeasure(): Measure {
   const context = document.createElement('canvas').getContext('2d');
-  const mono = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() || 'monospace';
-  const fonts = { rule: `600 12px ${mono}`, fact: `400 12px ${mono}`, type: `400 11px ${mono}` };
+  const style = getComputedStyle(document.documentElement);
+  const mono = style.getPropertyValue('--font-mono').trim() || 'monospace';
+  const sans = style.getPropertyValue('--font-sans').trim() || 'sans-serif';
+  const fonts = { rule: `600 12px ${mono}`, fact: `400 12px ${mono}`, badge: `500 11px ${sans}` };
   const cache = new Map<string, number>();
   return (text, font) => {
     const key = `${font}\u0000${text}`;
@@ -76,6 +88,9 @@ function canvasMeasure(): Measure {
     return width;
   };
 }
+
+/** At or below this zoom, node text is unreadable and nodes draw as plain shapes. */
+const farZoom = 0.35;
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -160,6 +175,12 @@ function factLabel(info: FactInfo, counts?: { errors: number; warnings: number }
   return `${info.name}, ${info.type}, ${info.requested ? 'requested output, ' : ''}${origin}. Read by ${plural(info.readers.length, 'rule')}.${problems ? ` ${problems}.` : ''}`;
 }
 
+/** A fact's tooltip: its type and what kind of fact it is, which the pill shows only as an icon. */
+function factTip(info: FactInfo, missing: boolean): string {
+  const kind = missing ? 'no producer' : info.input ? 'input' : info.requested ? 'requested output' : 'derived';
+  return `${info.type} · ${kind}`;
+}
+
 const keyName = (key: string) => key.slice(key.indexOf(':') + 1);
 
 /** A toolbar tile being dragged: a click past no threshold, else a ghost that follows the pointer. */
@@ -184,6 +205,7 @@ class Canvas {
 
   #nodes = new Parts<HTMLDivElement>(this.#nodeLayer, () => h('div'));
   #wires = new Parts<SVGGElement>(this.#wireLayer);
+  #minimap = new Minimap(centre => this.#centreOn(centre));
 
   #view: View;
   #forms: Forms;
@@ -233,7 +255,11 @@ class Canvas {
     this.#forms = new Forms(this.#overlay, store, point => this.#toScreen(point), () => this.#focusCurrent());
     this.#listen();
     store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight], () => this.#render());
-    new ResizeObserver(() => { this.#updateInsets(); this.#openView(); }).observe(this.#viewport);
+    new ResizeObserver(() => { this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size); }).observe(this.#viewport);
+    // Names are measured in fonts that may still be loading; measure again once they are in.
+    if (document.fonts && document.fonts.status !== 'loaded') {
+      void document.fonts.ready.then(() => { this.#measure = canvasMeasure(); this.#render(); });
+    }
     void this.#load();
   }
 
@@ -243,6 +269,16 @@ class Canvas {
     return Object.fromEntries([...this.#positions].map(([key, at]) => [key, { ...at }]));
   }
 
+  truncated(): string[] {
+    const cut: string[] = [];
+    for (const [key, item] of this.#nodes.entries()) {
+      const name = item.element.querySelector<HTMLElement>('.node-name');
+      const max = key.startsWith('rule:') ? metrics.rule.maxWidth : metrics.fact.maxWidth;
+      if (name && name.scrollWidth > name.clientWidth && (this.#sizes.get(key)?.width ?? 0) < max) cut.push(key);
+    }
+    return cut;
+  }
+
   // ---- Structure ----------------------------------------------------------
 
   #build() {
@@ -250,7 +286,8 @@ class Canvas {
       const button = h('button', {
         type: 'button', class: 'palette-tile', 'data-palette': kind, 'aria-label': tip, 'data-tip': tip, 'data-tip-kbd': kbd, 'aria-keyshortcuts': kbd,
       },
-      h('span', { class: `palette-preview palette-${kind}`, 'aria-hidden': 'true' }, h('span', { class: 'palette-mark' }), h('span', { class: 'palette-line' })),
+      h('span', { class: `palette-preview palette-${kind}`, 'aria-hidden': 'true' },
+        kind === 'rule' ? icon('square-function', 12) : icon('log-in', 10), h('span', { class: 'palette-line' })),
       h('span', { class: 'palette-label', 'aria-hidden': 'true' }, label));
       return button;
     };
@@ -262,7 +299,7 @@ class Canvas {
     this.#svg.append(this.#wireLayer, this.#pendingWire);
     this.#scene.append(this.#svg, this.#nodeLayer);
     this.#overlay.append(this.#note);
-    this.#viewport.append(this.#scene, this.#overlay, this.#toolbar, this.#zoom);
+    this.#viewport.append(this.#scene, this.#overlay, this.#toolbar, this.#zoom, this.#minimap.element);
     this.#root.classList.add('graph');
     this.#root.append(this.#viewport, h('p', { id: 'graph-help', class: 'sr-only' },
       'Arrow keys move between nodes along wires. Alt with an arrow moves the node. Enter opens a rule in the code editor. '
@@ -282,8 +319,27 @@ class Canvas {
     while (step < 10) step *= 2;
     this.#viewport.style.backgroundSize = `${round(step)}px ${round(step)}px`;
     this.#viewport.style.backgroundPosition = `${round(x - step / 2)}px ${round(y - step / 2)}px`;
+    this.#viewport.classList.toggle('far', k <= farZoom);
     this.#forms.reposition();
     this.#drawNote(this.#store.state);
+    this.#minimap.view({ x, y, k }, this.#view?.size ?? { width: this.#viewport.clientWidth, height: this.#viewport.clientHeight });
+  }
+
+  /** Pans, keeping the zoom, so `centre` (canvas units) is at the middle of the canvas. The minimap's press. */
+  #centreOn(centre: Point) {
+    const { width, height } = this.#view.size;
+    const k = this.#view.transform.k;
+    this.#view.set({ x: width / 2 - centre.x * k, y: height / 2 - centre.y * k, k });
+  }
+
+  /** Redraws the minimap's nodes, then its outline of the view. */
+  #drawMinimap(state: State) {
+    const rules: Rect[] = [], facts: Rect[] = [];
+    for (const [key, rect] of this.#rects()) (key.startsWith('rule:') ? rules : facts).push(rect);
+    const { rule, fact } = state.selection;
+    const selected = rule ? this.#rect(ruleKey(rule)) : fact ? this.#rect(factKey(fact)) : undefined;
+    this.#minimap.nodes(rules, facts, selected, this.#bounds());
+    this.#minimap.view(this.#view.transform, this.#view.size);
   }
 
   #toScreen(point: Point): Point {
@@ -442,7 +498,7 @@ class Canvas {
       sizes.set(ruleKey(id), nodeSize(content, this.#measure));
     }
     for (const info of state.graph.facts.values()) {
-      const content: NodeContent = { kind: 'fact', name: info.name, type: info.type, problems: problems(factKey(info.name)) };
+      const content: NodeContent = { kind: 'fact', name: info.name, problems: problems(factKey(info.name)) };
       sizes.set(factKey(info.name), nodeSize(content, this.#measure));
     }
     this.#sizes = sizes;
@@ -462,6 +518,7 @@ class Canvas {
     this.#syncTabStops();
     this.#view.setBounds(this.#bounds());
     this.#openView();
+    this.#drawMinimap(state);
     const waiting = this.#focusWhenDrawn;
     if (waiting && this.#nodes.get(waiting)) {
       this.#focusWhenDrawn = undefined;
@@ -548,11 +605,10 @@ class Canvas {
       ].filter(Boolean).join(' ');
       setAttributes(element, {
         'data-node': key, 'data-fact': info.name, 'data-kind': kind, role: 'group', 'aria-roledescription': 'fact',
-        'aria-label': factLabel(info, counts), 'aria-keyshortcuts': 'W F2 Delete',
+        'aria-label': factLabel(info, counts), 'data-tip': factTip(info, missing), 'aria-keyshortcuts': 'W F2 Delete',
         'aria-current': selection.fact === info.name ? 'true' : undefined,
       });
       setText(element.querySelector('.node-name')!, info.name);
-      setText(element.querySelector('.node-type')!, info.type);
       this.#drawBadge(element, counts);
       this.#place(element, key);
     }
@@ -578,7 +634,6 @@ class Canvas {
     node.replaceChildren(
       h('span', { class: 'node-icon', 'aria-hidden': 'true' }, icon(glyph, 14)),
       h('span', { class: 'node-name' }),
-      h('span', { class: 'node-type' }),
       h('span', { class: 'badge node-badge', hidden: true, 'aria-hidden': 'true' }),
       ...ports,
     );
@@ -609,6 +664,7 @@ class Canvas {
     this.#drawWires(state);
     this.#drawPending(state);
     this.#drawNote(state);
+    this.#drawMinimap(state);
   }
 
   #drawWires(state: State) {
@@ -659,13 +715,13 @@ class Canvas {
     let d: string | undefined;
     if (this.#pull?.moved) {
       const from = this.#rect(ruleKey(this.#pull.rule));
-      if (from) d = curve({ x: from.x + from.width, y: from.y + from.height / 2 }, this.#pull.point);
+      if (from) d = pullPath({ x: from.x + from.width, y: from.y + from.height / 2 }, this.#pull.point, false);
     } else if (state.held) {
       const from = this.#rect(factKey(state.held.fact.name));
       const target = state.held.over && state.held.verdict?.ok ? this.#rect(ruleKey(state.held.over)) : undefined;
       const point = dragPoint();
-      const end = target ? { x: target.x - 2, y: target.y + target.height / 2 } : point ? this.#view.toGraph(point) : undefined;
-      if (from && end) d = curve({ x: from.x + from.width, y: from.y + from.height / 2 }, end);
+      const end = target ? { x: target.x, y: target.y + target.height / 2 } : point ? this.#view.toGraph(point) : undefined;
+      if (from && end) d = pullPath({ x: from.x + from.width, y: from.y + from.height / 2 }, end, !!target);
     }
     setAttributes(this.#pendingWire, { d: d ?? false, visibility: d ? undefined : 'hidden' });
   }
@@ -737,7 +793,7 @@ class Canvas {
     // Clicks on the canvas: a wire selects its edge, empty canvas clears the selection.
     this.#viewport.addEventListener('click', event => {
       const target = event.target instanceof Element ? event.target : undefined;
-      if (!target || target.closest('[data-node], .graph-overlay > *, .graph-toolbar, .graph-zoom')) return;
+      if (!target || target.closest('[data-node], .graph-overlay > *, .graph-toolbar, .graph-zoom, .graph-minimap')) return;
       const wire = target.closest<SVGGElement>('[data-edge]');
       const edge = wire && store.state.graph.edges.find(candidate => edgeKey(candidate) === wire.dataset.edge);
       store.select(edge ? { edge } : {});
@@ -797,7 +853,7 @@ class Canvas {
   /** Whether a client point is over a node or a floating control, where a drop does not mean empty canvas. */
   #overChrome(x: number, y: number): boolean {
     const element = document.elementFromPoint(x, y);
-    return !element || !this.#viewport.contains(element) || !!element.closest('[data-node], .graph-toolbar, .graph-zoom, .graph-overlay > *');
+    return !element || !this.#viewport.contains(element) || !!element.closest('[data-node], .graph-toolbar, .graph-zoom, .graph-minimap, .graph-overlay > *');
   }
 
   #onNodePress(event: PointerEvent) {
@@ -984,7 +1040,7 @@ class Canvas {
         h('span', { class: 'node-tile' }, icon('square-function', 14)), h('span', { class: 'node-name' }, 'NewRule'));
     }
     return h('div', { class: 'node node-fact kind-input graph-ghost', 'aria-hidden': 'true' },
-      h('span', { class: 'node-icon' }, icon('log-in', 14)), h('span', { class: 'node-name' }, 'newInput'), h('span', { class: 'node-type' }, 'bool'));
+      h('span', { class: 'node-icon' }, icon('log-in', 14)), h('span', { class: 'node-name' }, 'newInput'));
   }
 
   #moveGhost(tile: TileDrag) {

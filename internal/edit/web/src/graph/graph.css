@@ -63,7 +63,8 @@
   outline: none;
   transition: border-color 120ms, box-shadow 120ms, opacity 120ms, background-color 120ms;
 }
-.node-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The name takes the room left, so a hidden badge or Edit button leaves it more, never less. */
+.node-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .node .badge { flex: none; }
 
 .node-rule {
@@ -86,9 +87,7 @@
   background: var(--accent);
   color: var(--muted-foreground);
 }
-.node-rule .badge { margin-left: auto; }
-.node-rule .node-edit { margin-left: auto; visibility: hidden; }
-.node-rule .badge:not([hidden]) + .node-edit { margin-left: 0; }
+.node-rule .node-edit { visibility: hidden; }
 .node-rule:hover .node-edit, .node-rule:focus-within .node-edit, .node-rule.selected .node-edit { visibility: visible; }
 @media (pointer: coarse) { .node-rule .node-edit { visibility: visible; } }
 
@@ -100,7 +99,6 @@
   background: linear-gradient(var(--muted) 0 0), var(--background);
 }
 .node-icon { flex: none; display: inline-flex; color: var(--muted-foreground); }
-.node-type { flex: none; margin-left: auto; color: var(--muted-foreground); font-size: var(--text-2xs); }
 .node-fact.kind-output { border-color: var(--primary-border); background: linear-gradient(var(--primary-surface) 0 0), var(--background); }
 .node-fact.kind-output .node-icon { color: var(--primary); }
 .node-fact.no-producer { border-style: dashed; border-color: var(--error); }
@@ -141,6 +139,15 @@
 .node.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-ring); }
 .node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .node.moving { z-index: 1; box-shadow: var(--shadow-md); cursor: grabbing; transition: none; }
+
+/* Zoomed far out, names are unreadable anyway: nodes become plain shapes. Nothing moves, only text and icons hide. */
+.graph-viewport.far .node-name, .graph-viewport.far .node-icon, .graph-viewport.far .node-tile,
+.graph-viewport.far .node-badge, .graph-viewport.far .node-edit { visibility: hidden; }
+/* A 1 px border scaled this far is a hairline, so the shapes carry a fill: rules darker than facts, as in the minimap. */
+.graph-viewport.far .node-rule { background: color-mix(in srgb, var(--foreground) 30%, var(--card)); }
+.graph-viewport.far .node-fact { background: color-mix(in srgb, var(--muted-foreground) 30%, var(--background)); }
+.graph-viewport.far .node-fact.kind-output { background: color-mix(in srgb, var(--primary) 40%, var(--background)); }
+.graph-viewport.far .node.selected { background: var(--primary); }
 .node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md); }
 
 /* The unscaled layer over the canvas: forms, the refused note, the toolbar ghost. */
@@ -267,9 +274,33 @@
 .palette-tile:hover { background: var(--accent); color: var(--foreground); }
 .palette-tile:active { scale: 0.97; }
 .palette-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.palette-preview { display: flex; align-items: center; gap: 3px; box-sizing: border-box; border: 1px solid var(--input); }
-.palette-rule { width: 32px; height: 16px; padding: 0 3px; border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow-xs); }
-.palette-rule .palette-mark { width: 8px; height: 8px; border-radius: 2px; background: var(--input); }
-.palette-input { width: 32px; height: 12px; padding: 0 4px; border-radius: var(--radius-full); background: linear-gradient(var(--muted) 0 0), var(--background); }
-.palette-input .palette-mark { width: 4px; height: 4px; border-radius: var(--radius-full); background: var(--muted-foreground); }
-.palette-line { flex: 1; height: 2px; border-radius: 1px; background: var(--muted-foreground); opacity: 0.45; }
+/* The tiles' miniatures: a rule card with its function tile, a fact pill with the input glyph, in the text colour. */
+.palette-preview { display: flex; align-items: center; gap: 3px; box-sizing: border-box; border: 1.5px solid currentColor; color: var(--foreground); opacity: 0.6; transition: opacity 120ms; }
+.palette-tile:hover .palette-preview { opacity: 0.9; }
+.palette-rule { width: 34px; height: 20px; padding: 0 4px 0 3px; border-radius: var(--radius-sm); }
+.palette-input { width: 34px; height: 16px; padding: 0 6px 0 4px; border-radius: var(--radius-full); }
+.palette-preview > svg { flex: none; }
+.palette-line { flex: 1; height: 2px; border-radius: 1px; background: currentColor; opacity: 0.6; }
+
+/* The overview of a graph wider than the view, at the bottom right. Drawn in one SVG; aria-hidden. */
+.graph-minimap {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  box-sizing: content-box;
+  width: 180px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  touch-action: none;
+  overflow: hidden;
+}
+.graph-minimap[hidden] { display: none; }
+.graph-minimap svg { display: block; width: 100%; height: 100%; }
+.minimap-rules { fill: var(--foreground); opacity: 0.55; }
+.minimap-facts { fill: var(--muted-foreground); opacity: 0.55; }
+.minimap-selected { fill: var(--primary); }
+.minimap-view { fill: var(--primary-surface); stroke: var(--primary); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
