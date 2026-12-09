@@ -147,7 +147,8 @@ control is 50% opaque. A press scales the button to 0.97. The focus ring is
 - `.toast` is a `--popover` surface with a border, `--radius-xl`,
   `--shadow-md`, and 13 px text. One toast shows at a time, at the bottom
   centre of the canvas, clear of the floating controls, with at most one
-  action. The exception is a change that leaves something for the author to
+  action. On a canvas under 720 px wide it has no room beside the zoom group,
+  so it sits above that group and to the right of the toolbar. The exception is a change that leaves something for the author to
   finish: that toast takes the warning icon, shows the remark as a second line
   in `--muted-foreground`, offers Edit and Undo, and stays until dismissed.
 - Icons are Lucide at 16 px (14 px in `.btn-sm`) with a 2 px stroke in

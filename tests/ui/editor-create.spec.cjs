@@ -149,6 +149,9 @@ test('an input name that exists, and a type Go cannot read, are refused with a r
   await page.keyboard.type('active');
   await expect(reason).toContainText('already exists');
   await page.keyboard.press('Enter');
+  // A form with two fields submits on a timer after Enter (submitOnEnter), so the refusal is waited for by letting
+  // that timer run. Without this the next fill can land first, and the form creates loyaltyYears as a bool.
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve)));
   await expect(reason).toBeVisible();
 
   await nameField(page).fill('loyaltyYears');

@@ -5,3 +5,5 @@ playwright-report/
 internal/edit/web/dev/
 internal/edit/web/.test/
 .edit-test/
+.bombadil/
+tests/bombadil/run.generated.ts
