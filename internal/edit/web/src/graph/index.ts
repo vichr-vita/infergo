@@ -302,6 +302,16 @@ class Canvas {
     store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight], () => this.#render());
     store.watch(s => [s.query, s.graph], () => this.#syncFind(), { immediate: false });
     store.watch(s => s.selection, () => this.#revealSelected(), { immediate: false });
+    // A fact dropped on a rule selects the rule (store.drop); focus follows it there, wherever the gesture started.
+    let aimed: string | undefined;
+    store.watch(s => s.held, held => {
+      if (held) { aimed = held.over && held.verdict?.ok ? held.over : undefined; return; }
+      const target = aimed;
+      aimed = undefined;
+      const active = document.activeElement;
+      if (!target || store.state.selection.rule !== target || (active && active !== document.body && !root.contains(active))) return;
+      if (this.#nodes.get(ruleKey(target))) this.#moveTo(ruleKey(target));
+    }, { immediate: false });
     document.addEventListener('infergo:find-step', event => this.#syncFind((event as CustomEvent<{ delta: 1 | -1 }>).detail.delta));
     document.addEventListener('infergo:find-close', event => {
       if (!this.#findCurrent || !this.#nodes.get(this.#findCurrent)) return;
