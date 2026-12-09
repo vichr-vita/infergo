@@ -2,9 +2,9 @@
 // popup: the text field keeps focus, arrow keys move the active option
 // (announced through aria-activedescendant), Enter chooses, Esc closes, typing
 // filters. Options that cannot be chosen stay in the list, disabled, with the
-// reason beside them. The sheet uses it for Add read, the Facts column for
-// requesting an output.
+// reason beside them. The inspector uses it for Add read.
 import { h } from '../dom';
+import { icon } from '../icons';
 import { uniqueId } from './inline';
 
 /** One row of the picker. `note` is the origin for a choosable option and the reason for a disabled one. */
@@ -30,15 +30,15 @@ export type Combobox = { element: HTMLElement; input: HTMLInputElement; refresh(
 export function combobox(config: ComboboxConfig): Combobox {
   const id = uniqueId('combo');
   const input = h('input', {
-    id: `${id}-input`, type: 'text', role: 'combobox', class: 'mono', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
+    id: `${id}-input`, type: 'text', role: 'combobox', class: 'field mono combo-input', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
     placeholder: config.placeholder, 'aria-expanded': 'true', 'aria-controls': `${id}-list`, 'aria-autocomplete': 'list',
     'aria-describedby': `${id}-message`, enterkeyhint: 'go',
   });
   const list = h('ul', { id: `${id}-list`, role: 'listbox', class: 'combo-list', 'aria-label': config.label });
   const message = h('p', { id: `${id}-message`, class: 'combo-message' });
-  const close = h('button', { type: 'button', class: 'mini' }, 'Close');
+  const close = h('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-icon', 'aria-label': 'Close', 'data-tip': 'Close', 'data-tip-kbd': 'Esc' }, icon('x'));
   const element = h('div', { class: 'combo' },
-    h('div', { class: 'combo-head' }, h('label', { for: input.id }, config.label), close), input, list, message);
+    h('label', { for: input.id, class: 'sr-only' }, config.label), h('div', { class: 'combo-head' }, input, close), list, message);
 
   let options: ComboOption[] = [];
   let activeKey: string | undefined;
@@ -55,9 +55,9 @@ export function combobox(config: ComboboxConfig): Combobox {
         id: optionId(index), role: 'option', class: option.disabled ? 'combo-option disabled' : 'combo-option',
         'aria-disabled': option.disabled ? 'true' : undefined, 'aria-selected': String(option.key === activeKey),
       },
-      h('span', { class: 'combo-name' }, option.name),
-      option.type ? h('span', { class: 'fact-type' }, option.type) : undefined,
-      h('span', { class: option.disabled ? 'combo-note text-refused' : 'combo-note' }, option.note));
+      h('span', { class: 'combo-name mono' }, option.name),
+      option.type ? h('span', { class: 'combo-type mono' }, option.type) : undefined,
+      h('span', { class: 'combo-note' }, option.note));
       li.dataset.key = option.key;
       return li;
     });
@@ -111,8 +111,7 @@ export function combobox(config: ComboboxConfig): Combobox {
 
   input.addEventListener('input', () => {
     render();
-    // With text typed, the first choosable match becomes active, so Enter
-    // takes it and the code pane already shows it.
+    // With text typed, the first choosable match becomes active, so Enter takes it.
     const first = input.value.trim() ? options.find(option => !option.disabled) : undefined;
     activeKey = undefined;
     activate(first?.key);

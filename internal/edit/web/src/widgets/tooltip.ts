@@ -1,0 +1,107 @@
+// Tooltips for the whole page, HTML and SVG alike. main.ts calls
+// installTooltips() once. Any element that carries `data-tip="Text"` (and
+// optionally `data-tip-kbd="Ctrl Z"`) gets one `.tooltip`: after a short rest
+// under a mouse or pen, at once on keyboard focus. It hides on leave, press,
+// Esc, scroll, wheel, and blur. The tooltip never takes focus or pointer
+// events and is hidden from assistive technology, so a control still needs
+// its own aria-label. Do not use `title` anywhere: this replaces it.
+import { h } from '../dom';
+
+/** How long the pointer rests on an element before its tooltip shows. */
+const restDelay = 400;
+/** Moving from one tooltip to the next within this time shows the next at once. */
+const chainWindow = 300;
+/** Space between the element and the tooltip, and between the tooltip and the viewport edge. */
+const gap = 6;
+const margin = 8;
+
+export function installTooltips(doc: Document = document) {
+  const tip = h('div', { class: 'tooltip', role: 'tooltip', 'aria-hidden': 'true', hidden: true });
+  const text = h('span');
+  const kbd = h('span', { class: 'tooltip-keys' });
+  tip.append(text, kbd);
+  doc.body.append(tip);
+
+  let target: Element | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let hiddenAt = 0;
+  // A press hides the tooltip until the pointer leaves that element.
+  let suppressed: Element | undefined;
+  const watcher = new MutationObserver(() => { if (target) fill(target); });
+
+  function fill(element: Element) {
+    text.textContent = element.getAttribute('data-tip') ?? '';
+    const keys = element.getAttribute('data-tip-kbd');
+    kbd.replaceChildren(...(keys ? keys.split(' ').map(key => h('kbd', { class: 'kbd' }, key)) : []));
+    kbd.hidden = !keys;
+    if (!text.textContent) hide();
+    else place(element);
+  }
+
+  function show(element: Element) {
+    clearTimeout(timer);
+    if (!element.isConnected || !element.getAttribute('data-tip')) return;
+    target = element;
+    tip.hidden = false;
+    fill(element);
+    watcher.disconnect();
+    watcher.observe(element, { attributes: true, attributeFilter: ['data-tip', 'data-tip-kbd'] });
+  }
+
+  function hide() {
+    clearTimeout(timer);
+    if (!target) return;
+    target = undefined;
+    tip.hidden = true;
+    watcher.disconnect();
+    hiddenAt = performance.now();
+  }
+
+  // Below the element, centred; above it when there is no room below. Always inside the viewport.
+  function place(element: Element) {
+    const anchor = element.getBoundingClientRect();
+    tip.style.left = '0px';
+    tip.style.top = '0px';
+    const box = tip.getBoundingClientRect();
+    const width = innerWidth;
+    const height = innerHeight;
+    let top = anchor.bottom + gap;
+    if (top + box.height > height - margin) top = Math.max(margin, anchor.top - gap - box.height);
+    const left = Math.min(Math.max(margin, anchor.left + anchor.width / 2 - box.width / 2), Math.max(margin, width - margin - box.width));
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  const tipped = (node: EventTarget | null) => (node instanceof Element ? node.closest('[data-tip]') ?? undefined : undefined);
+
+  doc.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    const element = tipped(event.target);
+    if (!element || element === target || element === suppressed) return;
+    clearTimeout(timer);
+    if (target || performance.now() - hiddenAt < chainWindow) { show(element); return; }
+    timer = setTimeout(() => show(element), restDelay);
+  });
+  doc.addEventListener('pointerout', event => {
+    const element = tipped(event.target);
+    if (!element) return;
+    const next = event.relatedTarget;
+    if (next instanceof Node && element.contains(next)) return;
+    if (element === suppressed) suppressed = undefined;
+    clearTimeout(timer);
+    if (element === target) hide();
+  });
+  doc.addEventListener('pointerdown', event => {
+    suppressed = tipped(event.target);
+    hide();
+  }, true);
+  doc.addEventListener('focusin', event => {
+    const element = event.target instanceof Element ? event.target : undefined;
+    if (!element?.hasAttribute('data-tip')) { if (target && document.activeElement !== target) hide(); return; }
+    // Only keyboard focus shows a tooltip at once; focus after a click does not.
+    if (element.matches(':focus-visible')) show(element);
+  });
+  doc.addEventListener('focusout', event => { if (event.target === target) hide(); });
+  doc.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); }, true);
+  for (const type of ['scroll', 'wheel', 'resize'] as const) addEventListener(type, () => hide(), { capture: true, passive: true });
+}

@@ -48,10 +48,16 @@
 .btn-danger { color: var(--muted-foreground); }
 .btn-danger:hover { background: var(--error-surface); color: var(--error-foreground); }
 
+.btn-destructive { border-color: var(--error); background: var(--error); color: var(--primary-foreground); box-shadow: var(--shadow-xs); }
+.btn-destructive:hover { background: color-mix(in srgb, var(--error) 88%, var(--foreground)); }
+
 .btn-icon { width: var(--control); padding: 0; }
 .btn-sm { height: var(--control-sm); padding: 0 6px; border-radius: var(--radius-md); font-size: var(--text-xs); }
 .btn-sm > svg { width: 14px; height: 14px; }
-.btn-sm.btn-icon { width: var(--control-sm); padding: 0; }
+.btn-sm.btn-destructive { border-color: var(--error); background: var(--error); color: var(--primary-foreground); box-shadow: var(--shadow-xs); }
+.btn-destructive:hover { background: color-mix(in srgb, var(--error) 88%, var(--foreground)); }
+
+.btn-icon { width: var(--control-sm); padding: 0; }
 
 .field {
   appearance: none;
@@ -71,6 +77,42 @@
 .field[aria-invalid="true"] { border-color: var(--error); outline-color: var(--error); }
 /* iOS zooms into a field under 16 px on focus. */
 @media (pointer: coarse) { .field { font-size: 16px; } }
+
+/* An on/off switch: a button with role="switch" and aria-checked. */
+.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 32px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--input);
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: var(--primary-foreground);
+  box-shadow: var(--shadow-xs);
+  transition: translate 120ms var(--ease);
+}
+.switch[aria-checked="true"] { background: var(--primary); }
+.switch[aria-checked="true"]::before { translate: 14px 0; }
+.switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.switch:disabled, .switch[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+@media (pointer: coarse) {
+  .switch::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; translate: -50% -50%; }
+}
 
 .mono { font-family: var(--font-mono); }
 

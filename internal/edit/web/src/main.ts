@@ -1,23 +1,26 @@
 // The page shell. start() loads the model through the given Api, mounts the
-// six regions, and owns what sits outside them: the header, the summary line,
-// the status line, the left column's tabs, column collapsing, the live region,
-// the keys overlay, and the global keys. boot.ts calls it with the server Api,
-// dev.ts with the mock.
+// graph, the inspector, and history, and owns what sits outside them: the top
+// bar with its popovers, tooltips, the toast, the live region, the keys
+// dialog, and the global keys. boot.ts calls it with the server Api, dev.ts
+// with the mock.
 import type { Api } from './api';
-import { mount as mountCode } from './code/index';
-import { mount as mountFacts } from './facts/index';
+import { h, reconcile, setText } from './dom';
+import { installPointerWiring } from './drag';
 import { mount as mountGraph } from './graph/index';
 import { mount as mountHistory } from './history/index';
-import { mount as mountList } from './list/index';
-import { mount as mountSheet } from './sheet/index';
-import { verdictMessage } from './derive';
-import { h, holdsFocus, setText } from './dom';
-import { installPointerWiring } from './drag';
-import type { Region, Shell } from './region';
+import { icon, type IconName } from './icons';
+import { mount as mountInspector } from './inspector/index';
+import type { Diagnostic, SourceFile } from './protocol';
+import type { Shell } from './region';
 import { canRedo, canUndo, checkPending, problemCounts, validTargets, Store, type State } from './store';
+import { fixButton } from './widgets/actions';
+import { popover, type Popover } from './widgets/popover';
+import { mountToast } from './widgets/toast';
+import { installTooltips } from './widgets/tooltip';
 
-/** Width at or below which the page switches to one column and the list view. Matches the viewer. */
-const narrowQuery = '(max-width: 1100px)';
+/** Whether shortcuts read Cmd rather than Ctrl. */
+const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const mod = mac ? '⌘' : 'Ctrl';
 
 function required<T extends Element>(selector: string, type: { new(...args: never[]): T }): T {
   const node = document.querySelector(selector);
@@ -25,208 +28,278 @@ function required<T extends Element>(selector: string, type: { new(...args: neve
   return node;
 }
 
+/** Puts the named icon into every element with `data-icon`, before its text. */
+function drawIcons(root: ParentNode) {
+  for (const element of root.querySelectorAll<HTMLElement>('[data-icon]')) {
+    element.prepend(icon(element.dataset.icon as IconName));
+    delete element.dataset.icon;
+  }
+}
+
 export async function start(api: Api): Promise<Store | undefined> {
   const boot = required('#boot', HTMLElement);
+  installTooltips();
   const connected = await Store.connect(api);
   if (connected.kind !== 'ok') {
     const reason = connected.kind === 'refused' ? connected.refusal.message : connected.error;
-    const retry = h('button', { type: 'button' }, 'Retry');
+    const retry = h('button', { type: 'button', class: 'btn btn-outline' }, 'Retry');
     retry.addEventListener('click', () => location.reload());
-    boot.replaceChildren(h('span', { class: 'text-error' }, `The ruleset could not be loaded. ${reason}`), ' ', retry);
+    boot.classList.add('boot-failed');
+    boot.replaceChildren(
+      h('span', { class: 'boot-icon' }, icon('circle-alert')),
+      h('span', { class: 'boot-message' }, h('strong', {}, 'The ruleset could not be loaded'), h('span', {}, reason)),
+      retry);
     return undefined;
   }
   const store = connected.value;
   const app = required('#app', HTMLElement);
   const announcer = required('#announcer', HTMLElement);
-  const workspace = required('#workspace', HTMLElement);
-  const ruleColumn = required('#rule-column', HTMLElement);
-  const ruleBody = required('#rule-column .column-body', HTMLElement);
-  const detail = required('#rule-detail', HTMLElement);
+  drawIcons(document);
+  for (const key of document.querySelectorAll('[data-mod]')) key.textContent = mod;
 
-  let detailHost: HTMLElement | undefined;
   const shell: Shell = {
     announce(text) {
       // Clearing first makes a repeated message be spoken again.
       announcer.textContent = '';
       requestAnimationFrame(() => { announcer.textContent = text; });
     },
-    placeRuleDetail(host) {
-      if (host === detailHost && detail.parentElement === (host ?? ruleBody)) return;
-      detailHost = host;
-      (host ?? ruleBody).append(detail);
-      ruleColumn.hidden = !!host;
-    },
   };
 
-  const regions: [string, Region][] = [
-    ['facts', mountFacts], ['history', mountHistory], ['graph', mountGraph],
-    ['list', mountList], ['sheet', mountSheet], ['code', mountCode],
-  ];
-  for (const [name, mount] of regions) mount(required(`[data-region="${name}"]`, HTMLElement), store, shell);
-  installPointerWiring(store);
-
-  renderHeader(store);
-  renderSummary(store);
-  renderStatus(store);
-  renderLayout(store, shell, workspace);
-  announceChanges(store, shell);
-  bindKeys(store);
-
-  const narrow = matchMedia(narrowQuery);
-  store.setNarrow(narrow.matches);
-  narrow.addEventListener('change', () => store.setNarrow(narrow.matches));
-
+  // The app is shown before the regions mount, so the canvas measures a real box.
   boot.hidden = true;
   app.hidden = false;
+  mountGraph(required('#graph-root', HTMLElement), store, shell);
+  mountInspector(required('#inspector', HTMLElement), store, shell);
+  mountHistory(required('#history-popover', HTMLElement), store, shell);
+  installPointerWiring(store);
+
+  renderTitle(store);
+  const find = bindFind(store);
+  renderConnection(store);
+  renderProblems(store);
+  renderEvaluator(store);
+  renderUndoRedo(store);
+  popover(required('[data-action="history"]', HTMLButtonElement), required('#history-popover', HTMLElement), {
+    focus: () => document.querySelector<HTMLElement>('#history-popover .history-action:not([hidden])') ?? undefined,
+  });
+  const keys = bindKeysDialog();
+  const toastHost = required('#toast-host', HTMLElement);
+  mountToast(toastHost, store);
+  liftToastAboveSheet(toastHost, required('#inspector', HTMLElement));
+  announceChanges(store, shell);
+  bindKeys(store, find, keys);
   return store;
 }
 
-function renderHeader(store: Store) {
-  const find = required('#find', HTMLInputElement);
-  const undo = required('#undo', HTMLButtonElement);
-  const redo = required('#redo', HTMLButtonElement);
-  find.addEventListener('input', () => store.setQuery(find.value));
-  undo.addEventListener('click', () => void store.undo());
-  redo.addEventListener('click', () => void store.redo());
-  store.watch(s => [s.model.package, s.model.files], ([name]) => {
-    const { model } = store.state;
-    setText(required('#package', HTMLElement), name as string);
-    setText(required('#files', HTMLElement), model.files.map(file => file.path).join(', '));
+// ---- Top bar ----------------------------------------------------------------
+
+function renderTitle(store: Store) {
+  const name = required('#package', HTMLElement);
+  const files = required('#files', HTMLElement);
+  const mock = required('#mock', HTMLElement);
+  store.watch(s => [s.model.package, s.model.files, s.backend], () => {
+    const { model, backend } = store.state;
+    const list = model.files.map(file => file.path).join(', ');
+    setText(name, model.package);
+    setText(files, list);
+    // The file names hide on narrow screens; the package name then carries them.
+    name.dataset.tip = list;
+    mock.hidden = backend !== 'mock';
     document.title = `${model.package} | Infergo editor`;
   });
+}
+
+type Find = { open(): void };
+
+// Find is an icon button that opens a field in place. Typing filters, Esc
+// clears and closes, and leaving an empty field closes it.
+function bindFind(store: Store): Find {
+  const topbar = required('#topbar', HTMLElement);
+  const button = required('[data-action="find"]', HTMLButtonElement);
+  const field = required('.find-field', HTMLElement);
+  const input = required('#find', HTMLInputElement);
+  const setOpen = (open: boolean) => {
+    field.hidden = !open;
+    button.hidden = open;
+    topbar.toggleAttribute('data-find-open', open);
+  };
+  const open = () => {
+    setOpen(true);
+    input.focus();
+    input.select();
+  };
+  button.addEventListener('click', open);
+  input.addEventListener('input', () => store.setQuery(input.value));
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    input.value = '';
+    store.setQuery('');
+    setOpen(false);
+    button.focus();
+  });
+  input.addEventListener('blur', () => { if (!input.value.trim()) setOpen(false); });
+  return { open };
+}
+
+function renderConnection(store: Store) {
+  const indicator = required('#connection', HTMLElement);
+  store.watch(s => s.connection, connection => { indicator.hidden = connection !== 'lost'; });
+}
+
+/** A diagnostic, or a file that does not parse, as one row of the problems popover. */
+type Problem = { key: string; severity: 'error' | 'warning'; message: string; subject?: string; select?: { rule?: string; fact?: string }; diagnostic?: Diagnostic };
+
+function problemsOf(state: State): Problem[] {
+  const files = state.model.files.filter((file): file is SourceFile & { state: 'syntax_error' } => file.state === 'syntax_error');
+  return [
+    ...files.map((file): Problem => ({
+      key: `file|${file.path}`, severity: 'error', message: file.problem?.message ?? 'Does not parse',
+      subject: `${file.path}${file.problem ? `:${file.problem.line}` : ''}`,
+    })),
+    ...(state.check?.diagnostics ?? []).map((diagnostic): Problem => ({
+      key: [diagnostic.kind, diagnostic.rule ?? '', diagnostic.fact ?? '', diagnostic.line ?? '', diagnostic.message].join('|'),
+      severity: diagnostic.severity, message: diagnostic.message, subject: diagnostic.rule ?? diagnostic.fact,
+      select: diagnostic.rule ? { rule: diagnostic.rule } : diagnostic.fact ? { fact: diagnostic.fact } : undefined,
+      diagnostic,
+    })),
+  ].sort((a, b) => Number(a.severity === 'warning') - Number(b.severity === 'warning'));
+}
+
+// The problems button shows the error and warning counts, or a check at zero,
+// and opens a popover with one row per problem. A row selects what it is about;
+// its fix buttons apply the fix.
+function renderProblems(store: Store) {
+  const button = required('[data-action="problems"]', HTMLButtonElement);
+  const panel = required('#problems-popover', HTMLElement);
+  const checking = h('span', { class: 'popover-heading-note' }, 'Checking');
+  const list = h('ul', { class: 'problems-list' });
+  const empty = h('p', { class: 'problems-empty' }, icon('circle-check'), 'No problems');
+  panel.append(h('h2', { class: 'popover-heading' }, 'Problems', checking), empty, list);
+  const parts = new WeakMap<HTMLElement, { message: HTMLElement; subject: HTMLElement; fixes: HTMLElement; main: HTMLElement }>();
+  let pop: Popover | undefined = undefined;
+
+  const select = (target: { rule?: string; fact?: string }) => {
+    store.select({ rule: target.rule, fact: target.fact, edge: undefined, wire: undefined });
+    pop?.close(true);
+  };
+
+  function create(problem: Problem): HTMLElement {
+    const glyph = icon(problem.severity === 'error' ? 'circle-alert' : 'triangle-alert');
+    const message = h('span', { class: 'problem-message' });
+    const subject = h('span', { class: 'problem-subject mono' });
+    const label = h('span', { class: 'sr-only' }, problem.severity === 'error' ? 'Error: ' : 'Warning: ');
+    const text = h('span', { class: 'problem-text' }, message, subject);
+    const main = problem.select
+      ? h('button', { type: 'button', class: 'menu-row problem-main' }, glyph, label, text)
+      : h('div', { class: 'menu-row problem-main' }, glyph, label, text);
+    const fixes = h('div', { class: 'problem-fixes' });
+    const li = h('li', { class: `problem-row problem-${problem.severity}` }, main, fixes);
+    parts.set(li, { message, subject, fixes, main });
+    if (problem.select) {
+      const target = problem.select;
+      main.addEventListener('click', () => select(target));
+    }
+    return li;
+  }
+
+  function update(li: HTMLElement, problem: Problem) {
+    const p = parts.get(li)!;
+    setText(p.message, problem.message);
+    setText(p.subject, problem.subject ?? '');
+    const fixes = problem.diagnostic?.fixes ?? [];
+    p.fixes.hidden = !fixes.length;
+    // Fix buttons are built once per row; the row's key changes when its diagnostic does.
+    if (!p.fixes.childElementCount && fixes.length) {
+      p.fixes.append(...fixes.map(fix => fixButton(store, fix, result => { if (result.kind === 'ok' && !li.isConnected) panel.focus(); })));
+    }
+  }
+
+  store.watch(s => [s.check, s.model], () => {
+    const state = store.state;
+    const problems = problemsOf(state);
+    const { errors: checked, warnings } = problemCounts(state);
+    const errors = checked + state.model.files.filter(file => file.state === 'syntax_error').length;
+    button.dataset.errors = String(errors);
+    button.dataset.warnings = String(warnings);
+    const badges: Node[] = [];
+    if (errors) badges.push(h('span', { class: 'badge badge-error' }, icon('circle-alert'), String(errors)));
+    if (warnings) badges.push(h('span', { class: 'badge badge-warning' }, icon('triangle-alert'), String(warnings)));
+    if (!badges.length) badges.push(icon('circle-check'));
+    button.replaceChildren(...badges);
+    button.classList.toggle('btn-icon', !errors && !warnings);
+    const counted = [errors && `${errors} ${errors === 1 ? 'error' : 'errors'}`, warnings && `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`].filter(Boolean).join(', ');
+    button.setAttribute('aria-label', counted ? `Problems: ${counted}` : 'No problems');
+    checking.hidden = !checkPending(state);
+    empty.hidden = problems.length > 0;
+    reconcile(list, problems, problem => problem.key, create, update);
+    pop?.place();
+  });
+
+  pop = popover(button, panel, {
+    focus: () => panel.querySelector<HTMLElement>('button.problem-main, .fix') ?? undefined,
+  });
+}
+
+// The evaluator state as a small mark with a tooltip: a filled dot when the
+// evaluator is current or was just updated, a warning triangle when the last
+// valid one was kept, and a hollow ring while a check is behind. Nothing moves.
+function renderEvaluator(store: Store) {
+  const mark = required('#evaluator', HTMLElement);
+  store.watch(s => [s.check, s.model.revision], () => {
+    const state = store.state;
+    const evaluator = state.check?.evaluator;
+    const status: 'current' | 'updated' | 'kept' | 'checking' = checkPending(state) || !evaluator ? 'checking' : evaluator;
+    if (mark.dataset.state === status) return;
+    mark.dataset.state = status;
+    const text = { current: 'Evaluator current', updated: 'Evaluator updated', kept: 'Evaluator kept: fix the errors', checking: 'Checking' }[status];
+    mark.setAttribute('aria-label', text);
+    mark.dataset.tip = text;
+    mark.replaceChildren(status === 'kept' ? icon('triangle-alert', 14) : h('span', { class: 'evaluator-dot' }));
+  });
+}
+
+function renderUndoRedo(store: Store) {
+  const undo = required('#undo', HTMLButtonElement);
+  const redo = required('#redo', HTMLButtonElement);
+  undo.dataset.tipKbd = `${mod} Z`;
+  redo.dataset.tipKbd = `${mod} Shift Z`;
+  undo.addEventListener('click', () => void store.undo());
+  redo.addEventListener('click', () => void store.redo());
   store.watch(s => [s.history, s.writing], () => {
     const state = store.state;
-    const entries = state.history.entries;
+    const { entries, cursor } = state.history;
     undo.disabled = !canUndo(state);
     redo.disabled = !canRedo(state);
-    undo.title = canUndo(state) ? `Undo: ${entries[state.history.cursor - 1]!.label}` : 'Nothing to undo';
-    redo.title = canRedo(state) ? `Redo: ${entries[state.history.cursor]!.label}` : 'Nothing to redo';
+    const undoLabel = canUndo(state) ? `Undo ${entries[cursor - 1]!.label}` : 'Nothing to undo';
+    const redoLabel = canRedo(state) ? `Redo ${entries[cursor]!.label}` : 'Nothing to redo';
+    undo.setAttribute('aria-label', undoLabel);
+    redo.setAttribute('aria-label', redoLabel);
+    undo.dataset.tip = undoLabel;
+    redo.dataset.tip = redoLabel;
   });
 }
 
-function renderSummary(store: Store) {
-  const summary = required('#summary', HTMLElement);
-  store.watch(s => [s.model, s.check, s.connection], () => {
-    const state = store.state;
-    const { model } = state;
-    const { errors, warnings } = problemCounts(state);
-    const parts: HTMLElement[] = [
-      h('span', {}, `${model.rules.length} ${model.rules.length === 1 ? 'rule' : 'rules'} · ${model.inputs.fields.length} inputs · ${model.outputs.fields.length} requested outputs`),
-      h('span', {},
-        h('span', { class: errors ? 'text-error' : undefined }, `${errors} ${errors === 1 ? 'error' : 'errors'}`), ' · ',
-        h('span', { class: warnings ? 'text-warning' : undefined }, `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`)),
-    ];
-    for (const file of model.files) {
-      if (file.state !== 'syntax_error') continue;
-      const where = file.problem ? `:${file.problem.line}` : '';
-      parts.push(h('span', { class: 'text-error' }, `${file.path}${where} does not parse. ${file.problem?.message ?? ''}`.trim()));
-    }
-    const evaluator = state.check?.evaluator;
-    if (evaluator) {
-      parts.push(evaluator === 'kept'
-        ? h('span', { class: 'text-warning' }, 'Evaluator kept from the last valid check')
-        : h('span', { class: 'text-teal' }, evaluator === 'updated' ? 'Evaluator updated' : 'Evaluator current'));
-    }
-    if (checkPending(state)) parts.push(h('span', {}, 'Checking'));
-    summary.replaceChildren(...parts);
-  });
+function bindKeysDialog(): HTMLDialogElement {
+  const keys = required('#keys', HTMLDialogElement);
+  const button = required('[data-action="keys"]', HTMLButtonElement);
+  button.addEventListener('click', () => keys.showModal());
+  required('#keys-close', HTMLButtonElement).addEventListener('click', () => keys.close());
+  // A press on the backdrop lands on the dialog element itself.
+  keys.addEventListener('click', event => { if (event.target === keys) keys.close(); });
+  return keys;
 }
 
-// The status line: the gesture in progress, else the newest notice with its
-// Undo or Redo, and on the right the connection or the mock's name. The action
-// button is one persistent element whose label flips between Undo and Redo, so
-// pressing it never destroys the element that has focus.
-function renderStatus(store: Store) {
-  const status = required('#status', HTMLElement);
-  const message = h('span', { class: 'status-message' });
-  const action = h('button', { type: 'button', class: 'link', hidden: true });
-  const side = h('span', { class: 'status-side' });
-  let act: (() => Promise<unknown>) | undefined;
-  action.addEventListener('click', () => void act?.());
-  status.replaceChildren(message, action, side);
-  store.watch(s => [s.held, s.notice, s.history, s.connection, s.backend, s.graph], () => {
-    const state = store.state;
-    const left: HTMLElement[] = [];
-    const right: HTMLElement[] = [];
-    const { held, notice } = state;
-    act = undefined;
-    if (held) {
-      const targets = validTargets(state).length;
-      if (held.over && held.verdict?.ok) {
-        left.push(h('span', { class: 'text-teal' }, `Drop to add ${held.fact.name} ${held.fact.type} to ${held.over}`));
-      } else if (held.over && held.verdict && !held.verdict.ok) {
-        left.push(h('span', { class: 'text-refused' }, `No drop here. ${verdictMessage(held.verdict, held.fact.name, held.over, state.graph)}.`));
-      } else {
-        left.push(h('span', { class: 'text-teal' }, `Holding ${held.fact.name} ${held.fact.type}`));
-      }
-      left.push(h('span', {}, 'Esc cancels'));
-      right.push(h('span', {}, `${targets} ${targets === 1 ? 'rule' : 'rules'} can take this fact`));
-    } else if (notice?.kind === 'receipt') {
-      const { receipt } = notice;
-      const verb = notice.action === 'undo' ? 'Undid: ' : notice.action === 'redo' ? 'Redid: ' : '';
-      left.push(h('span', {}, `${verb}${receipt.label}`));
-      left.push(h('span', { class: 'mono' }, receipt.files.map(file => `${file.path} +${file.added} \u2212${file.removed}`).join(', ')));
-      if (receipt.note) left.push(h('span', {}, receipt.note));
-      const { entries, cursor } = state.history;
-      if (notice.action !== 'undo' && entries[cursor - 1]?.id === receipt.id && canUndo(state)) {
-        act = () => store.undo();
-        setText(action, 'Undo');
-      } else if (notice.action === 'undo' && entries[cursor]?.id === receipt.id) {
-        act = () => store.redo();
-        setText(action, 'Redo');
-      }
-    } else if (notice?.kind === 'refusal') {
-      left.push(h('span', { class: 'text-refused' }, notice.refusal.message));
-    } else if (notice?.kind === 'error') {
-      left.push(h('span', { class: 'text-error' }, notice.message));
-    }
-    if (state.connection === 'lost') right.push(h('span', { class: 'text-error' }, 'Server unreachable. Retrying'));
-    else if (state.connection === 'connecting') right.push(h('span', {}, 'Connecting'));
-    if (state.backend === 'mock') right.push(h('span', {}, 'Mock server. Nothing is written to disk'));
-    // A history event can land before the undo reply that will relabel the
-    // button. Keep a focused button in place, inert, rather than hide it.
-    const keep = !act && holdsFocus(action);
-    action.hidden = !act && !keep;
-    action.toggleAttribute('aria-disabled', keep);
-    message.replaceChildren(...left);
-    side.replaceChildren(...right);
-  });
-}
-
-// Applies collapse state, the left tab, and which middle region is visible.
-function renderLayout(store: Store, shell: Shell, workspace: HTMLElement) {
-  const factsRoot = required('#facts-root', HTMLElement);
-  const historyRoot = required('#history-root', HTMLElement);
-  const graphRoot = required('#graph-root', HTMLElement);
-  const listRoot = required('#list-root', HTMLElement);
-  const tabs = [...document.querySelectorAll<HTMLButtonElement>('[data-tab]')];
-  const strips = [...document.querySelectorAll<HTMLButtonElement>('[data-toggle]')];
-  for (const tab of tabs) {
-    tab.addEventListener('click', () => store.setSideTab(tab.dataset.tab === 'history' ? 'history' : 'facts'));
-    tab.addEventListener('keydown', event => {
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-      event.preventDefault();
-      store.setSideTab(store.state.sideTab === 'facts' ? 'history' : 'facts');
-      document.querySelector<HTMLButtonElement>(`[data-tab="${store.state.sideTab}"]`)?.focus();
-    });
-  }
-  for (const strip of strips) strip.addEventListener('click', () => store.toggleColumn(strip.dataset.toggle === 'rule' ? 'rule' : 'facts'));
-  store.watch(s => [s.collapsed, s.narrow, s.sideTab, s.layout], () => {
-    const { collapsed, narrow, sideTab, layout } = store.state;
-    workspace.classList.toggle('facts-collapsed', collapsed.facts && !narrow);
-    workspace.classList.toggle('rule-collapsed', collapsed.rule && !narrow);
-    for (const strip of strips) strip.hidden = narrow || !collapsed[strip.dataset.toggle === 'rule' ? 'rule' : 'facts'];
-    for (const tab of tabs) {
-      const selected = tab.dataset.tab === sideTab;
-      tab.setAttribute('aria-selected', String(selected));
-      tab.tabIndex = selected ? 0 : -1;
-    }
-    factsRoot.hidden = sideTab !== 'facts';
-    historyRoot.hidden = sideTab !== 'history';
-    graphRoot.hidden = layout !== 'canvas';
-    listRoot.hidden = layout !== 'list';
-    if (!narrow) shell.placeRuleDetail(undefined);
-  });
+// While the inspector is a sheet at the bottom of the window, the toast sits
+// above it rather than over it.
+function liftToastAboveSheet(host: HTMLElement, inspector: HTMLElement) {
+  const sync = () => {
+    const sheet = !inspector.hidden && getComputedStyle(inspector).position !== 'static';
+    host.style.setProperty('--toast-lift', sheet ? `${inspector.offsetHeight}px` : '0px');
+  };
+  new ResizeObserver(sync).observe(inspector);
+  new MutationObserver(sync).observe(inspector, { attributes: true, attributeFilter: ['hidden'] });
+  addEventListener('resize', sync);
 }
 
 // Speaks receipts, refusals, a new hold, and changes in the error count.
@@ -253,7 +326,6 @@ function announceChanges(store: Store, shell: Shell) {
 // Elements where a key belongs to the text under the caret, not to the page.
 function editable(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  if (target.closest('[data-region="code"]')) return true;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
   if (target instanceof HTMLInputElement) return !['button', 'checkbox', 'radio', 'submit', 'reset'].includes(target.type);
   return target instanceof HTMLElement && target.isContentEditable;
@@ -261,22 +333,24 @@ function editable(target: EventTarget | null): boolean {
 
 // Global keys run in the bubbling phase and skip any event a region already
 // handled with preventDefault, so a region's own Esc or arrow keys win.
-function bindKeys(store: Store) {
-  const keys = required('#keys', HTMLDialogElement);
-  required('#keys-close', HTMLButtonElement).addEventListener('click', () => keys.close());
+function bindKeys(store: Store, find: Find, keys: HTMLDialogElement) {
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return;
-    const state: State = store.state;
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     if (command && !event.altKey && (key === 'z' || key === 'y')) {
-      if (editable(event.target)) return; // the code pane and text fields undo their own text
+      if (editable(event.target)) return; // text fields undo their own text
       event.preventDefault();
       if (key === 'y' || event.shiftKey) void store.redo();
       else void store.undo();
       return;
     }
-    if (event.key === 'Escape' && state.held) {
+    if (command && !event.altKey && !event.shiftKey && key === 'f') {
+      event.preventDefault();
+      find.open();
+      return;
+    }
+    if (event.key === 'Escape' && store.state.held) {
       event.preventDefault();
       store.cancel();
       return;
@@ -286,9 +360,9 @@ function bindKeys(store: Store) {
       event.preventDefault();
       if (keys.open) keys.close();
       else keys.showModal();
-    } else if ((event.key === '[' || event.key === ']') && !state.narrow) {
+    } else if (event.key === '/') {
       event.preventDefault();
-      store.toggleColumn(event.key === '[' ? 'facts' : 'rule');
+      find.open();
     }
   });
 }

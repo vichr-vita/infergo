@@ -1,0 +1,177 @@
+/* The inspector: a 280 px card panel docked at the right of the canvas, and a
+   bottom sheet at most half the height under 720 px. A header, then short
+   sections split by 1 px borders, each with an 11 px muted heading. */
+#inspector {
+  width: var(--inspector);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--border);
+  background: var(--card);
+  scrollbar-width: thin;
+}
+@media (max-width: 720px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  #inspector {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 5;
+    width: auto;
+    max-height: 50%;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    box-shadow: var(--shadow-lg);
+  }
+}
+
+/* An action that is off stays hoverable so its tooltip can say why. */
+#inspector .btn[aria-disabled="true"] { pointer-events: auto; cursor: not-allowed; }
+
+.inspector-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--topbar);
+  padding: 8px 8px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+.inspector-glyph { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--muted-foreground); border-radius: var(--radius-sm); }
+.inspector-glyph:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.inspector-glyph[data-tone="primary"] { color: var(--primary); }
+.inspector-glyph[data-tone="error"] { color: var(--error-foreground); }
+.inspector-tile { width: 20px; height: 20px; background: var(--accent); color: var(--foreground); }
+.inspector-tile > svg { width: 14px; height: 14px; }
+.inspector-title { flex: 0 1 auto; min-width: 0; font: 600 var(--text-sm)/18px var(--font-sans); overflow-wrap: anywhere; }
+.inspector-title.mono { font-family: var(--font-mono); }
+.inspector-title:focus { outline: none; }
+.inspector-title:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.inspector-trailing { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; }
+.inspector-trailing .badge:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.inspector-type { min-width: 0; color: var(--muted-foreground); font-size: var(--text-2xs); overflow-wrap: anywhere; }
+.inspector-title-host { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.inspector-title-host:empty { display: none; }
+
+.inspector-about { display: grid; gap: 12px; padding: 12px; }
+.inspector-about:not(:has(> :not([hidden], .sr-only, datalist))) { display: none; }
+.inspector-primary { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.inspector-where { min-width: 0; color: var(--muted-foreground); font-size: var(--text-xs); overflow-wrap: anywhere; }
+
+.inspector-requirement {
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  cursor: text;
+  transition: background-color 120ms;
+}
+.inspector-requirement:hover { background: var(--accent); }
+.inspector-requirement:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
+.inspector-placeholder { color: var(--muted-foreground); }
+.inspector-requirement-host:empty { display: none; }
+.inspector-requirement-form { display: grid; gap: 4px; }
+.inspector-requirement-edit { display: block; width: 100%; height: auto; min-height: var(--control); padding: 4px 6px; overflow: hidden; font-size: var(--text-sm); line-height: 20px; resize: none; }
+
+.inspector-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--control-sm); }
+
+.inspector-section { padding: 8px 12px 12px; border-top: 1px solid var(--border); }
+.inspector-about[hidden] + .inspector-section, .inspector-header + .inspector-section { border-top: 0; }
+.inspector-heading { display: flex; align-items: center; gap: 6px; min-height: var(--control-sm); margin-bottom: 4px; color: var(--muted-foreground); font: 500 var(--text-2xs)/16px var(--font-sans); }
+.inspector-heading > .btn { margin-left: auto; }
+.inspector-count { font-variant-numeric: tabular-nums; }
+.inspector-body { display: grid; gap: 8px; }
+.inspector-host:empty { display: none; }
+
+.inspector-form { display: grid; gap: 6px; }
+.inspector-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 96px); gap: 4px; }
+
+.inspector-problems { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.inspector-problem { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 6px 8px; font-size: var(--text-xs); line-height: 16px; }
+.inspector-problem > svg { margin-top: 1px; color: var(--error-foreground); }
+.inspector-problem.problem-warning > svg { color: var(--warning-foreground); }
+.inspector-problem-text { overflow-wrap: anywhere; }
+.inspector-fixes { display: flex; flex-wrap: wrap; grid-column: 2; gap: 4px; min-width: 0; }
+
+/* Chips: a fact is a pill on a flat fill, a rule a small raised card, as on the canvas. */
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.chips:empty { display: none; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: var(--control-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  transition: border-color 120ms;
+}
+.chip:hover { border-color: var(--input); }
+.chip-rule { border-radius: var(--radius-md); background: var(--card); box-shadow: var(--shadow-xs); }
+.chip-main {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chip-main:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.chip:has(> .chip-remove:not([hidden])) .chip-main { padding-right: 2px; }
+.chip-glyph { display: inline-flex; flex: none; color: var(--muted-foreground); }
+.chip-glyph > svg { width: 12px; height: 12px; }
+.chip-glyph[data-glyph="flag"] { color: var(--primary); }
+.chip-name { min-width: 0; overflow: hidden; font-size: var(--text-xs); line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
+.chip-rule .chip-name { font-weight: 600; }
+.chip-remove {
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 3px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.chip-remove:hover { background: var(--accent); color: var(--foreground); }
+.chip-remove:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
+.chip-remove[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.chip-error { border-style: dashed; border-color: var(--error); }
+.chip-error .chip-glyph { color: var(--error-foreground); }
+.chip-pending { border-style: dashed; border-color: var(--primary); background: var(--primary-surface); color: var(--primary); }
+.chip-pending .chip-main { cursor: default; }
+@media (pointer: coarse) {
+  .chip { height: var(--control); }
+  .chip-remove::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; translate: -50% -50%; }
+}
+
+/* The wire reads top to bottom: its source, an arrow, its target. */
+.inspector-edge { display: grid; justify-items: start; gap: 4px; }
+.inspector-edge-arrow { display: inline-flex; padding-left: 10px; color: var(--muted-foreground); rotate: 90deg; }
+
+.inspector-footer { display: flex; align-items: center; gap: 4px; padding: 8px; border-top: 1px solid var(--border); }
+.inspector-actions { display: flex; gap: 2px; }
+.inspector-confirm-host { flex: 1 1 auto; min-width: 0; padding-left: 4px; }
+.inspector-confirm-host:empty { display: none; }

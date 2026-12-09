@@ -35,6 +35,8 @@
   --primary-border: color-mix(in srgb, var(--primary) 32%, transparent);
   --edge: #a1a1aa;
   --canvas-dot: #e4e4e7;
+  /* The dimmed page behind a modal dialog. */
+  --overlay: rgb(0 0 0 / 24%);
 
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
@@ -43,6 +45,8 @@
   --text-xs: 0.75rem;
   --text-2xs: 0.6875rem;
   --text-3xs: 0.625rem;
+  /* Fields on touch screens: iOS zooms into a field under 16 px on focus. */
+  --text-touch: 1rem;
 
   --radius: 8px;
   --radius-sm: 4px;
@@ -92,6 +96,7 @@
     --primary-border: color-mix(in srgb, var(--primary) 48%, transparent);
     --edge: rgb(255 255 255 / 26%);
     --canvas-dot: rgb(255 255 255 / 9%);
+    --overlay: rgb(0 0 0 / 60%);
 
     --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);
     --shadow-md: 0 6px 16px -4px rgb(0 0 0 / 70%);

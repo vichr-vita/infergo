@@ -8,8 +8,8 @@
 //
 // editor.js bundles src/boot.ts. Its header carries the full licence of every
 // third-party package that ends up in the bundle, read from the esbuild
-// metafile plus those packages' runtime dependencies, so adding CodeMirror or
-// dagre needs no change here.
+// metafile plus those packages' runtime dependencies, so adding a package
+// such as dagre or lucide needs no change here.
 //
 // editor.css is src/ui/*.css (the design system, see DESIGN.md), then
 // src/shell.css, then every other src/<region>/**/*.css in path order. A region
