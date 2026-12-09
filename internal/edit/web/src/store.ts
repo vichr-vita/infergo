@@ -4,11 +4,11 @@
 // click, keyboard) and every server call. README.md has a worked example.
 import type { Api, Connection, Result } from './api';
 import {
-  addReadOp, deriveGraph, edgeKey, opRule, renamedFact, renamedRule, sameOp, verdict, verdictMessage, verdicts,
+  addReadOp, deriveGraph, edgeKey, renamedFact, renamedRule, sameOp, verdict, verdictMessage, verdicts,
   type Edge, type Graph, type Verdict, type Wire,
 } from './derive';
 import type {
-  ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Rule, Values,
+  ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Values,
 } from './protocol';
 
 export type { Edge, Graph, Verdict, Wire } from './derive';
@@ -37,7 +37,7 @@ export type Held = {
   verdict?: Verdict;
 };
 
-/** What the status line reports: the newest receipt, a refusal, or a failed request. */
+/** What the toast reports: the newest receipt, a refusal, or a failed request. */
 export type Notice =
   | { kind: 'receipt'; action: 'apply' | 'undo' | 'redo'; receipt: Receipt }
   | { kind: 'refusal'; refusal: Refusal }
@@ -48,7 +48,8 @@ export type Notice =
 /**
  * What the user selected: a rule node, a fact node, or an edge. Callers pass
  * the whole selection, with at most one of `rule`, `fact`, and `edge` set.
- * `wire` is the old rule-to-rule wire and goes away with the old canvas.
+ * `wire` is the old rule-to-rule wire. Nothing sets it any more, but callers still
+ * pass `wire: undefined`, so the field stays until they stop.
  */
 export type Selection = { rule?: string; fact?: string; edge?: Edge; wire?: Wire };
 
@@ -74,32 +75,19 @@ export type State = {
   held?: Held;
   /** The pending diff, for an aimed drop or an arbitrary op (remove button hover, fix link focus). */
   preview?: Preview;
-  /** The newest receipt or refusal, for the status line and the live region. */
+  /** The newest receipt or refusal, for the toast and the live region. */
   notice?: Notice;
   /** Event stream state. */
   connection: Connection;
-  /** Which Api backs the page. The status line names the mock. */
+  /** Which Api backs the page. The page names the mock. */
   backend: Api['kind'];
   /** Number of apply, undo, and redo requests in flight. */
   writing: number;
   /** The header's Find text, trimmed and lower-cased. Regions filter with matchesQuery. */
   query: string;
-  /** The middle column's content: the canvas or the list view. Always `list` when `narrow`. */
-  layout: 'canvas' | 'list';
-  /** True below 1100 px: one column, the list view, and the rule detail under the selected rule. */
-  narrow: boolean;
-  /** The user's choice from the List toggle above 1100 px, kept while narrow. */
-  listChosen: boolean;
-  /** Side columns hidden with `[` and `]`. Ignored while narrow. */
-  collapsed: { facts: boolean; rule: boolean };
-  /** Which list the left column shows. */
-  sideTab: 'facts' | 'history';
 };
 
 type Watcher = { run(state: State): void };
-
-/** A write about to go to the server, as `beforeWrite` hooks see it. */
-export type PendingWrite = { action: 'apply' | 'undo' | 'redo'; op?: Op };
 
 export type WatchOptions<T> = {
   /** Defaults to Object.is, or element-wise Object.is when both values are arrays. */
@@ -123,7 +111,6 @@ export class Store {
   #dirty = false;
   #previewSeq = 0;
   #unsubscribe?: () => void;
-  #beforeWrite = new Set<(write: PendingWrite) => void | Promise<void>>();
 
   private constructor(api: Api, model: Model) {
     this.#api = api;
@@ -131,7 +118,7 @@ export class Store {
     this.#state = {
       model, graph, valuesEnabled: false, history: { entries: [], cursor: 0 },
       selection: {}, connection: 'connecting', backend: api.kind, writing: 0,
-      query: '', layout: 'canvas', narrow: false, listChosen: false, collapsed: { facts: false, rule: false }, sideTab: 'facts',
+      query: '',
     };
   }
 
@@ -173,17 +160,6 @@ export class Store {
     this.#watchers.add(watcher);
     if (options.immediate ?? true) listener(previous, this.#state);
     return () => { this.#watchers.delete(watcher); };
-  }
-
-  /**
-   * Runs `hook` before every apply, undo, and redo is sent, and holds the
-   * write until the promise it returns settles. The code pane uses it to save
-   * unsaved text before another region's gesture lands. Returns the
-   * unregister function.
-   */
-  beforeWrite(hook: (write: PendingWrite) => void | Promise<void>): () => void {
-    this.#beforeWrite.add(hook);
-    return () => { this.#beforeWrite.delete(hook); };
   }
 
   /** Stops the event stream and drops every watcher. */
@@ -235,7 +211,7 @@ export class Store {
   /**
    * Applies exactly the previewed op. With no target it cancels. On an invalid
    * target, or a preview the server refused, it reports why and writes nothing.
-   * The target becomes the selected rule, so the sheet keeps showing it.
+   * The target becomes the selected rule, so the inspector keeps showing it.
    */
   async drop(): Promise<void> {
     const { held, preview, graph } = this.#state;
@@ -288,7 +264,7 @@ export class Store {
 
   /** Applies an op. The new model arrives on the event stream; the receipt or refusal lands in `notice`. */
   apply(op: Op): Promise<Result<ApplyReply>> {
-    return this.#write('apply', () => this.#api.apply(op), op);
+    return this.#write('apply', () => this.#api.apply(op));
   }
 
   undo(): Promise<Result<ApplyReply>> {
@@ -331,7 +307,7 @@ export class Store {
     return result;
   }
 
-  /** Clears the status line's notice. */
+  /** Clears the notice. */
   dismissNotice() {
     if (this.#state.notice) this.#set({ notice: undefined });
   }
@@ -341,26 +317,6 @@ export class Store {
   setQuery(text: string) {
     const query = text.trim().toLocaleLowerCase();
     if (query !== this.#state.query) this.#set({ query });
-  }
-
-  /** Called by the shell when the viewport crosses 1100 px. */
-  setNarrow(narrow: boolean) {
-    if (narrow === this.#state.narrow) return;
-    this.#set({ narrow, layout: narrow || this.#state.listChosen ? 'list' : 'canvas' });
-  }
-
-  /** The List toggle above 1100 px. */
-  setListView(list: boolean) {
-    this.#set({ listChosen: list, layout: list || this.#state.narrow ? 'list' : 'canvas' });
-  }
-
-  toggleColumn(column: 'facts' | 'rule') {
-    const collapsed = this.#state.collapsed;
-    this.#set({ collapsed: { ...collapsed, [column]: !collapsed[column] } });
-  }
-
-  setSideTab(sideTab: State['sideTab']) {
-    if (sideTab !== this.#state.sideTab) this.#set({ sideTab });
   }
 
   setScenario(scenario?: string) {
@@ -402,22 +358,12 @@ export class Store {
     }
   }
 
-  async #write(action: 'apply' | 'undo' | 'redo', send: () => Promise<Result<ApplyReply>>, op?: Op): Promise<Result<ApplyReply>> {
+  async #write(action: 'apply' | 'undo' | 'redo', send: () => Promise<Result<ApplyReply>>): Promise<Result<ApplyReply>> {
     this.#set({ writing: this.#state.writing + 1 });
-    await Promise.all([...this.#beforeWrite].map(async hook => {
-      try {
-        await hook({ action, ...(op ? { op } : {}) });
-      } catch (error) {
-        console.error('A beforeWrite hook failed', error);
-      }
-    }));
     const result = await send();
-    // A code pane save that changes no bytes is refused by the server. That is
-    // not news, so the status line keeps what it shows.
-    const silent = result.kind === 'refused' && result.refusal.reason === 'exists' && op?.op === 'replace_source';
     this.#set({
       writing: this.#state.writing - 1,
-      ...(silent ? {} : { notice: result.kind === 'ok' ? { kind: 'receipt', action, receipt: result.value.receipt } : noticeFor(result) }),
+      notice: result.kind === 'ok' ? { kind: 'receipt', action, receipt: result.value.receipt } : noticeFor(result),
     });
     return result;
   }
@@ -501,29 +447,13 @@ function followSelection(selection: Selection, before: Graph, after: Graph): Sel
 
 // ---- Selectors. Pure functions of State that several regions need. ---------
 
-/**
- * The rule the sheet and the code pane show: the rule a preview edits, else
- * the rule being aimed at, else the selection. This is how the pane shows the
- * target's declaration while a fact is held over it.
- */
-export function shownRule(state: State): Rule | undefined {
-  const fromPreview = state.preview && opRule(state.preview.op);
-  const id = (fromPreview && state.graph.rules.has(fromPreview) ? fromPreview : undefined) ?? state.held?.over ?? state.selection.rule;
-  return id ? state.graph.rules.get(id) : undefined;
-}
-
-/** The ready preview's Change for one rule, if the pending op touches it. */
-export function previewChange(state: State, rule: string): Change | undefined {
-  return state.preview?.state === 'ready' ? state.preview.changes.find(change => change.rule === rule) : undefined;
-}
-
 /** The read a pending add_read would give `rule`, for drawing the teal plus row. */
 export function pendingRead(state: State, rule: string): Fact | undefined {
   const op = state.preview?.op;
   return op?.op === 'add_read' && op.rule === rule ? { name: op.fact, type: op.type } : undefined;
 }
 
-/** True while the compiler has not reported on the current revision. The summary shows "Checking". */
+/** True while the compiler has not reported on the current revision. The top bar shows "Checking". */
 export function checkPending(state: State): boolean {
   return !state.check || state.check.revision < state.model.revision;
 }

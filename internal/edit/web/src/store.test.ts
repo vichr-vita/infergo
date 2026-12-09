@@ -4,7 +4,7 @@ import type { Api, Result } from './api';
 import { fixtures } from './fixtures.check';
 import { mockApi } from './mock';
 import type { ApplyReply, PreviewReply } from './protocol';
-import { canUndo, shownRule, Store, validTargets, type State } from './store';
+import { canUndo, Store, validTargets, type State } from './store';
 
 const instant = { latency: { request: 0, check: 0, values: 0 } };
 
@@ -44,7 +44,6 @@ test('hold, aim, drop adds the read, and undo takes it back', async () => {
 
   store.aim('ReviewRequired');
   assert.equal(store.state.preview?.state, 'loading');
-  assert.equal(shownRule(store.state)?.id, 'ReviewRequired');
   await until(store, state => state.preview?.state === 'ready');
   const preview = store.state.preview;
   assert.ok(preview?.state === 'ready');

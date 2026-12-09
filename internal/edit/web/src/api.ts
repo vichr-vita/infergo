@@ -27,7 +27,7 @@ export type EventHandlers = { [K in keyof EventPayloads]: (data: EventPayloads[K
 };
 
 export interface Api {
-  /** `server` for the real backend, `mock` for the in-memory one. The status line names the mock. */
+  /** `server` for the real backend, `mock` for the in-memory one. The page names the mock. */
   readonly kind: 'server' | 'mock';
   model(): Promise<Result<Model>>;
   /** Computes the changes an operation would make. Writes nothing. */

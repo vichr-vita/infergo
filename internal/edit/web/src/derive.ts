@@ -11,11 +11,6 @@ import type { Fact, Model, Op, Rule } from './protocol';
  */
 export type Wire = { fact: string; from: string; to: string };
 
-/** Stable identity of a wire, for keyed DOM updates and selection comparison. */
-export function wireKey(wire: Wire): string {
-  return `${wire.from}>${wire.fact}>${wire.to}`;
-}
-
 /**
  * Everything the page knows about one fact name. `type` is the input field's
  * type when the fact is an input, otherwise the first producer's, otherwise the
@@ -218,7 +213,7 @@ export function verdicts(graph: Graph, fact: string): Map<string, Verdict> {
   return new Map([...graph.rules.keys()].map(id => [id, verdict(graph, fact, id)]));
 }
 
-/** One sentence saying why a rule cannot take a fact, for the status line, the sheet, and the picker. */
+/** One sentence saying why a rule cannot take a fact, for the toast, the inspector, and the picker. */
 export function verdictMessage(result: Verdict, fact: string, ruleId: string, graph?: Graph): string {
   if (result.ok) return `${ruleId} can read ${fact}`;
   switch (result.reason) {
@@ -286,11 +281,6 @@ export function renamedFact(before: Graph, after: Graph, name: string): string |
   const left = [...before.facts.keys()].filter(fact => !after.facts.has(fact));
   const arrived = [...after.facts.values()].filter(fact => !before.facts.has(fact.name));
   return left.length === 1 && arrived.length === 1 && arrived[0]!.input === old.input ? arrived[0]!.name : undefined;
-}
-
-/** The rule an operation edits, when it targets exactly one. */
-export function opRule(op: Op): string | undefined {
-  return 'rule' in op ? op.rule : undefined;
 }
 
 /** Whether two operations are the same request. Ops are small, flat JSON, so a JSON comparison suffices. */
