@@ -39,33 +39,21 @@
    visible when zoomed far out. */
 .graph-wires .wire-arrow { fill: var(--edge); stroke: var(--edge); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; transition: fill 120ms, stroke 120ms, opacity 120ms; }
 .graph-wires .wire-hit { fill: none; stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
-.graph-wires .wire.near .wire-line, .graph-wires .wire.lit .wire-line { stroke: var(--primary); }
-.graph-wires .wire.near .wire-arrow, .graph-wires .wire.lit .wire-arrow { fill: var(--primary); stroke: var(--primary); }
+/* At rest a wire is a quiet grey, so the nodes lead. It takes the accent while the pointer is on it (`.open`), while it
+   touches the selected or the pointed-at node, and while it is selected. */
+.graph-wires .wire:is(.near, .lit, .open) .wire-line { stroke: var(--primary); }
+.graph-wires .wire:is(.near, .lit, .open) .wire-arrow { fill: var(--primary); stroke: var(--primary); }
 .graph-wires .wire.error .wire-line { stroke: var(--error); }
 .graph-wires .wire.error .wire-arrow { fill: var(--error); stroke: var(--error); }
 .graph-wires .wire.cycle .wire-line { stroke: var(--warning); stroke-width: 2; }
 .graph-wires .wire.cycle .wire-arrow { fill: var(--warning); stroke: var(--warning); }
 .graph-wires .wire.selected .wire-line { stroke: var(--primary); stroke-width: 2; }
 .graph-wires .wire.selected .wire-arrow { fill: var(--primary); stroke: var(--primary); }
-.graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow, .graph-wires .wire.dim .wire-ends, .graph-wires .wire.dim .wire-dots { opacity: 0.25; }
-/* A long wire (its path longer than about two steps), or one that runs under a node it does not connect, rests as its
-   two ends: a straight horizontal stub beside each port, each finished with a small dot that says the wire continues
-   elsewhere, and the arrowhead, nothing between (layout.ts, wireStubs). Only the stubs take the pointer. It is whole,
-   and clickable all along, while an end node is hovered, focused, selected, or lit, while the pointer is on one of its
-   ends (`.open`), while it is selected, and always when it is in error or on a cycle. */
-.graph-wires .wire-ends, .graph-wires .wire-dots, .graph-wires .wire-ends-hit { display: none; fill: none; vector-effect: non-scaling-stroke; }
-.graph-wires .wire-ends { stroke: var(--edge); stroke-width: 1.5; }
-/* Zero-length segments: the round cap draws each as a dot 3 px across, at any zoom. */
-.graph-wires .wire-dots { stroke: var(--edge); stroke-width: 3; stroke-linecap: round; }
-.graph-wires .wire-ends-hit { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
-/* The stubs keep the pointer once the wire is whole too: where the path bends at once, a stub is not on the path, and
-   the wire must not close under the pointer that opened it. */
-.graph-wires .wire.long .wire-ends-hit { display: inline; }
-.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) :is(.wire-ends, .wire-dots) { display: inline; }
-.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) :is(.wire-line, .wire-hit) { display: none; }
-/* A wire shown whole (selected, near the selected node, lit, open, in error, or on a cycle) has a copy in the layer
-   above the nodes, so it never vanishes under a node it passes. The copy is fainter: where no node is, it lies on the
-   wire itself and the colour is the wire's; over a node it does not connect, only the fainter copy shows. */
+.graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow { opacity: 0.25; }
+/* Every wire is drawn whole, from port to port, at every zoom and during every gesture. A wire that is lit, selected,
+   pointed at, in error, or on a cycle, and one that runs under a node it does not connect (`.crosses`, when no clean
+   way round it exists), has a copy in the layer above the nodes, so no node breaks it. The copy is fainter: where no
+   node is, it lies on the wire itself and the colour is the wire's; over a node, only the fainter copy shows. */
 .graph-wires-top { z-index: 5; }
 .graph-wires-top .wire { opacity: 0.6; }
 .graph-wires .wire-pending { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 2; vector-effect: non-scaling-stroke; }
@@ -237,12 +225,20 @@
 /* A fact shows its name where its grown pill fits at rest (`.rest`) and at once while it is hovered, focused,
    selected, held, under a pulled wire, a Find match, or wired to the rule that is (`.named`). At rest, where the whole
    name fits nowhere, it may show as much of it as fits with an ellipsis (`.shortened`, --t-short); named on demand it
-   is whole. Otherwise it is a plain pill, filled solid so it reads as a shape on its own. A named pill grows to its
-   left, keeping its out port where it is, or with `.grow-right` to its right, keeping its in port, and it is centred
-   on its place. */
-.graph-viewport.overview .graph-nodes .node-fact:not(.rest, .named) { border-color: var(--input); background: var(--shape-fact); }
-.graph-viewport.overview .graph-nodes .node-fact.kind-output:not(.rest, .named) { border-color: var(--primary-border); background: var(--shape-output); }
+   is whole. Otherwise it keeps its detail size and look and shows an ellipsis where the name would be, which says the
+   name is there: pointing at the pill shows it whole. A named pill grows to its left, keeping its out port where it is,
+   or with `.grow-right` to its right, keeping its in port, and it is centred on its place. */
 .graph-viewport.overview .graph-nodes .node-fact:not(.rest, .named) .node-name { visibility: hidden; }
+.graph-viewport.overview .graph-nodes .node-fact:not(.rest, .named)::before {
+  content: "\2026";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  font-size: calc(10px / var(--zoom, 1));
+}
 .graph-viewport.overview .graph-nodes .node-fact.shortened:not(.named) { --t-shown: var(--t-short); }
 .graph-viewport.overview .graph-nodes .node-fact.shortened:not(.named) .node-name { overflow: hidden; text-overflow: ellipsis; }
 .graph-viewport.overview .graph-nodes .node-fact:is(.rest, .named) {
@@ -297,15 +293,18 @@
 .graph-viewport.no-tiles { --tile-room: 0px; }
 .graph-viewport.no-tiles .graph-nodes .node-tile { display: none; }
 
-/* Below zoom 0.35 every node is a plain shape. Nothing moves, only text and icons hide. */
+/* Below zoom 0.35 every node is a small outline of itself: a card or a pill with its own fill and a border kept at
+   1 px on screen, --muted-foreground for a rule, --edge for a fact, --primary for a requested output, so it still
+   reads as a card or a pill and rules stand out. Nothing moves; text, icons, badges, and Edit hide, and the tooltip
+   names the node. */
 .graph-viewport.far .graph-nodes :is(.node-name, .node-icon, .node-tile, .node-badge, .node-count, .node-edit) { visibility: hidden; }
-/* A 1 px border scaled this far is a hairline, so the shapes carry a fill: rules darker than facts, as in the minimap. */
-.graph-viewport.far .graph-nodes .node-rule { background: var(--shape-rule); }
-.graph-viewport.far .graph-nodes .node-fact { background: var(--shape-fact); }
-.graph-viewport.far .graph-nodes .node-fact.kind-output { background: var(--shape-output); }
-.graph-viewport.far .graph-nodes .node.selected { background: var(--primary); }
-/* The shapes are small this far out, so wires at rest take a stronger colour to stay visible. */
-.graph-viewport.far .graph-wires { --edge: var(--edge-far); }
+.graph-viewport.far .graph-nodes .node { border-width: calc(1px / var(--zoom, 1)); box-shadow: none; }
+.graph-viewport.far .graph-nodes .node-rule { border-color: var(--muted-foreground); }
+.graph-viewport.far .graph-nodes .node-fact { border-color: var(--edge); }
+.graph-viewport.far .graph-nodes .node-fact.kind-output { border-color: var(--primary); }
+.graph-viewport.far .graph-nodes .node:is(.selected, .lit, .source, .aimed, .valid) { border-color: var(--primary); }
+.graph-viewport.far .graph-nodes .node.has-error { border-color: var(--error); }
+.graph-viewport.far .graph-nodes .node.selected { box-shadow: 0 0 0 calc(2px / var(--zoom, 1)) var(--primary-ring); }
 .node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md); }
 
 /* The unscaled layer over the canvas: forms, the refused note, the toolbar ghost. */

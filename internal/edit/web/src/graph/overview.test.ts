@@ -7,8 +7,8 @@ const rule = (key: string, x: number, y: number, one = 100, two?: number, docked
 const fact = (key: string, x: number, y: number, priority = 0, side: OverviewFact['side'] = 'left'): OverviewFact =>
   ({ key, rect: { x, y, width: 120, height: 26 }, text: 80, priority, side });
 // A fact with a 16-character name, 7 units a character at 12 px.
-const named = (key: string, x: number, y: number, priority = 0, fewest?: number, dock?: OverviewFact['dock']): OverviewFact =>
-  ({ key, rect: { x, y, width: 120, height: 26 }, text: 112, chars: 16, priority, side: 'right', ...(fewest ? { fewest } : {}), ...(dock ? { dock } : {}) });
+const named = (key: string, x: number, y: number, priority = 0, dock?: OverviewFact['dock']): OverviewFact =>
+  ({ key, rect: { x, y, width: 120, height: 26 }, text: 112, chars: 16, priority, side: 'right', ...(dock ? { dock } : {}) });
 
 test('at the detail floor a node keeps its detail size, and text stops shrinking below it', () => {
   assert.deepEqual(ruleSize({ width: 152, height: 36 }, 100, 1, 0.92), { width: 152, height: 36 });
@@ -64,17 +64,11 @@ test('a card with no room for the usual padding takes the tight padding', () => 
   assert.deepEqual(declutter([rule('rule:A', 0, 0, 200)], [], 0.42).rules.get('rule:A'), { lines: 1, lift: 1 });
 });
 
-test('facts are named by priority where the grown pill is clear, and the rest stay plain pills', () => {
+test('facts are named by priority where the grown pill is clear, and the rest stay unnamed', () => {
   // Two facts so close that only one grown pill fits; the input (priority 0) wins.
   const out = declutter([], [fact('fact:derived', 0, 35, 2), fact('fact:input', 0, 0, 0)], 0.42);
   assert.equal(out.facts.get('fact:input')!.rest, true);
   assert.equal(out.facts.get('fact:derived')!.rest, false);
-});
-
-test('a fact is named only inside the view and clear of the floating controls', () => {
-  assert.equal(declutter([], [fact('fact:a', 0, 0)], 0.42, { view: { x: -50, y: -50, width: 100, height: 100 } }).facts.get('fact:a')!.rest, false);
-  assert.equal(declutter([], [fact('fact:a', 0, 0)], 0.42, { blocked: [{ x: 100, y: 0, width: 10, height: 10 }] }).facts.get('fact:a')!.rest, false);
-  assert.equal(declutter([], [fact('fact:a', 0, 0)], 0.42, { view: { x: -500, y: -500, width: 1000, height: 1000 } }).facts.get('fact:a')!.rest, true);
 });
 
 test('a rule that boxes in a later one is decided again', () => {
@@ -98,13 +92,13 @@ test('no two boxes overlap when everything fits', () => {
 test('a fact whose whole name fits nowhere is named with as many characters as fit, at least six, and an ellipsis', () => {
   // A result docked under a card grows only to the right. At 0.5 its whole name needs a pill about 220 units wide;
   // a rule 200 units to the right leaves room for about 13 characters.
-  const out = declutter([rule('rule:B', 200, 0)], [named('fact:a', 0, 0, 3, undefined, 'under')], 0.5);
+  const out = declutter([rule('rule:B', 200, 0)], [named('fact:a', 0, 0, 3, 'under')], 0.5);
   const look = out.facts.get('fact:a')!;
   assert.equal(look.rest, true);
   assert.ok(look.text! < 112 && look.text! >= 7 * 7, JSON.stringify(look));
   assert.ok(out.boxes.get('fact:a')!.x + out.boxes.get('fact:a')!.width <= 200);
-  // With room for fewer than its own `fewest` characters, it stays a plain pill.
-  assert.equal(declutter([rule('rule:B', 200, 0)], [named('fact:a', 0, 0, 3, 15, 'under')], 0.5).facts.get('fact:a')!.rest, false);
+  // With room for fewer than six, it is left unnamed.
+  assert.equal(declutter([rule('rule:B', 90, 0)], [named('fact:a', 0, 0, 3, 'under')], 0.5).facts.get('fact:a')!.rest, false);
 });
 
 test('a rule with no room for any whole look shows its name shortened on one line, clear of its neighbours', () => {

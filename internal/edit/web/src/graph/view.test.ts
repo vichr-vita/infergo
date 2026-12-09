@@ -90,7 +90,7 @@ test('the first view centres on the nodes at the left end, never on the empty mi
   assert.ok(showsAny(view, { width: 1440, height: 856 }, row));
 });
 
-test('the zoom tier: detail from 0.92, where 12 px names are 11 px on screen, overview from 0.35, plain shapes below', () => {
+test('the zoom tier: detail from 0.92, where 12 px names are 11 px on screen, overview from 0.35, shapes below', () => {
   assert.equal(tierOf(1), 'detail');
   assert.equal(tierOf(0.92), 'detail');
   assert.ok(12 * zoomTiers.detail >= 11);
