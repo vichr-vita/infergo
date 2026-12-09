@@ -71,8 +71,8 @@ test('undo and redo restore exact bytes for wiring, unwiring, renaming, new rule
 
   await roundTrip(page, editor, 'Deleted rule LoyaltyTopUp', async () => {
     await inspect(page, 'rule:LoyaltyTopUp');
+    // Nothing reads LoyaltyTopUp's result, so Delete acts at once.
     await view(page).locator('[data-action="delete"]').click();
-    await view(page).locator('.inline-confirm').getByRole('button', { name: 'Delete', exact: true }).click();
   });
 
   await roundTrip(page, editor, 'Rewrote the requirement of TenureAward', async () => {

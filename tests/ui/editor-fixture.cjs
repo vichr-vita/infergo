@@ -237,6 +237,21 @@ async function fit(page) {
   await expect(button).toHaveAttribute('aria-pressed', 'true');
 }
 
+/** The view once it has stopped moving: waits until two reads, one poll apart, agree. */
+async function viewAtRest(page) {
+  let last;
+  await expect.poll(async () => {
+    const now = JSON.stringify(await transform(page));
+    const still = now === last;
+    last = now;
+    return still;
+  }).toBe(true);
+  return transform(page);
+}
+
+/** The zoom tier the canvas draws in: `detail`, `overview`, or `shapes`. */
+const tier = page => page.evaluate(() => window.infergoCanvas.tier());
+
 /** The screen box of every node, by key. */
 const nodeBoxes = page => page.locator('[data-node]').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
   const { x, y, width, height } = node.getBoundingClientRect();
@@ -429,9 +444,9 @@ async function select(page, key) {
 const inspector = page => page.locator('#inspector');
 const inspectorTitle = page => page.locator('#inspector .inspector-view:not([hidden]) .inspector-title');
 
-/** Selects a node and checks the inspector shows it. */
+/** Selects a node and checks the inspector shows it. Names show only from zoom 0.6 up (the detail tier), so it zooms in to there first. */
 async function inspect(page, key) {
-  await showNode(page, key, 0.5);
+  await showNode(page, key, 0.65);
   await select(page, key);
   await expect(page.locator('#inspector')).toHaveAttribute('data-kind', key.startsWith('rule:') ? 'rule' : 'fact');
   await expect(inspectorTitle(page)).toHaveText(key.slice(key.indexOf(':') + 1));
@@ -468,5 +483,5 @@ const test = base.extend({
 module.exports = {
   test, expect, startEditor, ready, settled, showNodes, wirePoint, bonusRules, bonusNodes, changedLines, commentLines,
   node, ruleNode, factNode, wire, readWire, produceWire, positions, transform, toast, fit, centre, showNode,
-  toCanvas, nodeBoxes, emptySpot, drag, dragTile, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
+  toCanvas, nodeBoxes, viewAtRest, tier, emptySpot, drag, dragTile, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
 };

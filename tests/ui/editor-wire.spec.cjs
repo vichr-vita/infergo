@@ -188,6 +188,8 @@ test('Esc puts a held fact down without writing', async ({ app: page, editor }) 
   await page.keyboard.press('w');
   await expect(page.locator('#announcer')).toContainText('Holding financeRequired');
   await page.keyboard.press('Escape');
+  // Putting the fact down hands focus back to it, so the next key lands there.
+  await expect(factNode(page, 'financeRequired')).toBeFocused();
   await page.keyboard.press('Enter');
   expect(editor.read()).toBe(before);
   await expect(page.locator('#undo')).toBeDisabled();

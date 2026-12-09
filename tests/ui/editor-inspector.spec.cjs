@@ -3,7 +3,7 @@
 // bytes it leaves behind when it is undone or taken back.
 const {
   test, expect, changedLines, node, ruleNode, factNode, readWire, produceWire, toast, positions, inspect, inspector, inspectorTitle,
-  settled, emptySpot,
+  settled, emptySpot, nameField, showNode,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
@@ -131,6 +131,8 @@ test('Delete rule asks once, Keep leaves the rule alone, and Delete removes the 
   await view(page).locator('[data-action="delete"]').click();
   const ask = view(page).locator('.inline-confirm');
   await expect(ask).toContainText('Delete TenureAward?');
+  // It says what else goes with the rule: a rule reads its result.
+  await expect(ask).toContainText('reads its result');
   await expect(ask.getByRole('button', { name: 'Keep' })).toBeFocused();
   expect(editor.read()).toBe(before);
   await ask.getByRole('button', { name: 'Keep' }).click();
@@ -259,9 +261,11 @@ test('removing an input takes its field out of the Inputs struct', async ({ app:
   expect(editor.read('facts.go')).toContain('`fact:"loyaltyYears"`');
   await expect(inspectorTitle(page)).toHaveText('loyaltyYears');
 
+  // No rule reads the new input, so nothing but the field goes with it and Delete acts at once, with no question.
   await view(page).locator('[data-action="delete"]').click();
-  await view(page).locator('.inline-confirm').getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(factNode(page, 'loyaltyYears')).toHaveCount(0);
+  await expect(view(page).locator('.inline-confirm')).toHaveCount(0);
+  await expect(toast(page)).toContainText('loyaltyYears');
   expect(editor.read('facts.go')).toBe(before);
   await expect(inspector(page)).toBeHidden();
 });
@@ -281,4 +285,64 @@ test('Close hides the inspector, and it stays hidden after the next model change
   await view(page).locator('.inspector-title').focus();
   await page.keyboard.press('Escape');
   await expect(inspector(page)).toBeHidden();
+});
+
+test('Delete on a rule nothing reads deletes it at once, from the canvas and from the inspector', async ({ app: page, editor }) => {
+  const before = editor.read();
+  const add = async name => {
+    await page.locator('#graph-root').focus();
+    await page.keyboard.press('n');
+    await expect(nameField(page)).toBeFocused();
+    await page.keyboard.type(name);
+    await page.keyboard.press('Enter');
+    await expect(ruleNode(page, name)).toBeVisible();
+  };
+
+  // From the canvas: focus the rule and press Delete.
+  await add('FirstSpare');
+  await ruleNode(page, 'FirstSpare').focus();
+  await page.keyboard.press('Delete');
+  await expect(ruleNode(page, 'FirstSpare')).toHaveCount(0);
+  await expect(toast(page)).toContainText('Deleted rule FirstSpare');
+  await expect(page.locator('.inline-confirm')).toHaveCount(0);
+
+  // From the inspector: the button deletes without a question too.
+  await add('SecondSpare');
+  await expect(inspectorTitle(page)).toHaveText('SecondSpare');
+  await view(page).locator('[data-action="delete"]').click();
+  await expect(ruleNode(page, 'SecondSpare')).toHaveCount(0);
+  await expect(toast(page)).toContainText('Deleted rule SecondSpare');
+  await expect(page.locator('.inline-confirm')).toHaveCount(0);
+
+  // Undo is what makes the missing question safe: it brings the rule back, and Undo twice leaves the file as it was.
+  await page.locator('#undo').click();
+  await expect(ruleNode(page, 'SecondSpare')).toHaveCount(1);
+  await page.locator('#undo').click();
+  await page.locator('#undo').click();
+  await page.locator('#undo').click();
+  await expect.poll(() => editor.read()).toBe(before);
+});
+
+test('Delete on the canvas asks when a rule reads the result, starts on Keep, and Keep keeps while Delete deletes', async ({ app: page, editor }) => {
+  const before = editor.read();
+  await showNode(page, 'rule:TenureAward', 0.65);
+  await ruleNode(page, 'TenureAward').focus();
+  await page.keyboard.press('Delete');
+  const ask = page.locator('.graph-confirm .inline-confirm');
+  await expect(ask).toContainText('Delete TenureAward?');
+  await expect(ask).toContainText('reads its result');
+  await expect(ask.getByRole('button', { name: 'Keep' })).toBeFocused();
+  expect(editor.read()).toBe(before);
+
+  await ask.getByRole('button', { name: 'Keep' }).click();
+  await expect(ask).toHaveCount(0);
+  expect(editor.read()).toBe(before);
+  await expect(ruleNode(page, 'TenureAward')).toHaveCount(1);
+
+  await ruleNode(page, 'TenureAward').focus();
+  await page.keyboard.press('Delete');
+  await ask.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(toast(page)).toContainText('Deleted rule TenureAward');
+  await expect(ruleNode(page, 'TenureAward')).toHaveCount(0);
+  expect(editor.read()).not.toContain('TenureAward');
 });

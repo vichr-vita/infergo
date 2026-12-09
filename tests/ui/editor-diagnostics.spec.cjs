@@ -2,15 +2,22 @@
 // would, and each problem must show on the node it is about, in the inspector,
 // and in the problems popover, with a fix button where the editor can repair
 // it. The evaluator on disk follows the compiler's verdict.
-const { test, expect, node, ruleNode, factNode, wire, readWire, toast, inspect, settled } = require('./editor-fixture.cjs');
+const { test, expect, node, ruleNode, factNode, wire, readWire, toast, inspect, settled, showNode } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
 const problems = page => page.locator('[data-action="problems"]');
 const popover = page => page.locator('#problems-popover');
 const evaluator = page => page.locator('#evaluator');
-/** The badge on a node: the count of its errors, or of its warnings when it has no errors. */
-const badge = (page, key) => node(page, key).locator('.node-badge');
+/**
+ * The problem count of a rule: its errors, or its warnings when it has no
+ * errors, in the rule's icon tile (`.node-tile.has-count`). Tiles show from
+ * zoom 0.6 up, so the view zooms in on the rule first.
+ */
+const count = async (page, key) => {
+  await showNode(page, key, 0.65);
+  return node(page, key).locator('.node-tile.has-count');
+};
 const inspectorProblems = page => page.locator('#inspector .inspector-view:not([hidden]) .inspector-problem');
 
 async function openProblems(page) {
@@ -28,9 +35,10 @@ test('a missing producer shows on the rule, the inspector, and the popover, and 
   await expect(problems(page)).toHaveAttribute('data-errors', '1');
   await expect(problems(page)).toHaveAttribute('data-warnings', '0');
   await expect(ruleNode(page, 'FinalBonus')).toHaveClass(/has-error/);
-  await expect(badge(page, 'rule:FinalBonus')).toBeVisible();
-  await expect(badge(page, 'rule:FinalBonus')).toHaveText('1');
-  await expect(badge(page, 'rule:FinalBonus')).toHaveClass(/badge-error/);
+  const finalBonus = await count(page, 'rule:FinalBonus');
+  await expect(finalBonus).toBeVisible();
+  await expect(finalBonus).toHaveText('1');
+  await expect(finalBonus).toHaveClass(/badge-error/);
   // The misspelt read is a fact nobody produces.
   await expect(factNode(page, 'cappedBonusCent')).toHaveClass(/no-producer/);
   await expect(node(page, 'rule:ExceptionalPerformance')).not.toHaveClass(/has-error/);
@@ -79,7 +87,7 @@ test('a cycle written by hand shows on every rule and wire on it, and a fix butt
   await expect(problems(page)).toHaveAttribute('data-errors', '1');
   for (const rule of ['CappedBonus', 'FinanceRequired', 'ApprovalsSatisfied']) {
     await expect(ruleNode(page, rule)).toHaveClass(/has-error/);
-    await expect(badge(page, `rule:${rule}`)).toHaveText('1');
+    await expect(await count(page, `rule:${rule}`)).toHaveText('1');
   }
   await expect(ruleNode(page, 'FinalBonus')).not.toHaveClass(/has-error/);
   // Every wire around the loop turns red.
@@ -121,7 +129,7 @@ test('a rule no requested output needs is a warning, with fixes to request its r
   await expect(problems(page)).toHaveAttribute('data-warnings', '1');
   await expect(problems(page)).toHaveAttribute('data-errors', '0');
   await expect(ruleNode(page, 'Spare')).toHaveClass(/has-warning/);
-  await expect(badge(page, 'rule:Spare')).toHaveClass(/badge-warning/);
+  await expect(await count(page, 'rule:Spare')).toHaveClass(/badge-warning/);
   await openProblems(page);
   await expect(popover(page).locator('.fix')).toHaveText(['Request spare as an output', 'Delete Spare']);
   await popover(page).locator('.fix', { hasText: 'Delete Spare' }).click();

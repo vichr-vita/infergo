@@ -1,14 +1,15 @@
 // Creating rules and inputs: drag a tile from the toolbar onto the canvas, name
 // the new node in the field that opens where it was dropped, and the Go files
 // gain the declaration. The N and I keys do the same without a drag.
-const { test, expect, bonusNodes, ruleNode, factNode, positions, toast, toCanvas, emptySpot, dragTile, nameField, typeField, settled, node, inspectorTitle } = require('./editor-fixture.cjs');
+const { test, expect, bonusNodes, ruleNode, factNode, positions, toast, toCanvas, emptySpot, dragTile, nameField, typeField, settled, node, inspectorTitle, produceWire, transform, tier } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
 const stub = [
   '// LoyaltyTopUp TODO: state the requirement.',
   'func LoyaltyTopUp() (loyaltyTopUp bool, err error) {',
-  '\treturn loyaltyTopUp, errors.New("LoyaltyTopUp is not implemented")',
+  '\terr = errors.New("LoyaltyTopUp is not implemented")',
+  '\treturn',
   '}',
   '',
 ].join('\n');
@@ -190,8 +191,41 @@ test('the Rule tile can be clicked as well as dragged, and a click opens the sam
   const before = editor.read();
   await page.locator('[data-palette="rule"]').click();
   await expect(nameField(page)).toBeFocused();
+  // A naming form opens at Actual size, in the detail tier, so the field is readable whatever the view was.
+  await expect.poll(async () => (await transform(page)).k).toBeCloseTo(1, 2);
+  expect(await tier(page)).toBe('detail');
   await page.keyboard.press('Escape');
   await expect(page.locator('.placeholder')).toHaveCount(0);
   expect(editor.read()).toBe(before);
   await expect(node(page, 'rule:FinalBonus')).toHaveCount(1);
+});
+
+test('a result added to a new rule keeps its body a stub, and the Go file still builds', async ({ app: page, editor }) => {
+  await page.locator('#graph-root').focus();
+  await page.keyboard.press('n');
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.type('LoyaltyTopUp');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#inspector')).toHaveAttribute('data-kind', 'rule');
+  await expect(inspectorTitle(page)).toHaveText('LoyaltyTopUp');
+
+  const view = page.locator('#inspector .inspector-view:not([hidden])');
+  await view.locator('[data-action="add-result"]').click();
+  await page.getByRole('textbox', { name: 'Result name' }).fill('topUpCents');
+  await page.getByLabel('Go type').fill('uint64');
+  await page.keyboard.press('Enter');
+  await expect(produceWire(page, 'LoyaltyTopUp', 'topUpCents')).toHaveCount(1);
+
+  // The body never lists the results, so it is still the two-statement stub.
+  const source = editor.read();
+  const declaration = source.slice(source.indexOf('func LoyaltyTopUp('));
+  expect(declaration.split('\n').slice(0, 4)).toEqual([
+    expect.stringMatching(/^func LoyaltyTopUp\(\) \(.*topUpCents uint64.*err error\) \{$/),
+    '\terr = errors.New("LoyaltyTopUp is not implemented")',
+    '\treturn',
+    '}',
+  ]);
+  expect(editor.gofmtList('bonus.go')).toBe('');
+  await settled(page);
+  editor.run('go', ['vet', './...']);
 });
