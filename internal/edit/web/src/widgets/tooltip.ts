@@ -2,12 +2,13 @@
 // installTooltips() once. Any element that carries `data-tip="Text"` (and
 // optionally `data-tip-kbd="Ctrl Z"`) gets one `.tooltip`: after a short rest
 // under a mouse or pen, at once on keyboard focus. It hides on leave, press,
-// Esc, scroll, wheel, and blur, and never shows while a fact is dragged. The
+// Esc, scroll, wheel, and blur. After a press none shows until the pointer,
+// released, next enters an element, and none shows while a fact is held. The
 // tooltip never takes focus or pointer events and is hidden from assistive
 // technology, so a control still needs its own aria-label. Do not use `title`
 // anywhere: this replaces it.
 import { h } from '../dom';
-import { dragging } from '../drag';
+import { carrying } from '../drag';
 
 /** How long the pointer rests on an element before its tooltip shows. */
 const restDelay = 400;
@@ -27,8 +28,13 @@ export function installTooltips(doc: Document = document) {
   let target: Element | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let hiddenAt = 0;
-  // A press hides the tooltip until the pointer leaves that element.
+  // A press hides the tooltip until the pointer leaves the element it was
+  // pressed on, and a release does the same for the element it ends over, so
+  // a drag leaves no tooltip behind.
   let suppressed: Element | undefined;
+  // Where the last press was released. Content that moves under a still
+  // pointer (the inspector opening) is not the pointer entering it.
+  let releasedAt: { x: number; y: number } | undefined;
   const watcher = new MutationObserver(() => { if (target) fill(target); });
 
   function fill(element: Element) {
@@ -42,7 +48,7 @@ export function installTooltips(doc: Document = document) {
 
   function show(element: Element) {
     clearTimeout(timer);
-    if (dragging() || !element.isConnected || !element.getAttribute('data-tip')) return;
+    if (carrying() || !element.isConnected || !element.getAttribute('data-tip')) return;
     target = element;
     tip.hidden = false;
     fill(element);
@@ -78,8 +84,11 @@ export function installTooltips(doc: Document = document) {
 
   doc.addEventListener('pointerover', event => {
     if (event.pointerType === 'touch') return;
+    if (event.buttons) return; // nothing shows while a button is held
+    if (releasedAt && event.clientX === releasedAt.x && event.clientY === releasedAt.y) return;
+    releasedAt = undefined;
     const element = tipped(event.target);
-    if (!element || element === target || element === suppressed || dragging()) return;
+    if (!element || element === target || element === suppressed || carrying()) return;
     clearTimeout(timer);
     if (target || performance.now() - hiddenAt < chainWindow) { show(element); return; }
     timer = setTimeout(() => show(element), restDelay);
@@ -94,10 +103,15 @@ export function installTooltips(doc: Document = document) {
     if (element === target) hide();
   });
   // A drag starts on a move past its threshold, after the press.
-  doc.addEventListener('pointermove', () => { if (target && dragging()) hide(); });
+  doc.addEventListener('pointermove', () => { if (target && carrying()) hide(); });
   doc.addEventListener('pointerdown', event => {
     suppressed = tipped(event.target);
     hide();
+  }, true);
+  doc.addEventListener('pointerup', event => {
+    if (event.pointerType === 'touch') return;
+    suppressed = tipped(doc.elementFromPoint(event.clientX, event.clientY));
+    releasedAt = { x: event.clientX, y: event.clientY };
   }, true);
   doc.addEventListener('focusin', event => {
     const element = event.target instanceof Element ? event.target : undefined;

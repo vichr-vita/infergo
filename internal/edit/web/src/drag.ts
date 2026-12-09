@@ -120,6 +120,11 @@ export function dragging(): boolean {
   return !!session?.dragging;
 }
 
+/** Whether a fact is held in any way: dragged, or picked up by a click or by W. */
+export function carrying(): boolean {
+  return dragging() || !!wiredStore?.state.held;
+}
+
 /** The client point of the pointer drag in progress, or undefined when no fact is being dragged. */
 export function dragPoint(): Point | undefined {
   return session?.dragging && wiredStore?.state.held ? session.last : undefined;
