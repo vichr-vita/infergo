@@ -1,7 +1,10 @@
 // Creating rules and inputs: drag a tile from the toolbar onto the canvas, name
 // the new node in the field that opens where it was dropped, and the Go files
 // gain the declaration. The N and I keys do the same without a drag.
-const { test, expect, bonusNodes, ruleNode, factNode, positions, toast, toCanvas, emptySpot, dragTile, nameField, typeField, settled, node, inspectorTitle, produceWire, transform, fit, viewAtRest } = require('./editor-fixture.cjs');
+const {
+  test, expect, bonusNodes, ruleNode, factNode, positions, toast, toCanvas, emptySpot, dragTile, nameField, typeField, settled, node, inspectorTitle,
+  produceWire, transform, fit, viewAtRest, centre, nodeBoxesAtRest, overlappingBoxes,
+} = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -262,4 +265,39 @@ test('a result added to a new rule keeps its body a stub, and the Go file still 
   expect(editor.gofmtList('bonus.go')).toBe('');
   await settled(page);
   editor.run('go', ['vet', './...']);
+});
+
+test('a toolbar drop onto a node puts the new node on the nearest free spot, clear of every node', async ({ app: page }) => {
+  const target = await centre(ruleNode(page, 'RoleRate'));
+  await dragTile(page, 'input', target);
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.type('loyaltyYears');
+  await typeField(page).fill('uint8');
+  await page.keyboard.press('Enter');
+  await expect(factNode(page, 'loyaltyYears')).toBeVisible();
+  const boxes = await nodeBoxesAtRest(page);
+  expect(overlappingBoxes(boxes).filter(pair => pair.includes('fact:loyaltyYears'))).toEqual([]);
+});
+
+test('the minimap yields to a node created under it', async ({ app: page }) => {
+  // The first view shows the left end of a graph wider than the canvas, so the minimap is up. Pan the graph up and
+  // away from the bottom right, then drop an input just left of the minimap: the new pill reaches under it.
+  const minimap = page.locator('.graph-minimap');
+  await expect(minimap).toBeVisible();
+  const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+  await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+  await page.mouse.wheel(0, 400);
+  await viewAtRest(page);
+  await expect(minimap).toBeVisible();
+  const box = await minimap.boundingBox();
+  await dragTile(page, 'input', { x: box.x - 16, y: box.y + box.height / 2 });
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.type('loyaltyYears');
+  await typeField(page).fill('uint8');
+  await page.keyboard.press('Enter');
+  await expect(factNode(page, 'loyaltyYears')).toBeVisible();
+  const created = await factNode(page, 'loyaltyYears').boundingBox();
+  expect(created.x + created.width, 'the new pill reaches under the minimap').toBeGreaterThan(box.x);
+  await expect(minimap).toHaveClass(/yield/);
+  await expect(minimap).toBeHidden();
 });

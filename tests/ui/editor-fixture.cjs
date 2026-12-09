@@ -258,6 +258,56 @@ const nodeBoxes = page => page.locator('[data-node]').evaluateAll(nodes => Objec
   return [node.dataset.node, { x, y, width, height }];
 })));
 
+/**
+ * The screen box of every node once the drawing has settled: below the detail
+ * floor the canvas decides each node's look 150 ms after the view and the
+ * nodes stop moving, so this waits until two reads, a moment apart, agree.
+ */
+async function nodeBoxesAtRest(page) {
+  await viewAtRest(page);
+  let last;
+  await expect.poll(async () => {
+    const now = JSON.stringify(await nodeBoxes(page));
+    const still = now === last;
+    last = now;
+    return still;
+  }, { intervals: [250, 250, 250, 500] }).toBe(true);
+  return JSON.parse(last);
+}
+
+/** Pairs of keys whose boxes overlap by more than half a pixel. */
+function overlappingBoxes(boxes) {
+  const keys = Object.keys(boxes);
+  const found = [];
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      const a = boxes[keys[i]], b = boxes[keys[j]];
+      if (a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5) found.push(`${keys[i]} / ${keys[j]}`);
+    }
+  }
+  return found;
+}
+
+/**
+ * Opens the page again on the view at zoom `k`, zoomed about the middle of
+ * the canvas from the current view, through the view the page remembers.
+ */
+async function zoomTo(page, k) {
+  const now = await viewAtRest(page);
+  const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+  const cx = view.width / 2, cy = view.height / 2;
+  const next = { k, x: cx - (cx - now.x) * k / now.k, y: cy - (cy - now.y) * k / now.k };
+  // The page keeps its view a moment after it stops moving; the key names the ruleset.
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some(name => name.startsWith('infergo.view:')))).toBe(true);
+  await page.evaluate(next => {
+    const key = Object.keys(localStorage).find(name => name.startsWith('infergo.view:'));
+    localStorage.setItem(key, JSON.stringify(next));
+  }, next);
+  await page.reload();
+  await ready(page);
+  await expect.poll(async () => (await transform(page)).k).toBeCloseTo(k, 3);
+}
+
 /** The keys of the nodes drawn inside the canvas: whole (`whole`) or at least partly. */
 const nodesOnScreen = (page, { whole = false } = {}) => page.locator('[data-node]').evaluateAll((nodes, whole) => {
   const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
@@ -421,6 +471,8 @@ async function bodyPoint(page, key) {
  */
 async function moveTowardCentre(page, key, distance = { x: 90, y: 60 }) {
   const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+  // Below the detail floor a move is followed by new looks; grab the node where it is drawn once they are decided.
+  await nodeBoxesAtRest(page);
   const grab = await bodyPoint(page, key);
   const offset = {
     x: grab.x < view.x + view.width / 2 ? distance.x : -distance.x,
@@ -515,5 +567,5 @@ const test = base.extend({
 module.exports = {
   test, expect, startEditor, ready, settled, showNodes, wirePoint, bonusRules, bonusNodes, changedLines, commentLines,
   node, ruleNode, factNode, wire, readWire, produceWire, positions, transform, toast, fit, centre, showNode,
-  toCanvas, nodeBoxes, nodesOnScreen, viewAtRest, tier, emptySpot, drag, dragTile, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
+  toCanvas, nodeBoxes, nodeBoxesAtRest, overlappingBoxes, zoomTo, nodesOnScreen, viewAtRest, tier, emptySpot, drag, dragTile, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
 };

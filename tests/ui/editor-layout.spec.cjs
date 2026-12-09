@@ -4,7 +4,7 @@
 // placed. Moving never touches a Go file or the history.
 const {
   test, expect, bonusNodes, bonusRules, node, ruleNode, factNode, positions, transform, fit, toast, moveTowardCentre, settled, ready, viewAtRest, tier,
-  nodesOnScreen, emptySpot,
+  nodesOnScreen, emptySpot, nodeBoxesAtRest,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -151,28 +151,45 @@ test('moving a node creates no history entry', async ({ app: page, editor }) => 
   await expect(page.locator('#undo')).toBeDisabled();
 });
 
-test('at Fit every rule name is whole and at least 10.5 px tall on screen, in the overview tier', async ({ app: page }) => {
+test('at Fit every rule shows its name at least 10.5 px tall inside the canvas, whole unless shortened as the last resort', async ({ app: page }) => {
   await fit(page);
   expect(await tier(page)).toBe('overview');
-  const labels = await page.locator('[data-node^="rule:"]').evaluateAll(nodes => {
+  await nodeBoxesAtRest(page);
+  const { k } = await transform(page);
+  const names = await page.locator('[data-node^="rule:"]').evaluateAll(nodes => {
     const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
     return nodes.map(element => {
-      const text = element.querySelector('.node-label-text');
-      const box = text.getBoundingClientRect();
+      const name = element.querySelector('.node-name');
+      const card = element.getBoundingClientRect(), box = name.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      const text = range.getBoundingClientRect();
       return {
-        // The label breaks at invisible U+200B points, which are not part of the name.
-        name: element.dataset.rule, shown: text.textContent.replaceAll('\u200b', ''), height: box.height,
-        // The name is wider than its slim card on screen, and it may overhang it. It must not be cut off at the canvas's edge.
-        inside: box.left >= view.left - 0.5 && box.right <= view.right + 0.5 && box.top >= view.top - 0.5 && box.bottom <= view.bottom + 0.5,
+        rule: element.dataset.rule, shown: name.textContent, size: parseFloat(getComputedStyle(name).fontSize),
+        visible: getComputedStyle(name).visibility === 'visible', shortened: element.classList.contains('shortened'), tip: element.dataset.tip ?? '',
+        // A whole name lies inside its card; a shortened one ends in an ellipsis at the card's padding.
+        whole: text.left >= card.left - 0.5 && text.right <= card.right + 0.5 && text.top >= card.top - 0.5 && text.bottom <= card.bottom + 0.5,
+        room: box.width, wide: text.width,
+        inside: card.left >= view.left - 0.5 && card.right <= view.right + 0.5 && card.top >= view.top - 0.5 && card.bottom <= view.bottom + 0.5,
       };
     });
   });
-  expect(labels).toHaveLength(bonusRules);
-  for (const label of labels) {
-    expect(label.shown, `${label.name}'s label`).toBe(label.name);
-    expect(label.height, `${label.name}'s label height`).toBeGreaterThanOrEqual(10.5);
-    expect(label.inside, `${label.name}'s label lies inside the canvas`).toBe(true);
+  expect(names).toHaveLength(bonusRules);
+  for (const name of names) {
+    expect(name.shown, `${name.rule}'s name`).toBe(name.rule);
+    expect(name.visible, `${name.rule}'s name shows`).toBe(true);
+    expect(name.size * k, `${name.rule}'s name on screen`).toBeGreaterThanOrEqual(10.5);
+    expect(name.inside, `${name.rule}'s card lies inside the canvas`).toBe(true);
+    if (!name.shortened) {
+      expect(name.whole, `${name.rule}'s name is whole`).toBe(true);
+      continue;
+    }
+    // Shortened, it still shows most of the name, and the tooltip names the rule.
+    expect(name.room / name.wide, `${name.rule} shows at least half its name`).toBeGreaterThanOrEqual(0.5);
+    expect(name.tip.startsWith(name.rule), `${name.rule}'s tooltip names it`).toBe(true);
   }
+  // Shortening is the last resort: on the bonus ruleset at most one rule needs it.
+  expect(names.filter(name => name.shortened).length).toBeLessThanOrEqual(1);
 });
 
 test('the view is remembered: after a reload the zoom and the pan are where they were left', async ({ app: page }) => {
@@ -238,21 +255,61 @@ test('the first view with nothing remembered is Actual size in the detail tier w
   expect(await nodesOnScreen(page, { whole: true })).toHaveLength(bonusNodes);
 });
 
-test('at zoom 0.8, the first zoom of the detail tier, every node name is at least 9.5 px tall on screen', async ({ app: page }) => {
+test('at zoom 0.8, one step out from the first view, every rule name and every fact name that shows is at least 9.5 px tall on screen', async ({ app: page }) => {
   // Zoom out once from the first view, which is Actual size: one step is 1 / 1.25.
   await viewAtRest(page);
   await page.locator('[data-action="zoom-out"]').click();
   await expect.poll(async () => (await transform(page)).k).toBeCloseTo(0.8, 3);
-  expect(await tier(page)).toBe('detail');
+  expect(await tier(page)).toBe('overview');
   const { k } = await viewAtRest(page);
+  await nodeBoxesAtRest(page);
   const names = await page.locator('[data-node] .node-name').evaluateAll(elements => elements.map(element => {
     const style = getComputedStyle(element);
     return { node: element.closest('[data-node]').dataset.node, size: parseFloat(style.fontSize), visible: style.visibility === 'visible' };
   }));
   expect(names).toHaveLength(bonusNodes);
   for (const { node: key, size, visible } of names) {
-    expect(visible, `${key}'s name shows`).toBe(true);
-    expect(size * k, `${key}'s name on screen`).toBeGreaterThanOrEqual(9.5);
+    // Every rule is named; a fact shows its name where it fits, else it is a plain pill.
+    if (key.startsWith('rule:')) expect(visible, `${key}'s name shows`).toBe(true);
+    if (visible) expect(size * k, `${key}'s name on screen`).toBeGreaterThanOrEqual(9.5);
+  }
+});
+
+test('a resting wire shows its two ends as straight stubs, each ending in a dot at least 8 px clear of every other node', async ({ app: page }) => {
+  // The first view is Actual size; long wires there rest as their ends.
+  await viewAtRest(page);
+  await page.mouse.move(2, 2);
+  await nodeBoxesAtRest(page);
+  const ends = await page.locator('.graph-wires .wire.long').evaluateAll(groups => groups.map(group => {
+    const shown = part => getComputedStyle(group.querySelector(part)).display !== 'none';
+    const matrix = group.querySelector('.wire-ends').getScreenCTM();
+    const screen = (x, y) => ({ x: x * matrix.a + y * matrix.c + matrix.e, y: x * matrix.b + y * matrix.d + matrix.f });
+    const numbers = path => [...group.querySelector(path).getAttribute('d').matchAll(/-?[\d.]+/g)].map(Number);
+    const stubs = numbers('.wire-ends'), dots = numbers('.wire-dots');
+    return {
+      edge: group.dataset.edge, line: shown('.wire-line'), ends: shown('.wire-ends'), dots: shown('.wire-dots'),
+      // "M x1,y1 L x2,y2 M x3,y3 L x4,y4": two segments; the dots are each segment's far end.
+      segments: [[screen(stubs[0], stubs[1]), screen(stubs[2], stubs[3])], [screen(stubs[4], stubs[5]), screen(stubs[6], stubs[7])]],
+      marks: [screen(dots[0], dots[1]), screen(dots[4], dots[5])],
+    };
+  }));
+  expect(ends.length).toBeGreaterThan(0);
+  const boxes = await nodeBoxesAtRest(page);
+  const ownNodes = edge => {
+    const [kind, rest] = edge.split(':');
+    const [first, second] = rest.split('>');
+    return kind === 'read' ? [`fact:${first}`, `rule:${second}`] : [`rule:${first}`, `fact:${second}`];
+  };
+  const distance = (point, box) => Math.hypot(Math.max(box.x - point.x, 0, point.x - box.x - box.width), Math.max(box.y - point.y, 0, point.y - box.y - box.height));
+  for (const end of ends) {
+    expect([end.line, end.ends, end.dots], `${end.edge} rests as its ends`).toEqual([false, true, true]);
+    for (const [from, to] of end.segments) expect(Math.abs(from.y - to.y), `${end.edge}'s stubs are level`).toBeLessThan(0.5);
+    const own = ownNodes(end.edge);
+    for (const [key, box] of Object.entries(boxes)) {
+      if (own.includes(key)) continue;
+      // The dot is 3 px across: its centre stays 9.5 px from the box, so its edge is 8 px clear.
+      for (const mark of end.marks) expect(distance(mark, box), `${end.edge}'s dot is clear of ${key}`).toBeGreaterThanOrEqual(9);
+    }
   }
 });
 
@@ -270,7 +327,7 @@ test('at Fit, pointing at a rule names the facts it reads and produces, and poin
   await ruleNode(page, 'FinalBonus').hover();
   await expect.poll(named).toEqual([...reads, ...results].sort());
   await expect(ruleNode(page, 'FinalBonus')).toHaveClass(/showing/);
-  for (const key of reads) await expect(node(page, key).locator('.node-label')).toBeVisible();
+  for (const key of reads) await expect(node(page, key).locator('.node-name')).toBeVisible();
 
   // Pointing at empty canvas lets the names go, after the short linger.
   const empty = await emptySpot(page);
@@ -281,5 +338,6 @@ test('at Fit, pointing at a rule names the facts it reads and produces, and poin
   // An input has no rule above it: pointing at it names it, and only it.
   await factNode(page, 'tenureMonths').hover();
   await expect.poll(named).toEqual(['fact:tenureMonths']);
-  await expect(factNode(page, 'tenureMonths').locator('.node-label')).toHaveText('tenureMonths');
+  await expect(factNode(page, 'tenureMonths').locator('.node-name')).toBeVisible();
+  await expect(factNode(page, 'tenureMonths').locator('.node-name')).toHaveText('tenureMonths');
 });

@@ -1,6 +1,6 @@
 // Undo, redo, and the History popover. Undo must write back the exact bytes,
 // and a change made outside the editor is an entry of its own.
-const { test, expect, ruleNode, factNode, toast, inspect, showNodes, pullFrom, centre, nameField, settled } = require('./editor-fixture.cjs');
+const { test, expect, ruleNode, factNode, toast, inspect, showNodes, pullFrom, centre, nameField, settled, inspectorTitle } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
 
@@ -162,4 +162,24 @@ test('the Undo and Redo buttons are off until there is something to undo or redo
   await expect(page.locator('#redo')).toBeDisabled();
   await page.locator('[data-action="history"]').click();
   await expect(page.locator('#history-popover')).toContainText('No changes yet');
+});
+
+test('Undo in the toast brings a deleted rule back selected, with focus on its node', async ({ app: page }) => {
+  await page.locator('#graph-root').focus();
+  await page.keyboard.press('n');
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.type('SpareRule');
+  await page.keyboard.press('Enter');
+  await expect(ruleNode(page, 'SpareRule')).toBeFocused();
+  await settled(page);
+  // Nothing reads its result, so Delete deletes at once and takes the selection with it.
+  await page.keyboard.press('Delete');
+  await expect(ruleNode(page, 'SpareRule')).toHaveCount(0);
+  await expect(page.locator('#inspector')).toBeHidden();
+
+  await expect(toast(page)).toContainText('Deleted rule SpareRule');
+  await toast(page).locator('[data-action="toast-action"]').click();
+  await expect(ruleNode(page, 'SpareRule')).toHaveCount(1);
+  await expect(inspectorTitle(page)).toHaveText('SpareRule');
+  await expect(ruleNode(page, 'SpareRule')).toBeFocused();
 });

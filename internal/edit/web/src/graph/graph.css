@@ -218,6 +218,10 @@
 .graph-viewport.overview .graph-nodes .node-rule .node-name { font-size: calc(12px * var(--scale)); line-height: var(--line); }
 .graph-viewport.overview .graph-nodes .node-rule.two-lines { --text: var(--t2); }
 .graph-viewport.overview .graph-nodes .node-rule.two-lines .name-part { display: block; }
+/* A rule with no room for its whole name, the last resort (overview.ts), shows as much of it on one line as fits, with
+   an ellipsis; its tooltip names it. */
+.graph-viewport.overview .graph-nodes .node-rule.shortened { --text: var(--t-short); }
+.graph-viewport.overview .graph-nodes .node-rule.shortened .node-name { overflow: hidden; text-overflow: ellipsis; }
 .graph-viewport.overview .graph-nodes .node-fact {
   --scale: max(1, calc(10 / (12 * var(--zoom, 1))));
   /* A result docked under (or over) a rule whose card grew is drawn below (or above) that card: --lines is the
@@ -231,20 +235,28 @@
 .graph-viewport.overview .graph-nodes .node-fact.dock-under { --grow-share: 0; }
 .graph-viewport.overview .graph-nodes .node-fact.dock-over { --grow-share: 1; }
 /* A fact shows its name where its grown pill fits at rest (`.rest`) and at once while it is hovered, focused,
-   selected, held, under a pulled wire, a Find match, or wired to the rule that is (`.named`). Otherwise it is a
-   plain filled pill. A named pill grows to its left, keeping its out port where it is, or with `.grow-right` to its
-   right, keeping its in port, and it is centred on its place. */
+   selected, held, under a pulled wire, a Find match, or wired to the rule that is (`.named`). At rest, where the whole
+   name fits nowhere, it may show as much of it as fits with an ellipsis (`.shortened`, --t-short); named on demand it
+   is whole. Otherwise it is a plain pill, filled solid so it reads as a shape on its own. A named pill grows to its
+   left, keeping its out port where it is, or with `.grow-right` to its right, keeping its in port, and it is centred
+   on its place. */
+.graph-viewport.overview .graph-nodes .node-fact:not(.rest, .named) { border-color: var(--input); background: var(--shape-fact); }
+.graph-viewport.overview .graph-nodes .node-fact.kind-output:not(.rest, .named) { border-color: var(--primary-border); background: var(--shape-output); }
 .graph-viewport.overview .graph-nodes .node-fact:not(.rest, .named) .node-name { visibility: hidden; }
+.graph-viewport.overview .graph-nodes .node-fact.shortened:not(.named) { --t-shown: var(--t-short); }
+.graph-viewport.overview .graph-nodes .node-fact.shortened:not(.named) .node-name { overflow: hidden; text-overflow: ellipsis; }
 .graph-viewport.overview .graph-nodes .node-fact:is(.rest, .named) {
-  width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--icon-room, 20px) + var(--t) * var(--scale) + var(--pad-right) + var(--slack)));
+  width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--icon-room, 20px) + var(--t-shown, var(--t)) * var(--scale) + var(--pad-right) + var(--slack)));
   height: max(26px, calc(14px / var(--zoom, 1)));
   translate: calc(var(--w) - 100%) calc(var(--push) + (26px - 100%) * var(--grow-share));
 }
 .graph-viewport.overview .graph-nodes .node-fact.grow-right:is(.rest, .named) { translate: 0 calc(var(--push) + (26px - 100%) * var(--grow-share)); }
-/* Named on demand, a pill grows over its neighbours, and the rule whose facts are named paints above the rest. */
+/* Named on demand, a pill grows over its neighbours; the rule whose facts are named paints above them all, so the card
+   being pointed at is never covered by a pill it named, and a press on it moves it. A fact pointed at, focused, or
+   selected comes after the rules and paints over them in turn. */
 .graph-viewport.overview .graph-nodes .node-fact.named { z-index: 3; }
-.graph-viewport.overview .graph-nodes .node-rule.showing { z-index: 2; }
-.graph-viewport.overview .graph-nodes .node.moving { z-index: 4; }
+.graph-viewport.overview .graph-nodes :is(.node-rule.showing, .node-fact.named:is(:hover, :focus-visible, .selected)) { z-index: 4; }
+.graph-viewport.overview .graph-nodes .node.moving { z-index: 5; }
 /* Rings and outlines keep their screen width. */
 .graph-viewport.overview .graph-nodes .node.selected { box-shadow: 0 0 0 calc(2px / var(--zoom, 1)) var(--primary-ring); }
 .graph-viewport.overview .graph-nodes .node:focus-visible { outline-width: calc(2px / var(--zoom, 1)); outline-offset: calc(2px / var(--zoom, 1)); }
@@ -259,10 +271,12 @@
 .graph-viewport.overview .graph-nodes .port-in { left: calc(-4.5px / var(--zoom, 1)); }
 .graph-viewport.overview .graph-nodes .port-out { right: calc(-4.5px / var(--zoom, 1)); }
 .graph-viewport.overview .graph-nodes .port-out::before { width: calc(20px / var(--zoom, 1)); height: calc(20px / var(--zoom, 1)); }
-/* Counts and badges would be unreadably small: a node with findings keeps an 8 px dot on its top-right corner, in the
+/* A fact's badge would change its pill's width, and a rule's count would be unreadably small below zoom 0.8
+   (`.no-controls`, partsAt in overview.ts): such a node with findings keeps an 8 px dot on its top-right corner, in the
    badge's colour, and errors keep the red border. */
-.graph-viewport.overview .graph-nodes :is(.node-count, .node-badge) { display: none; }
-.graph-viewport.overview .graph-nodes .node:is(.has-error, .has-warning)::after {
+.graph-viewport.overview .graph-nodes .node-badge, .graph-viewport.no-controls .graph-nodes .node-count { display: none; }
+.graph-viewport.overview .graph-nodes .node-fact:is(.has-error, .has-warning)::after,
+.graph-viewport.overview.no-controls .graph-nodes .node-rule:is(.has-error, .has-warning)::after {
   content: "";
   position: absolute;
   right: 0;
@@ -271,13 +285,15 @@
   height: calc(8px / var(--zoom, 1));
   translate: 50% -50%;
   border-radius: var(--radius-full);
-  background: var(--warning);
+  background: var(--finding, var(--warning));
 }
-.graph-viewport.overview .graph-nodes .node.has-error::after { background: var(--error); }
-/* The kind icons and the Edit button drop out once an icon would be under 10 px on screen (zoom 0.71), the rule's
-   icon tile once it would (zoom 0.5); the names then start where the icons were. */
+.graph-viewport.overview .graph-nodes .node.has-error { --finding: var(--error); }
+/* The kind icons drop out once an icon would be under 10 px on screen (zoom 0.71), the rule's icon tile once it would
+   (zoom 0.5); the names then start where the icons were. The Edit button and the count go below zoom 0.8, where they
+   would be too small to press and read. */
 .graph-viewport.no-icons { --icon-room: 0px; }
-.graph-viewport.no-icons .graph-nodes :is(.node-icon, .node-edit) { display: none; }
+.graph-viewport.no-icons .graph-nodes .node-icon { display: none; }
+.graph-viewport.no-controls .graph-nodes .node-edit { display: none; }
 .graph-viewport.no-tiles { --tile-room: 0px; }
 .graph-viewport.no-tiles .graph-nodes .node-tile { display: none; }
 

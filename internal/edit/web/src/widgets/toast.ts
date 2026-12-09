@@ -39,7 +39,8 @@ export function mountToast(host: HTMLElement, store: Store) {
   const message = h('span', { class: 'toast-message' });
   const note = h('span', { class: 'toast-note', id: 'toast-note', hidden: true });
   const text = h('span', { class: 'toast-text' }, message, note);
-  const edit = h('button', { type: 'button', class: 'btn btn-sm btn-ghost toast-edit', 'data-action': 'toast-edit', hidden: true }, 'Edit');
+  // A hidden button carries no label, so the toast's text is only what it shows (the Edit confirmation: file:line).
+  const edit = h('button', { type: 'button', class: 'btn btn-sm btn-ghost toast-edit', 'data-action': 'toast-edit', hidden: true });
   const action = h('button', { type: 'button', class: 'btn btn-sm btn-ghost toast-action', 'data-action': 'toast-action', hidden: true });
   const dismiss = h('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-icon toast-dismiss', 'data-action': 'toast-dismiss', 'aria-label': 'Dismiss', 'data-tip': 'Dismiss', hidden: true }, icon('x'));
   const toast = h('div', { class: 'toast', id: 'toast', hidden: true }, glyph, text, edit, action, dismiss);
@@ -129,11 +130,13 @@ export function mountToast(host: HTMLElement, store: Store) {
     else toast.removeAttribute('aria-describedby');
     editing = shown.edit;
     edit.hidden = !shown.edit && !holdsFocus(edit);
+    setText(edit, edit.hidden ? '' : 'Edit');
     dismiss.hidden = !shown.note && !holdsFocus(dismiss);
     run = runOf(shown.action);
     action.removeAttribute('aria-disabled');
-    if (shown.action) setText(action, shown.action.label);
     action.hidden = !shown.action && !holdsFocus(action);
+    if (shown.action) setText(action, shown.action.label);
+    else if (action.hidden) setText(action, '');
     if (!shown.action && !action.hidden) action.setAttribute('aria-disabled', 'true');
     if (sameNotice) return;
     // Restart the entrance so a replacement reads as new, but not for the same notice again.
