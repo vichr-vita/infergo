@@ -555,3 +555,39 @@ func TestWatcherSeesNewAndDeletedFiles(t *testing.T) {
 		t.Fatal("undo did not restore the deleted file")
 	}
 }
+
+// TestApplyNotesReturnsLeftForTheUser adds a result to a rule whose return
+// forwards a multi-value call, which the rewriter cannot update, and expects
+// the receipt to say so, after the formatting note.
+func TestApplyNotesReturnsLeftForTheUser(t *testing.T) {
+	dir := bonusModule(t)
+	path := filepath.Join(dir, "bonus.go")
+	writeFile(t, path, readFile(t, path)+`
+func pair() (bool, error) { return true, nil }
+
+// Forwarded returns whatever pair does.
+func Forwarded(performanceScore uint8) (forwarded bool, err error) {
+	return pair()
+}
+`)
+	w := open(t, dir)
+	receipt, err := w.Apply(protocol.Op{Op: protocol.OpAddProduce, Rule: "Forwarded", Fact: "extra", Type: "bool"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Note != "1 return in the body needs updating" {
+		t.Fatalf("note = %q", receipt.Note)
+	}
+	if !strings.Contains(readFile(t, path), "return pair()\n") {
+		t.Fatalf("the return was rewritten:\n%s", readFile(t, path))
+	}
+	formatted := strings.Replace(readFile(t, path), "package bonus\n", "package bonus\n\n\n\n", 1)
+	writeFile(t, path, formatted)
+	receipt, err = w.Apply(protocol.Op{Op: protocol.OpAddProduce, Rule: "Forwarded", Fact: "second", Type: "bool"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Note != "1 return in the body needs updating; also formatted bonus.go" {
+		t.Fatalf("note = %q", receipt.Note)
+	}
+}

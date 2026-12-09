@@ -98,11 +98,14 @@ func (fe *fileEdit) splice() ([]byte, error) {
 }
 
 // edit is one operation in progress: the replacements for each file it
-// touches.
+// touches, and the returns it could not keep in step with a signature.
 type edit struct {
 	rs    *ruleset
 	files map[string]*fileEdit
 	order []string
+	// staleReturns counts the return statements an operation left that no
+	// longer match the rule's signature, for the receipt note.
+	staleReturns int
 }
 
 // newEdit starts an operation on the parsed ruleset.
@@ -124,7 +127,7 @@ func (e *edit) in(f *parsedFile) *fileEdit {
 // finish splices, checks, and formats each touched file, and collects one
 // change per declaration whose source differs.
 func (e *edit) finish(label string) (Result, error) {
-	result := Result{Files: Files{}, Label: label}
+	result := Result{Files: Files{}, Label: label, Note: returnsNote(e.staleReturns)}
 	for _, p := range e.order {
 		fe := e.files[p]
 		out, err := fe.splice()

@@ -168,17 +168,22 @@ func TestApply(t *testing.T) {
 
 		// add_produce
 		{name: "add_produce single", op: protocol.Op{Op: "add_produce", Rule: "Single", Fact: "x", Type: "int"},
-			want: []substitution{{"(a int) (b int)", "(a int) (b int, x int)"}}},
+			want: []substitution{{"func Single(a int) (b int) {\n\treturn a\n}", "func Single(a int) (b int, x int) {\n\treturn a, x\n}"}}},
 		{name: "add_produce before error", op: protocol.Op{Op: "add_produce", Rule: "WithContext", Fact: "x", Type: "int"},
-			want: []substitution{{"(f int, err error)", "(f int, x int, err error)"}}},
+			want: []substitution{
+				{"(f int, err error)", "(f int, x int, err error)"},
+				{"return 0, errors.New(\"negative\")", "return 0, x, errors.New(\"negative\")"},
+				{"\t}\n\treturn a, nil\n}\n\n// Commented", "\t}\n\treturn a, x, nil\n}\n\n// Commented"}}},
 		{name: "add_produce grouped", op: protocol.Op{Op: "add_produce", Rule: "Results", Fact: "r", Type: "int"},
-			want: []substitution{{"(p, q int, err error)", "(p, q, r int, err error)"}}},
+			want: []substitution{{"(p, q int, err error) {\n\treturn a, a, nil", "(p, q, r int, err error) {\n\treturn a, a, r, nil"}}},
 		{name: "add_produce before only error", op: protocol.Op{Op: "add_produce", Rule: "OnlyError", Fact: "x", Type: "int"},
-			want: []substitution{{"(a int) (err error)", "(a int) (x int, err error)"}}},
+			want: []substitution{{"(a int) (err error) {\n\treturn nil", "(a int) (x int, err error) {\n\treturn x, nil"}}},
 		{name: "add_produce to no results", op: protocol.Op{Op: "add_produce", Rule: "NoResults", Fact: "x", Type: "int"},
 			want: []substitution{{"func NoResults(a int) {", "func NoResults(a int) (x int) {"}}},
 		{name: "add_produce one per line", op: protocol.Op{Op: "add_produce", Rule: "ResultLines", Fact: "s", Type: "string"},
-			want: []substitution{{"(\n\tr int,\n\terr error,\n)", "(\n\tr int,\n\ts string,\n\terr error,\n)"}}},
+			want: []substitution{
+				{"(\n\tr int,\n\terr error,\n)", "(\n\tr int,\n\ts string,\n\terr error,\n)"},
+				{"\treturn a, nil\n}\n\n// Unnamed has", "\treturn a, s, nil\n}\n\n// Unnamed has"}}},
 		{name: "add_produce names unnamed result", op: protocol.Op{Op: "add_produce", Rule: "Unnamed", Fact: "x", Type: "int"},
 			want:  []substitution{{"func Unnamed(a int) int {", "func Unnamed(a int) (x int) {"}},
 			label: "Named the result of Unnamed x"},
@@ -187,13 +192,18 @@ func TestApply(t *testing.T) {
 
 		// remove_produce
 		{name: "remove_produce last result drops the list", op: protocol.Op{Op: "remove_produce", Rule: "Single", Fact: "b"},
-			want: []substitution{{"func Single(a int) (b int) {", "func Single(a int) {"}}},
+			want: []substitution{{"func Single(a int) (b int) {\n\treturn a", "func Single(a int) {\n\treturn"}}},
 		{name: "remove_produce keeps error", op: protocol.Op{Op: "remove_produce", Rule: "WithContext", Fact: "f"},
-			want: []substitution{{"(f int, err error)", "(err error)"}}},
+			want: []substitution{
+				{"(f int, err error)", "(err error)"},
+				{"return 0, errors.New(\"negative\")", "return errors.New(\"negative\")"},
+				{"\t}\n\treturn a, nil\n}\n\n// Commented", "\t}\n\treturn nil\n}\n\n// Commented"}}},
 		{name: "remove_produce grouped", op: protocol.Op{Op: "remove_produce", Rule: "Results", Fact: "q"},
-			want: []substitution{{"(p, q int, err error)", "(p int, err error)"}}},
+			want: []substitution{{"(p, q int, err error) {\n\treturn a, a, nil", "(p int, err error) {\n\treturn a, nil"}}},
 		{name: "remove_produce one per line", op: protocol.Op{Op: "remove_produce", Rule: "ResultLines", Fact: "r"},
-			want: []substitution{{"(\n\tr int,\n\terr error,\n)", "(\n\terr error,\n)"}}},
+			want: []substitution{
+				{"(\n\tr int,\n\terr error,\n)", "(\n\terr error,\n)"},
+				{"\treturn a, nil\n}\n\n// Unnamed has", "\treturn nil\n}\n\n// Unnamed has"}}},
 
 		// set_type
 		{name: "set_type parameter", op: protocol.Op{Op: "set_type", Rule: "Single", Fact: "a", Type: "int64"},

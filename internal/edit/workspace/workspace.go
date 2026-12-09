@@ -273,6 +273,7 @@ func (w *Workspace) Apply(op protocol.Op) (protocol.Receipt, error) {
 	if err != nil {
 		return protocol.Receipt{}, err
 	}
+	note = joinNotes(result.Note, note)
 	changes := make([]fileChange, 0, len(result.Files))
 	for _, path := range sortedKeys(result.Files) {
 		after := result.Files[path]
@@ -469,6 +470,17 @@ func (w *Workspace) verifyLocked(result source.Result) (note string, err error) 
 		note = "also formatted " + joinNames(reformatted)
 	}
 	return note, nil
+}
+
+// joinNotes joins the remarks of a receipt, skipping an empty one.
+func joinNotes(notes ...string) string {
+	var kept []string
+	for _, n := range notes {
+		if n != "" {
+			kept = append(kept, n)
+		}
+	}
+	return strings.Join(kept, "; ")
 }
 
 // checkWritableLocked accepts only a Go file directly in the directory that is
