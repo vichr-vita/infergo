@@ -62,7 +62,8 @@ export const mount: Region = (root, store, shell) => {
     else if (subject.kind === 'fact') fact.render(state, subject.info);
     else edge.render(state, subject.edge);
     // Focus that was in a view that just hid moves to the new view's heading.
-    if (hadFocus && previous !== subject.kind && !holdsFocus(root)) views[subject.kind].title.focus();
+    // activeElement still names the hidden element until the next frame, so ask the shown view.
+    if (hadFocus && previous !== subject.kind && !holdsFocus(views[subject.kind].element)) views[subject.kind].title.focus();
   });
 
   root.addEventListener('keydown', event => {

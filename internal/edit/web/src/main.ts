@@ -271,8 +271,8 @@ function renderUndoRedo(store: Store) {
     const { entries, cursor } = state.history;
     undo.disabled = !canUndo(state);
     redo.disabled = !canRedo(state);
-    const undoLabel = canUndo(state) ? `Undo ${entries[cursor - 1]!.label}` : 'Nothing to undo';
-    const redoLabel = canRedo(state) ? `Redo ${entries[cursor]!.label}` : 'Nothing to redo';
+    const undoLabel = canUndo(state) ? `Undo: ${entries[cursor - 1]!.label}` : 'Nothing to undo';
+    const redoLabel = canRedo(state) ? `Redo: ${entries[cursor]!.label}` : 'Nothing to redo';
     undo.setAttribute('aria-label', undoLabel);
     redo.setAttribute('aria-label', redoLabel);
     undo.dataset.tip = undoLabel;
