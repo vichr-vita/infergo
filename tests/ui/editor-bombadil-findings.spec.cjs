@@ -3,7 +3,7 @@
 // shortest path to one fault. A fault in the canvas drawing that is not fixed
 // yet is marked with test.fail, so the test passes while the fault is there and
 // fails as soon as it is gone, which is the moment to remove the mark.
-const { test, expect, fit, nodeBoxesAtRest, ruleNode, factNode, transform, toast, emptySpot, dragTile } = require('./editor-fixture.cjs');
+const { test, expect, fit, nodeBoxesAtRest, overlappingBoxes, readWire, tier, ruleNode, factNode, transform, toast, emptySpot, dragTile } = require('./editor-fixture.cjs');
 
 /** How far the wire from `fact` into `rule` starts from the fact's drawn right edge, in canvas units. */
 async function gapAtSource(page, fact, rule) {
@@ -84,4 +84,32 @@ test.describe('with the inspector as a sheet', () => {
     expect(middle).toBeGreaterThan(free * 0.25);
     expect(middle).toBeLessThan(free * 0.75);
   });
+});
+
+// Found after EmploymentEligible was given exceptionalPerformance to read: Organize then drew TenureEligible's card,
+// grown to hold its name, over the goodPerformance and employmentEligible pills, from zoom 0.35 to 0.38.
+test('after one more read and Organize, no two nodes overlap a little out from Fit', async ({ app: page }) => {
+  test.fail(true, 'Canvas drawing fault, not fixed yet: in the overview a rule card that grows to hold its name is not kept off its neighbours at these zooms.');
+  // The read is added the way the page adds one, without the drag, which is not what this is about.
+  const added = await page.evaluate(async () => {
+    const response = await fetch(`/api/apply${location.search}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: { op: 'add_read', rule: 'EmploymentEligible', fact: 'exceptionalPerformance', type: 'bool' } }),
+    });
+    return response.status;
+  });
+  expect(added).toBe(200);
+  await expect(readWire(page, 'exceptionalPerformance', 'EmploymentEligible')).toHaveCount(1);
+
+  await page.locator('[data-action="organize"]').click();
+  await expect(toast(page)).toContainText('Organized');
+  await fit(page);
+  await page.mouse.move(720, 450);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, 12);
+  await page.keyboard.up('Control');
+  const boxes = await nodeBoxesAtRest(page);
+  expect(await tier(page)).toBe('overview');
+  expect(overlappingBoxes(boxes)).toEqual([]);
 });
