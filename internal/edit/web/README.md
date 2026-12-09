@@ -192,7 +192,8 @@ Bubbling `CustomEvent`s on `document`:
 | `names.ts`, `pickers.ts` | pure checks for names and types, and the Add read options with reasons; unit tested |
 
 **Tooltips.** Give any element, HTML or SVG, `data-tip="Text"` and optionally
-`data-tip-kbd="Ctrl Z"` (keys split on spaces). Its tooltip shows after a
+`data-tip-kbd="Ctrl Z"` (keys split on spaces), and `data-tip-side="above"`
+to open it above the element when there is room. Its tooltip shows after a
 400 ms rest under a mouse or pen, and at once on keyboard focus. It hides on
 leave, press, Esc, scroll, wheel, and blur. It never shows while a fact is
 held in any way (`carrying()` in `drag.ts`), and after a press it shows

@@ -129,7 +129,9 @@ invalid field (`aria-invalid="true"`) uses `--error` for both. Placeholders are
 - `.tooltip` is a `--popover` surface with a border, `--radius-md`,
   `--shadow-md`, 12 px text, and 4 by 8 px padding. It may end with a `.kbd`.
   A control asks for one with `data-tip="Undo"` and optionally
-  `data-tip-kbd="Ctrl Z"`.
+  `data-tip-kbd="Ctrl Z"`. It opens below the control, or above it with
+  `data-tip-side="above"`, which a rule's Edit button uses so the tooltip
+  stays off the name.
 - `.popover` is a `--popover` surface with a border, `--radius`, `--shadow-lg`,
   and 4 px padding. Rows inside are `.menu-row`: 28 px, `--radius-md`, hover
   `--accent`.

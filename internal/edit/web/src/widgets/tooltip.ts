@@ -65,7 +65,8 @@ export function installTooltips(doc: Document = document) {
     hiddenAt = performance.now();
   }
 
-  // Below the element, centred; above it when there is no room below. Always inside the viewport.
+  // Below the element, centred; above it when there is no room below, or when the element
+  // asks with data-tip-side="above" and there is room above. Always inside the viewport.
   function place(element: Element) {
     const anchor = element.getBoundingClientRect();
     tip.style.left = '0px';
@@ -73,8 +74,10 @@ export function installTooltips(doc: Document = document) {
     const box = tip.getBoundingClientRect();
     const width = innerWidth;
     const height = innerHeight;
+    const above = anchor.top - gap - box.height;
     let top = anchor.bottom + gap;
-    if (top + box.height > height - margin) top = Math.max(margin, anchor.top - gap - box.height);
+    if (element.getAttribute('data-tip-side') === 'above' && above >= margin) top = above;
+    else if (top + box.height > height - margin) top = Math.max(margin, above);
     const left = Math.min(Math.max(margin, anchor.left + anchor.width / 2 - box.width / 2), Math.max(margin, width - margin - box.width));
     tip.style.left = `${Math.round(left)}px`;
     tip.style.top = `${Math.round(top)}px`;

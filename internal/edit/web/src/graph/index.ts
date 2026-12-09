@@ -704,7 +704,7 @@ class Canvas {
   // icon when there is one), the name, the overview label, the Edit button
   // on the card's top edge near its right end, and the ports.
   #buildRule(node: HTMLDivElement) {
-    const edit = h('button', { type: 'button', class: 'btn btn-outline btn-icon btn-sm node-edit', 'data-action': 'edit', 'data-tip': 'Edit', tabindex: -1 }, icon('square-pen'));
+    const edit = h('button', { type: 'button', class: 'btn btn-outline btn-icon btn-sm node-edit', 'data-action': 'edit', 'data-tip': 'Edit', 'data-tip-side': 'above', tabindex: -1 }, icon('square-pen'));
     node.replaceChildren(
       h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14), h('span', { class: 'node-count' })),
       h('span', { class: 'node-name' }),
