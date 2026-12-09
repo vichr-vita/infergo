@@ -100,7 +100,12 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   plate shows while it has `.named`, and ends at its out port unless it also
   has `.plate-after`; a rule whose facts are named has `.showing`. The canvas
   toggles those classes on the nodes that change (`#drawNames`), never
-  restyling every node on a pointer move. Below 0.35 it puts `.far` there, and
+  restyling every node on a pointer move. At rest a fact whose plate fits has
+  `.rest` (and `.rest-after` for a plate after its port): `restPlates` in
+  `src/graph/plates.ts` declutters them, and the canvas places them again
+  150 ms after the view, the nodes, or the model last changed. It also sets
+  `--grown` on each rule, the width of its grown card, where the out port
+  goes. Below 0.35 it puts `.far` there, and
   nodes become plain shapes: text and icons hide and the fill shows the kind.
   The overview and shapes rules are scoped to `.graph-nodes`, so the forms
   and the drag ghost in the overlay look the same at any zoom.
@@ -257,6 +262,8 @@ Browser tests rely on these. Keep them stable.
 | `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output`; `edit`, `rename`, and `delete` sit in `.inspector-actions` at the top of the rule and fact views |
 | `#toast` | `data-kind` is the notice kind (`receipt`, `refusal`, `error`, `info`, or `opened` after Edit); `[data-action="toast-action"]` is its button |
 | `[data-node].named` | in the overview tier, a fact whose name plate shows; `.plate-after` puts the plate after its out port; a rule whose facts are named has `.showing` |
+| `[data-node].rest` | in the overview tier, a fact named at rest because its plate fits; `.rest-after` puts that plate after its out port |
+| `.graph-wires [data-edge]` | one wire, its key from `edgeKey`; `.long` when it is long or runs under a node, so it rests as its two ends until shown whole; `.open` while the pointer is on it |
 | `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
@@ -284,7 +291,7 @@ caret, the open picker, and the keyboard user's place.
 [DESIGN.md](../../../DESIGN.md) is the specification. `src/ui/tokens.css`
 defines every colour, size, radius, and shadow as a custom property, light and
 dark. `src/ui/controls.css` has the shared classes: `.btn` with `.btn-ghost`,
-`.btn-outline`, `.btn-primary`, `.btn-danger`, `.btn-destructive`, `.btn-icon`,
+`.btn-outline`, `.btn-primary`, `.btn-danger`, `.btn-icon`,
 and `.btn-sm`, plus `.field`, `.switch`, `.badge`, `.kbd`, `.tooltip`,
 `.popover`, `.menu-row`, and `.toast`.
 
