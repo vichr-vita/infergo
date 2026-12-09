@@ -22,6 +22,12 @@ import (
 // newEditCommand builds infergen edit, which serves the rule editor for the
 // ruleset in the current directory until interrupted. It shares the ruleset
 // settings with generation. --open starts the page with open.
+//
+// --open, --assets and --editor are command line settings: the first two read
+// the flags alone, and the editor command also reads INFERGEN_EDITOR, but none
+// reads the config file. A config file is committed with a ruleset, so it must
+// not be able to open a browser, swap the page, or choose a program that runs
+// when someone clicks Edit in a cloned repository.
 func newEditCommand(config *viper.Viper, open func(path string) error) *cobra.Command {
 	edit := &cobra.Command{
 		Use:     "edit [flags]",
@@ -43,9 +49,13 @@ func newEditCommand(config *viper.Viper, open func(path string) error) *cobra.Co
 			if err != nil {
 				return err
 			}
+			editor, err := resolveEditor(command)
+			if err != nil {
+				return err
+			}
 			ctx, stop := signal.NotifyContext(command.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			session := editSession{settings: options, assets: assets, stdout: command.OutOrStdout(), stderr: command.ErrOrStderr()}
+			session := editSession{settings: options, assets: assets, editor: editor, stdout: command.OutOrStdout(), stderr: command.ErrOrStderr()}
 			if openPage {
 				session.open = open
 			}
@@ -57,6 +67,7 @@ func newEditCommand(config *viper.Viper, open func(path string) error) *cobra.Co
 	flags.Int("port", 0, "port on 127.0.0.1 to serve the editor on (0 picks a free port)")
 	flags.Bool("open", false, "open the editor in the default browser (command line only)")
 	flags.String("scenarios", "", "exported function in the ruleset package that returns the saved scenarios")
+	flags.String("editor", defaultEditor, "command that Edit runs to open a rule in your code editor, with {file}, {line} and {column} filled in (also INFERGEN_EDITOR; never read from the config file)")
 	flags.String("assets", "", "serve the editor page from this directory instead of the built-in copy")
 	if err := flags.MarkHidden("assets"); err != nil {
 		panic(err)
@@ -64,11 +75,29 @@ func newEditCommand(config *viper.Viper, open func(path string) error) *cobra.Co
 	return edit
 }
 
-// editSession is one run of infergen edit: the resolved settings, where to
-// print, and the opener for --open, nil without it.
+// defaultEditor is the editor command template when neither --editor nor
+// INFERGEN_EDITOR is set.
+const defaultEditor = "code --goto {file}:{line}:{column}"
+
+// resolveEditor returns the editor command template: --editor if given, else
+// INFERGEN_EDITOR if it is non-empty, else defaultEditor. It reads the flag and
+// the environment directly, never the config file.
+func resolveEditor(command *cobra.Command) (string, error) {
+	if command.Flags().Changed("editor") {
+		return command.Flags().GetString("editor")
+	}
+	if fromEnvironment := os.Getenv("INFERGEN_EDITOR"); fromEnvironment != "" {
+		return fromEnvironment, nil
+	}
+	return defaultEditor, nil
+}
+
+// editSession is one run of infergen edit: the resolved settings, the editor
+// command template, where to print, and the opener for --open, nil without it.
 type editSession struct {
 	settings settings
 	assets   string
+	editor   string
 	stdout   io.Writer
 	stderr   io.Writer
 	open     func(path string) error
@@ -102,7 +131,7 @@ func (e editSession) run(ctx context.Context) (err error) {
 	if e.assets != "" {
 		assets = os.DirFS(e.assets)
 	}
-	editor, err := server.New(listener, server.Options{Workspace: ws, Assets: assets, Log: e.stderr, Scenarios: e.settings.Scenarios})
+	editor, err := server.New(listener, server.Options{Workspace: ws, Assets: assets, Log: e.stderr, Scenarios: e.settings.Scenarios, Editor: e.editor})
 	if err != nil {
 		listener.Close()
 		return err

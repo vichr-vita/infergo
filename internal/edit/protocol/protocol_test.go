@@ -152,6 +152,7 @@ func TestZeroValuesEncodeArrays(t *testing.T) {
 		"rule":     Rule{},
 		"diag":     Diagnostic{},
 		"contract": Contract{},
+		"layout":   Layout{Version: LayoutVersion},
 	} {
 		encoded, err := json.Marshal(value)
 		if err != nil {
@@ -293,5 +294,45 @@ func TestHash(t *testing.T) {
 	}
 	if got := Hash([]byte("abc")); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Errorf("Hash(abc) = %s", got)
+	}
+}
+
+func TestLayoutEncoding(t *testing.T) {
+	encoded, err := json.Marshal(Layout{Version: LayoutVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != `{"version":1,"nodes":{}}` {
+		t.Fatalf("empty layout encodes as %s", encoded)
+	}
+	var layout Layout
+	decodeStrict(t, []byte(`{"version":1,"nodes":{"rule:A":{"x":1.5,"y":-2}}}`), &layout)
+	if layout.Nodes["rule:A"] != (Point{X: 1.5, Y: -2}) {
+		t.Fatalf("decoded %+v", layout)
+	}
+}
+
+func TestOpenRequestValidate(t *testing.T) {
+	name, empty := "FinalBonus", ""
+	for label, test := range map[string]struct {
+		request OpenRequest
+		valid   bool
+	}{
+		"rule":       {OpenRequest{Rule: &name}, true},
+		"fact":       {OpenRequest{Fact: &name}, true},
+		"neither":    {OpenRequest{}, false},
+		"both":       {OpenRequest{Rule: &name, Fact: &name}, false},
+		"empty rule": {OpenRequest{Rule: &empty}, false},
+		"empty fact": {OpenRequest{Fact: &empty}, false},
+		"one empty":  {OpenRequest{Rule: &name, Fact: &empty}, false},
+	} {
+		if err := test.request.Validate(); (err == nil) != test.valid {
+			t.Errorf("%s: Validate = %v", label, err)
+		}
+	}
+	var request OpenRequest
+	decodeStrict(t, []byte(`{"fact":"active"}`), &request)
+	if request.Rule != nil || request.Fact == nil || *request.Fact != "active" {
+		t.Fatalf("decoded %+v", request)
 	}
 }
