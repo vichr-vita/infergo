@@ -61,7 +61,11 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 .find { display: flex; align-items: center; min-width: 0; }
 .find-field { position: relative; display: flex; align-items: center; min-width: 0; }
 .find-field > svg { position: absolute; left: 8px; color: var(--muted-foreground); pointer-events: none; }
-.find-field .field { width: 200px; padding-left: 30px; }
+.find-field .field { width: 200px; padding-left: 30px; padding-right: 48px; }
+.find-count { position: absolute; right: 8px; color: var(--muted-foreground); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; pointer-events: none; }
+.find-count:empty { display: none; }
+/* The current Find match on the canvas: a dashed ring outside the node, so it differs from other matches by shape. */
+.node[data-find-current] { outline: 2px dashed var(--primary); outline-offset: 3px; }
 .find-field .field::-webkit-search-cancel-button { display: none; }
 
 .topbar-indicator, .evaluator {

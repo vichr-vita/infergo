@@ -111,13 +111,17 @@ function renderTitle(store: Store) {
 
 type Find = { open(): void };
 
-// Find is an icon button that opens a field in place. Typing filters, Esc
-// clears and closes, and leaving an empty field closes it.
+// Find is an icon button that opens a field in place. Typing filters and the
+// count shows the current match, Enter and Shift Enter step through the
+// matches (the canvas reveals each), Esc clears, closes, and focuses the
+// current match, and leaving an empty field closes it.
 function bindFind(store: Store): Find {
   const topbar = required('#topbar', HTMLElement);
   const button = required('[data-action="find"]', HTMLButtonElement);
   const field = required('.find-field', HTMLElement);
   const input = required('#find', HTMLInputElement);
+  const count = required('#find-count', HTMLElement);
+  document.addEventListener('infergo:find-count', event => setText(count, (event as CustomEvent<{ count: string }>).detail.count));
   const setOpen = (open: boolean) => {
     field.hidden = !open;
     button.hidden = open;
@@ -131,12 +135,19 @@ function bindFind(store: Store): Find {
   button.addEventListener('click', open);
   input.addEventListener('input', () => store.setQuery(input.value));
   input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      document.dispatchEvent(new CustomEvent('infergo:find-step', { detail: { delta: event.shiftKey ? -1 : 1 } }));
+      return;
+    }
     if (event.key !== 'Escape') return;
     event.preventDefault();
+    // The canvas takes focus to the current match, if there is one.
+    const focused = !document.dispatchEvent(new CustomEvent('infergo:find-close', { cancelable: true }));
     input.value = '';
     store.setQuery('');
     setOpen(false);
-    button.focus();
+    if (!focused) button.focus();
   });
   input.addEventListener('blur', () => { if (!input.value.trim()) setOpen(false); });
   return { open };
@@ -291,11 +302,22 @@ function bindKeysDialog(): HTMLDialogElement {
 }
 
 // While the inspector is a sheet at the bottom of the window, the toast sits
-// above it rather than over it.
+// above it rather than over it. The canvas reads what the inspector covers of
+// it from --canvas-cover-right and --canvas-cover-bottom on #app, to reveal a
+// node where it can be seen.
 function liftToastAboveSheet(host: HTMLElement, inspector: HTMLElement) {
+  const app = required('#app', HTMLElement);
+  const canvas = required('#graph-root', HTMLElement);
   const sync = () => {
     const sheet = !inspector.hidden && getComputedStyle(inspector).position !== 'static';
     host.style.setProperty('--toast-lift', sheet ? `${inspector.offsetHeight}px` : '0px');
+    const over = sheet ? inspector.getBoundingClientRect() : undefined;
+    const box = canvas.getBoundingClientRect();
+    // A sheet spanning the canvas covers its bottom; a panel beside the bottom covers its right.
+    const bottom = over && over.left <= box.left + 1 ? Math.max(0, box.bottom - over.top) : 0;
+    const right = over && !bottom ? Math.max(0, box.right - over.left) : 0;
+    app.style.setProperty('--canvas-cover-bottom', `${Math.round(bottom)}px`);
+    app.style.setProperty('--canvas-cover-right', `${Math.round(right)}px`);
   };
   new ResizeObserver(sync).observe(inspector);
   new MutationObserver(sync).observe(inspector, { attributes: true, attributeFilter: ['hidden'] });
