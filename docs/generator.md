@@ -30,8 +30,8 @@ the root. The included bonus package uses `go run ../../cmd/infergen` in its
 generation directive.
 
 To see the rule graph without generating anything, use
-[`go tool infergen view`](#view-the-rule-graph). To change the rules by dragging
-facts on a graph, use `go tool infergen edit`, which the [editor
+[`go tool infergen view`](#view-the-rule-graph). To change the rules on a
+canvas in the browser, use `go tool infergen edit`, which the [editor
 guide](editor.md) describes.
 
 ## Flags and defaults
