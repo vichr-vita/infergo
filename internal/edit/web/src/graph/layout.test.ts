@@ -1,0 +1,426 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
+import { fixtures } from '../fixtures.check';
+import type { Model } from '../protocol';
+import {
+  avoidSpacing, besideNeighbours, detourAround, restsAsEnds, wireRoute, longWire, trunks, wireStubs, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
+} from './layout';
+import { fitZoom } from './view';
+
+// Seven units per character stands in for canvas measurement.
+const measure: Measure = text => Array.from(text).length * 7;
+const graph = deriveGraph(fixtures.model);
+
+function sizesOf(of: Graph): Map<string, Size> {
+  const sizes = new Map<string, Size>();
+  for (const id of of.rules.keys()) sizes.set(ruleKey(id), nodeSize({ kind: 'rule', name: id, problems: 0 }, measure));
+  for (const info of of.facts.values()) sizes.set(factKey(info.name), nodeSize({ kind: 'fact', name: info.name, problems: 0 }, measure));
+  return sizes;
+}
+const sizes = sizesOf(graph);
+
+// The target for the bonus layout: everything visible at zoom 0.40 or more on a 1440 x 900 window. A layout change that widens it fails here.
+const BONUS_WIDTH = 3400, BONUS_HEIGHT = 900;
+
+function assertNoOverlap(positions: ReadonlyMap<string, Point>, sizeOf: ReadonlyMap<string, Size>) {
+  const rects = [...positions].map(([key, at]) => [key, rectAt(at, sizeOf.get(key)!)] as const);
+  for (const [index, [a, first]] of rects.entries()) {
+    for (const [b, second] of rects.slice(index + 1)) assert.ok(!overlaps(first, second), `${a} overlaps ${b}`);
+  }
+}
+
+test('node size fits the whole name within the width bounds, and problems or the pointer never change a rule\'s width', () => {
+  assert.deepEqual(nodeSize({ kind: 'rule', name: 'X', problems: 0 }, measure), { width: 120, height: 36 });
+  const long = nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 0 }, measure);
+  assert.equal(long.width, metrics.rule.lead + 24 * 7 + metrics.rule.trail + metrics.slack);
+  // The count is a badge on the card's corner, so no count widens it; a very long name stops at the maximum.
+  assert.equal(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 12 }, measure).width, long.width);
+  assert.equal(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 120 }, measure).width, long.width);
+  assert.equal(nodeSize({ kind: 'rule', name: 'X'.repeat(80), problems: 0 }, measure).width, 320);
+  // A fact fits its name alone: the type is not drawn.
+  assert.deepEqual(nodeSize({ kind: 'fact', name: 'on', problems: 0 }, measure), { width: 72, height: 26 });
+  const salary = nodeSize({ kind: 'fact', name: 'salaryCents', problems: 0 }, measure).width;
+  assert.equal(salary, metrics.fact.lead + 11 * 7 + metrics.fact.trail + metrics.slack);
+  assert.equal(nodeSize({ kind: 'fact', name: 'salaryCents', problems: 2 }, measure).width, salary + metrics.badge.minWidth + metrics.badge.gap);
+});
+
+test('organize keeps the bonus ruleset compact', () => {
+  // Measured with results stacked under their rules (layout.ts lists the numbers): 3,133 x 786 at 7.2 units per
+  // character, as Chromium draws the names. Fit on a 1440 x 900 window must stay at 0.40 or more.
+  const wide: Measure = (text, font) => Array.from(text).length * (font === 'badge' ? 6.5 : 7.2);
+  const real = new Map<string, Size>();
+  for (const id of graph.rules.keys()) real.set(ruleKey(id), nodeSize({ kind: 'rule', name: id, problems: 0 }, wide));
+  for (const info of graph.facts.values()) real.set(factKey(info.name), nodeSize({ kind: 'fact', name: info.name, problems: 0 }, wide));
+  const box = boundsOf([...organize(graph, real)].map(([key, at]) => rectAt(at, real.get(key)!)))!;
+  assert.ok(box.width <= BONUS_WIDTH, `width ${box.width}`);
+  assert.ok(box.height <= BONUS_HEIGHT, `height ${box.height}`);
+  assert.ok(fitZoom(box, 1440, 856, { top: 24, right: 24, bottom: 24, left: 86 }) >= 0.4);
+});
+
+test('organize lays the bonus ruleset out left to right with no overlaps', () => {
+  const positions = organize(graph, sizes);
+  assert.equal(positions.size, nodeKeys(graph).length);
+  assert.equal(positions.size, 66);
+  assertNoOverlap(positions, sizes);
+  const rect = (key: string) => rectAt(positions.get(key)!, sizes.get(key)!);
+  // Every read runs left to right: a fact ends before the rule that reads it starts. Every result sits
+  // under its rule, indented, the first one the stack's gap below the card, each next one below that.
+  for (const edge of graph.edges) {
+    if (edge.kind === 'read') {
+      assert.ok(rect(factKey(edge.fact)).x + rect(factKey(edge.fact)).width < rect(ruleKey(edge.rule)).x, `${edge.fact} left of ${edge.rule}`);
+      continue;
+    }
+    const rule = rect(ruleKey(edge.rule)), result = rect(factKey(edge.fact));
+    assert.equal(result.x, rule.x + spacing.stack.indent, `${edge.fact} indented under ${edge.rule}`);
+    assert.ok(stacked(rule, result), `${edge.fact} stacked under ${edge.rule}`);
+  }
+  const rule = rect('rule:CappedBonus'), result = rect('fact:cappedBonusCents');
+  assert.equal(result.y, rule.y + rule.height + spacing.stack.gap);
+  // An input sits just before its first reader, not at the far left.
+  const reader = positions.get('rule:CappedBonus')!, budget = positions.get('fact:employeeBudgetCents')!;
+  assert.equal(budget.x + sizes.get('fact:employeeBudgetCents')!.width + spacing.read, reader.x);
+  // Whole units, with the drawing's top-left corner at the origin.
+  assert.ok([...positions.values()].every(at => Number.isInteger(at.x) && Number.isInteger(at.y)));
+  assert.equal(Math.min(...[...positions.values()].map(at => at.x)), 0);
+  assert.equal(Math.min(...[...positions.values()].map(at => at.y)), 0);
+});
+
+test('organize puts a rule nothing reads one step after what it reads, not in the last column', () => {
+  // LoyaltyTopUp reads companyBonusCents, and nothing reads its result, as when it was just added from the toolbar.
+  const model: Model = structuredClone(fixtures.model);
+  model.rules.push({
+    id: 'LoyaltyTopUp', file: 'bonus.go', line: 900, requirement: '', source: '', usesContext: false, returnsError: false, stub: true,
+    reads: [{ name: 'companyBonusCents', type: 'uint64' }], produces: [{ name: 'loyaltyTopUp', type: 'uint64' }],
+  });
+  const extended = deriveGraph(model);
+  const extendedSizes = sizesOf(extended);
+  const positions = organize(extended, extendedSizes);
+  assertNoOverlap(positions, extendedSizes);
+  const unitEnd = (key: string) => rectAt(positions.get(key)!, extendedSizes.get(key)!);
+  const company = unitEnd('rule:CompanyBonus'), result = unitEnd('fact:companyBonusCents');
+  const right = Math.max(company.x + company.width, result.x + result.width);
+  const loyalty = positions.get('rule:LoyaltyTopUp')!;
+  // Within one step: right of the unit, closer than the widest rule plus the gaps of a hand-over each side.
+  assert.ok(loyalty.x > right, `${loyalty.x} after ${right}`);
+  assert.ok(loyalty.x - right <= spacing.read + metrics.rule.maxWidth + spacing.read, `${loyalty.x - right} units after CompanyBonus`);
+  // The requested outputs still end the flow together.
+  const end = (key: string) => unitEnd(key).x + unitEnd(key).width;
+  assert.equal(Math.max(end('rule:PaymentReference'), end('fact:paymentReference')), Math.max(...[...positions.keys()].map(end)));
+});
+
+// The bonus model with one more rule, RetentionBonus, that reads cappedBonusCents and produces retentionCents.
+function withNewRule(): Model {
+  const model: Model = structuredClone(fixtures.model);
+  model.rules.push({
+    id: 'RetentionBonus', file: 'bonus.go', line: 900, requirement: '', source: '', usesContext: false, returnsError: false, stub: true,
+    reads: [{ name: 'cappedBonusCents', type: 'uint64' }], produces: [{ name: 'retentionCents', type: 'uint64' }],
+  });
+  return model;
+}
+
+test('a model change keeps every position and places new nodes beside their neighbours, clear of others', () => {
+  const positions = organize(graph, sizes);
+  const after = deriveGraph(withNewRule());
+  const afterSizes = sizesOf(after);
+  const result = reconcile({ before: graph, after, positions, memory: new Map(), pending: new Map(), sizes: afterSizes });
+  assert.ok(result.changed);
+  for (const [key, at] of positions) assert.deepEqual(result.positions.get(key), at, `${key} stays`);
+  const fact = result.positions.get('fact:cappedBonusCents')!;
+  const rule = result.positions.get('rule:RetentionBonus')!;
+  const made = result.positions.get('fact:retentionCents')!;
+  // The rule goes right of the fact it reads, its result under the rule as Organize stacks it.
+  assert.ok(rule.x >= fact.x + afterSizes.get('fact:cappedBonusCents')!.width);
+  // Under it, indented; lower when another node is in the way.
+  assert.equal(made.x, rule.x + spacing.stack.indent);
+  assert.ok(made.y >= rule.y + metrics.rule.height + spacing.stack.gap);
+  assert.ok(stacked(rectAt(rule, afterSizes.get('rule:RetentionBonus')!), rectAt(made, afterSizes.get('fact:retentionCents')!)));
+  assertNoOverlap(result.positions, afterSizes);
+});
+
+test('a second result arriving goes under the rule, below the results already there', () => {
+  const positions = organize(graph, sizes);
+  const model: Model = structuredClone(fixtures.model);
+  model.rules.find(rule => rule.id === 'CappedBonus')!.produces.push({ name: 'capApplied', type: 'bool' });
+  const after = deriveGraph(model);
+  const afterSizes = sizesOf(after);
+  const result = reconcile({ before: graph, after, positions, memory: new Map(), pending: new Map(), sizes: afterSizes });
+  const first = rectAt(result.positions.get('fact:cappedBonusCents')!, afterSizes.get('fact:cappedBonusCents')!);
+  const second = result.positions.get('fact:capApplied')!;
+  assert.equal(second.x, first.x);
+  assert.ok(second.y >= first.y + first.height + spacing.stack.gap);
+  assertNoOverlap(result.positions, afterSizes);
+});
+
+test('an input is placed left of the rule that reads it', () => {
+  const model: Model = structuredClone(fixtures.model);
+  model.inputs.fields.push({ field: 'Region', fact: 'region', type: 'string', line: 1 });
+  model.rules[0]!.reads.push({ name: 'region', type: 'string' });
+  const g = deriveGraph(model);
+  const s = sizesOf(g);
+  const placed = new Map([[ruleKey(model.rules[0]!.id), { x: 400, y: 100 }]]);
+  const at = besideNeighbours(g, 'fact:region', s.get('fact:region')!, placed, s)!;
+  assert.ok(at.x + s.get('fact:region')!.width <= 400);
+});
+
+test('a rename keeps the position, a pending position wins, and undoing a delete restores the old spot', () => {
+  const positions = organize(graph, sizes);
+  // Rule rename: same file and line, new id.
+  const renamedRuleModel: Model = structuredClone(fixtures.model);
+  renamedRuleModel.rules.find(rule => rule.id === 'CappedBonus')!.id = 'LimitedBonus';
+  const afterRule = deriveGraph(renamedRuleModel);
+  const ruleResult = reconcile({ before: graph, after: afterRule, positions, memory: new Map(), pending: new Map(), sizes: sizesOf(afterRule) });
+  assert.deepEqual(ruleResult.positions.get('rule:LimitedBonus'), positions.get('rule:CappedBonus'));
+  // Fact rename: one fact leaves, one arrives.
+  const renamedFactModel: Model = JSON.parse(JSON.stringify(fixtures.model).replaceAll('"cappedBonusCents"', '"limitedBonusCents"'));
+  const afterFact = deriveGraph(renamedFactModel);
+  const factResult = reconcile({ before: graph, after: afterFact, positions, memory: new Map(), pending: new Map(), sizes: sizesOf(afterFact) });
+  assert.deepEqual(factResult.positions.get('fact:limitedBonusCents'), positions.get('fact:cappedBonusCents'));
+  assert.ok(!factResult.positions.has('fact:cappedBonusCents'));
+
+  // A node created from the toolbar goes exactly where it was dropped.
+  const added = deriveGraph(withNewRule());
+  const dropped = { x: 1234, y: 567 };
+  const created = reconcile({ before: graph, after: added, positions, memory: new Map(), pending: new Map([['rule:RetentionBonus', dropped]]), sizes: sizesOf(added) });
+  assert.deepEqual(created.positions.get('rule:RetentionBonus'), dropped);
+
+  // Delete it, then undo: it comes back to the same spot from memory.
+  const deleted = reconcile({ before: added, after: graph, positions: created.positions, memory: created.memory, pending: new Map(), sizes });
+  assert.ok(!deleted.positions.has('rule:RetentionBonus'));
+  const restored = reconcile({ before: graph, after: added, positions: deleted.positions, memory: deleted.memory, pending: new Map(), sizes: sizesOf(added) });
+  assert.deepEqual(restored.positions.get('rule:RetentionBonus'), dropped);
+  assert.deepEqual(restored.positions.get('fact:retentionCents'), created.positions.get('fact:retentionCents'));
+});
+
+test('a model change that adds and removes nothing reports no change', () => {
+  const positions = organize(graph, sizes);
+  const same = deriveGraph(structuredClone(fixtures.model));
+  const result = reconcile({ before: graph, after: same, positions, memory: new Map(), pending: new Map(), sizes });
+  assert.equal(result.changed, false);
+  assert.deepEqual([...result.positions], [...positions]);
+});
+
+// The corners of a wire from `from` to `to`, as wirePath routes it backwards.
+function corners(from: Rect, to: Rect): Point[] {
+  return detour({ x: from.x + from.width, y: from.y + from.height / 2 }, { x: to.x - 6, y: to.y + to.height / 2 }, from, to);
+}
+
+// Whether an axis-aligned leg from a to b passes through the inside of rect.
+function crosses(a: Point, b: Point, rect: Rect): boolean {
+  const [left, right] = [Math.min(a.x, b.x), Math.max(a.x, b.x)], [top, bottom] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+  return left < rect.x + rect.width && right > rect.x && top < rect.y + rect.height && bottom > rect.y;
+}
+
+function assertClearDetour(from: Rect, to: Rect): Point[] {
+  const points = corners(from, to);
+  assert.ok(points[1]!.x > points[0]!.x, 'leaves the out port to the right');
+  assert.ok(points.at(-1)!.x > points.at(-2)!.x, 'enters the in port from the left');
+  // The first and last stubs touch the ports; every leg between them stays off both nodes.
+  for (let index = 1; index < points.length - 2; index++) {
+    for (const rect of [from, to]) assert.ok(!crosses(points[index]!, points[index + 1]!, rect), `leg ${index} crosses a node`);
+  }
+  return points;
+}
+
+test('a forward wire is the plain horizontal curve', () => {
+  const d = wirePath({ x: 0, y: 0, width: 100, height: 36 }, { x: 300, y: 100, width: 80, height: 26 });
+  assert.equal(d, 'M100,18 C197,18 197,113 294,113');
+});
+
+test('a result stacked under its rule gets a short elbow from the rule\'s bottom edge into its in port', () => {
+  const rule = { x: 0, y: 0, width: 160, height: 36 }, result = { x: 16, y: 42, width: 180, height: 26 };
+  const [trunk, corner, end] = elbowPoints(rule, { x: result.x - 6, y: result.y + 13 });
+  // Down the trunk near the rule's left end, starting inside the card, then right into the port.
+  assert.deepEqual(trunk, { x: elbow.trunk, y: 35 });
+  assert.deepEqual(corner, { x: elbow.trunk, y: 55 });
+  assert.deepEqual(end, { x: 10, y: 55 });
+  assert.equal(wirePath(rule, result, true), 'M6,35 L6,53 Q6,55 8,55 L10,55');
+  // A result over its rule: the trunk leaves the top edge.
+  assert.match(wirePath({ ...rule, y: 100 }, result, true), /^M6,101 /);
+  // The same rects as a read, or a result moved right of the rule's out port, keep the usual paths.
+  assert.ok(!wirePath(rule, result).startsWith('M6,'));
+  assert.ok(wirePath(rule, { ...result, x: 200 }, true).startsWith('M160,18 C'));
+  // Too close to the trunk for the corner and the arrowhead: the backward detour, as before.
+  assert.ok(!stacked(rule, { ...result, x: 8 }));
+});
+
+test('a result that cannot dock leaves the rule\'s bottom or top edge and never crosses either node', () => {
+  const rule = { x: 200, y: 100, width: 160, height: 36 };
+  const legs = (to: Rect) => {
+    const points = branchPoints(rule, to, { x: to.x - 6, y: to.y + to.height / 2 })!;
+    assert.ok(points, 'routed');
+    // Every leg but the first (inside the card's edge) and the last (into the port) stays off both nodes.
+    for (let index = 1; index < points.length - 2; index++) {
+      for (const rect of [rule, to]) assert.ok(!crosses(points[index]!, points[index + 1]!, rect), `leg ${index} crosses a node`);
+    }
+    assert.ok(points.at(-1)!.x > points.at(-2)!.x, 'enters the in port from the left');
+    assert.equal(points[0]!.x, rule.x + elbow.trunk, 'leaves at the trunk');
+    return points;
+  };
+  // Below, its left end left of the rule's: down out of the bottom edge, along the gap, into the port. No loop round the card.
+  const below = legs({ x: 150, y: 180, width: 140, height: 26 });
+  assert.equal(below[0]!.y, rule.y + rule.height - 1);
+  assert.equal(below[1]!.y, (136 + 180) / 2);
+  assert.match(wirePath(rule, { x: 150, y: 180, width: 140, height: 26 }, true), /^M206,135 /);
+  // Above: out of the top edge.
+  const above = legs({ x: 150, y: 20, width: 140, height: 26 });
+  assert.equal(above[0]!.y, rule.y + 1);
+  // Docked too close to the trunk for the corner: the same short path, not the backward detour.
+  legs({ x: 204, y: 142, width: 140, height: 26 });
+  // Below and just right of the card, its in port still left of the out port.
+  legs({ x: 362, y: 160, width: 100, height: 26 });
+  // Beside it on the left: under (or over) both, out of the bottom edge.
+  const beside = legs({ x: 0, y: 105, width: 140, height: 26 });
+  assert.ok(beside[1]!.y > 136 || beside[1]!.y < 100);
+  // Overlapping the rule's height on its right: left to the backward detour. Read wires keep it too.
+  assert.equal(branchPoints(rule, { x: 362, y: 110, width: 100, height: 26 }, { x: 356, y: 123 }), undefined);
+  assert.match(wirePath({ x: 150, y: 180, width: 140, height: 26 }, rule), /^M290,193 L298,193 Q306,193 /);
+});
+
+test('the results docked under a rule are those it alone produces, drawn as the elbow', () => {
+  const positions = organize(graph, sizes);
+  const rects = new Map([...positions].map(([key, at]) => [key, rectAt(at, sizes.get(key)!)] as const));
+  assert.deepEqual(dockedResults(graph, 'CappedBonus', rects), ['fact:cappedBonusCents']);
+  // Moved off the rule, a result is no longer docked.
+  rects.set('fact:cappedBonusCents', { ...rects.get('fact:cappedBonusCents')!, x: rects.get('rule:CappedBonus')!.x - 200 });
+  assert.deepEqual(dockedResults(graph, 'CappedBonus', rects), []);
+  // A result two rules produce follows neither.
+  const model: Model = structuredClone(fixtures.model);
+  model.rules.find(rule => rule.id === 'FinalBonus')!.produces.push({ name: 'cappedBonusCents', type: 'uint64' });
+  const shared = deriveGraph(model);
+  const sharedRects = new Map([...organize(shared, sizesOf(shared))].map(([key, at]) => [key, rectAt(at, sizesOf(shared).get(key)!)] as const));
+  assert.deepEqual(dockedResults(shared, 'CappedBonus', sharedRects), []);
+});
+
+test('a forward wire bends above or below the nodes in its way, and keeps the plain curve when nothing is', () => {
+  const start = { x: 100, y: 100 }, end = { x: 700, y: 100 };
+  assert.equal(forwardCurve(start, end, [{ x: 300, y: 300, width: 100, height: 36 }]).segments.length, 1);
+  // A card straddling the straight line: the wire takes a lane just above it, the shorter way round.
+  const card = { x: 350, y: 90, width: 120, height: 36 };
+  const around = forwardCurve(start, end, [card]);
+  assert.equal(around.segments.length, 3);
+  const lane = around.segments[1]![2].y;
+  assert.equal(lane, card.y - avoidSpacing.lane);
+  assert.equal(around.segments.at(-1)![2].x, end.x);
+  // A second card where the upper lane would run pushes that lane up past it; the lower lane is then shorter.
+  const above = { x: 330, y: 40, width: 120, height: 36 };
+  const lower = forwardCurve(start, end, [card, above]);
+  assert.equal(lower.segments[1]![2].y, card.y + card.height + avoidSpacing.lane);
+  // Nothing to gain: a node right at the port leaves no room to bend, so the plain curve stays.
+  assert.equal(forwardCurve(start, end, [{ x: 95, y: 80, width: 30, height: 40 }]).segments.length, 1);
+});
+
+test('a detour is taken only when it stays clear of every node and trunk and is not much longer', () => {
+  const start = { x: 100, y: 100 }, end = { x: 700, y: 100 };
+  const card = { x: 350, y: 90, width: 120, height: 36 };
+  // A node just above where the upper lane's climb runs, and one below where the lower lane's descent runs: no clean
+  // way round, so the plain curve stays and runs under the card.
+  const nearUp = { x: 180, y: 50, width: 120, height: 26 }, nearDown = { x: 180, y: 140, width: 120, height: 26 };
+  assert.equal(forwardCurve(start, end, [card, nearUp, nearDown]).segments.length, 1);
+  // A tall card in the way of a short wire: going round would be far longer than the plain curve.
+  const tall = { x: 300, y: -200, width: 60, height: 600 };
+  assert.equal(forwardCurve(start, { x: 500, y: 100 }, [tall]).segments.length, 1);
+  // A rule's trunk counts as an obstacle: the lane it would run along is refused, the other side taken.
+  const trunk = { x: 405, y: 40, width: 2, height: 44 };
+  const taken = forwardCurve(start, end, [card, trunk]);
+  assert.equal(taken.segments.length, 3);
+  assert.ok(taken.segments[1]![2].y > card.y + card.height);
+});
+
+test('a resting wire ends in straight horizontal stubs beside its ports, never a hook', () => {
+  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 700, y: 200, width: 80, height: 26 };
+  const ends = wireStubs(wireRoute(from, to), from, to, 32, 1);
+  const level = [...ends.d.matchAll(/M(-?[\d.]+),(-?[\d.]+) L(-?[\d.]+),(-?[\d.]+)/g)].map(match => match.slice(1).map(Number) as [number, number, number, number]);
+  assert.equal(level.length, 2);
+  for (const [x1, y1, x2, y2] of level) assert.ok(y1 === y2 && x2 > x1, `level and pointing right: ${ends.d}`);
+  assert.equal(level[0]![0], 100);
+  assert.equal(level[1]![2], 700 - 6, 'the arrival stub ends at the arrowhead');
+  assert.match(ends.dots, /^M[\d.]+,18 l0,0 M[\d.]+,213 l0,0$/);
+  // A result's branch leaves its rule's bottom edge: the start stub comes out of the out port instead.
+  const rule = { x: 0, y: 0, width: 120, height: 36 }, result = { x: -200, y: 100, width: 80, height: 26 };
+  const branch = wireStubs(wireRoute(rule, result, true), rule, result, 32, 1);
+  assert.match(branch.d, /^M120,18 L152,18 /);
+});
+
+test('a resting stub stops short of an unrelated node on its line, so its dot keeps clear of it', () => {
+  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 700, y: 200, width: 80, height: 26 };
+  // A pill 20 units right of the out port and one 24 units left of the arrival: each stub stops 10 units short.
+  const nodes = [{ x: 120, y: 5, width: 60, height: 26 }, { x: 600, y: 200, width: 76, height: 26 }];
+  const ends = wireStubs(wireRoute(from, to), from, to, 32, 1, nodes, 10);
+  assert.match(ends.d, /^M100,18 L110,18 M686,213 L694,213$/);
+  assert.match(ends.dots, /^M110,18 l0,0 M686,213 l0,0$/);
+  // A node off the stub's line does not shorten it.
+  assert.equal(wireStubs(wireRoute(from, to), from, to, 32, 1, [{ x: 120, y: 60, width: 60, height: 26 }], 10).d, wireStubs(wireRoute(from, to), from, to, 32, 1).d);
+});
+
+test('the trunk of a rule runs from its edge to its farthest docked result', () => {
+  const positions = organize(graph, sizes);
+  const rects = new Map([...positions].map(([key, at]) => [key, rectAt(at, sizes.get(key)!)] as const));
+  const rule = rects.get('rule:CappedBonus')!, result = rects.get('fact:cappedBonusCents')!;
+  assert.deepEqual(trunks(graph, rects).get('rule:CappedBonus'),
+    { x: rule.x + elbow.trunk - 1, y: rule.y + rule.height, width: 2, height: result.y + result.height / 2 - rule.y - rule.height });
+});
+
+test('a wire rests as its two ends when its path is long or it runs under a node', () => {
+  const from = { x: 0, y: 0, width: 100, height: 36 };
+  const near = wireRoute(from, { x: 400, y: 0, width: 80, height: 26 });
+  assert.ok(!restsAsEnds(near), 'a short level wire is whole');
+  const to = { x: 700, y: 200, width: 80, height: 26 };
+  const far = wireRoute(from, to);
+  assert.ok(far.length > longWire.length && restsAsEnds(far));
+  // Short, but no clean bend past the node between: it runs under it, so it rests as its ends too.
+  const blocked = wireRoute(from, { x: 300, y: 0, width: 80, height: 36 }, false, [{ x: 150, y: -200, width: 100, height: 440 }]);
+  assert.ok(blocked.crosses && blocked.length < longWire.length && restsAsEnds(blocked));
+});
+
+test('a backward wire goes around a node in its way when the way round is short', () => {
+  const from = { x: 600, y: 0, width: 120, height: 36 }, to = { x: 0, y: 200, width: 120, height: 26 };
+  const start = { x: 720, y: 18 }, end = { x: -6, y: 213 };
+  const plain = corners(from, to);
+  // A node sits on the plain lane, between the two.
+  const block = { x: 300, y: plain[2]!.y - 20, width: 120, height: 40 };
+  const around = detourAround(start, end, from, to, [block]);
+  for (let index = 0; index < around.length - 1; index++) assert.ok(!crosses(around[index]!, around[index + 1]!, block), `leg ${index} crosses the node`);
+  assert.ok(!wireRoute(from, to, false, [block]).crosses);
+  // A node over the leg out of the source: the leg moves right of it, and the route stays clear.
+  const source = { x: 600, y: 300, width: 100, height: 26 }, target = { x: 0, y: 100, width: 120, height: 36 };
+  // Over the leg up out of the source, with a wide node under the source so going below is too long.
+  const onLeg = { x: 705, y: 200, width: 55, height: 90 }, under = { x: 300, y: 335, width: 600, height: 400 };
+  const legs = detourAround({ x: 700, y: 313 }, { x: -6, y: 118 }, source, target, [onLeg, under]);
+  assert.ok(legs[1]!.x >= onLeg.x + onLeg.width, 'the out leg passes right of the node');
+  for (let index = 0; index < legs.length - 1; index++) assert.ok(!crosses(legs[index]!, legs[index + 1]!, onLeg), `leg ${index} crosses the node`);
+  // A wall too tall to go round within the stretch: the plain detour stays, and it runs under the node.
+  const wall = { x: 300, y: -2000, width: 120, height: 4000 };
+  assert.deepEqual(detourAround(start, end, from, to, [wall]), plain);
+  assert.ok(wireRoute(from, to, false, [wall]).crosses);
+});
+
+test('a rule name splits at the camel-case hump that balances the two lines', () => {
+  assert.deepEqual(nameLines('PerformanceFactor'), ['Performance', 'Factor']);
+  assert.deepEqual(nameLines('IsBonusEligible'), ['IsBonus', 'Eligible']);
+  assert.deepEqual(nameLines('HTTPServerTimeout'), ['HTTPServer', 'Timeout']);
+  assert.deepEqual(nameLines('Rule'), ['Rule']);
+  assert.deepEqual(nameLines('snake_case_name'), ['snake_', 'case_name']);
+});
+
+
+test('a backward wire between nodes side by side detours above or below both', () => {
+  const from = { x: 300, y: 0, width: 120, height: 36 }, to = { x: 0, y: 10, width: 120, height: 26 };
+  const points = assertClearDetour(from, to);
+  assert.equal(points[2]!.y, 36 + 16, 'the lane runs just below both nodes');
+  assert.match(wirePath(from, to), /^M420,18 L.* Q.*L-6,23$/);
+});
+
+test('a backward wire between stacked nodes runs through the gap between them', () => {
+  const from = { x: 100, y: 0, width: 120, height: 36 }, to = { x: 60, y: 100, width: 120, height: 26 };
+  assert.equal(assertClearDetour(from, to)[2]!.y, 68);
+  const up = assertClearDetour(to, from);
+  assert.equal(up[2]!.y, 68);
+});
+
+test('a backward wire between nodes too close for corners goes around both', () => {
+  const from = { x: 200, y: 0, width: 120, height: 36 }, to = { x: 0, y: 40, width: 120, height: 26 };
+  const lane = assertClearDetour(from, to)[2]!.y;
+  assert.ok(lane < 0 || lane > 66);
+});

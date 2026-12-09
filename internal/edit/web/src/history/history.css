@@ -1,0 +1,31 @@
+/* History, inside the top bar's popover: compact rows, newest first. The
+   current entry has a primary dot, undone entries are struck through, and a
+   dashed line marks the undo cursor. Every state also has text for screen
+   readers. */
+.history-popover { width: min(360px, calc(100vw - 16px)); }
+.history-empty { padding: 4px 8px 8px; color: var(--muted-foreground); font-size: var(--text-xs); }
+.history-list { margin: 0; padding: 0; list-style: none; }
+.history-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 4px 4px 8px;
+  border-radius: var(--radius-md);
+}
+.history-row:hover { background: var(--accent); }
+.history-dot { width: 6px; height: 6px; border-radius: var(--radius-full); }
+.history-row.current .history-dot { background: var(--primary); }
+.history-text { display: grid; min-width: 0; }
+.history-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.history-label { min-width: 0; font-size: var(--text-xs); line-height: 16px; overflow-wrap: anywhere; }
+.history-meta { color: var(--muted-foreground); font-size: var(--text-2xs); line-height: 16px; overflow-wrap: anywhere; }
+.history-row.undone .history-label { color: var(--muted-foreground); text-decoration: line-through; }
+.history-row.blocked .history-label, .history-row.blocked .history-meta { opacity: 0.6; }
+.history-locked { display: inline-flex; flex: none; color: var(--muted-foreground); border-radius: var(--radius-sm); }
+.history-line .badge:focus-visible, .history-locked:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.history-action { opacity: 0; }
+.history-row:hover .history-action, .history-action:focus-visible { opacity: 1; }
+@media (hover: none), (pointer: coarse) { .history-action { opacity: 1; } }
+.history-cursor { height: 0; margin: 4px 8px; border-top: 1px dashed var(--primary); }

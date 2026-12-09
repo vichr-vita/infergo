@@ -1,0 +1,64 @@
+/* Shared widgets: inline forms, the delete confirmation, the combobox, fix
+   buttons, and the tooltip's keys. Fields inside these forms are the dense
+   24 px size, because they sit in panel rows. */
+.tooltip-keys { display: inline-flex; gap: 2px; }
+
+.inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.inline-form .inline-input { flex: 1 1 120px; }
+/* A rule's name, in a field as on the canvas: the interface font at 600. */
+.field.rule-name { font-family: var(--font-sans); font-weight: 600; }
+.inline-form .field, .combo .field, .inspector-form .field {
+  height: var(--control-sm);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+}
+.inline-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.inline-message { width: 100%; margin: 0; color: var(--warning-foreground); font-size: var(--text-xs); line-height: 16px; overflow-wrap: anywhere; }
+.inline-message:empty { display: none; }
+.inline-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: var(--text-xs); }
+.inline-question { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+/* A fix may carry a long label, so it wraps rather than widening its panel. */
+.btn.fix { flex: 0 1 auto; max-width: 100%; height: auto; min-height: var(--control-sm); padding-block: 3px; line-height: 16px; text-align: left; white-space: normal; }
+
+.combo { display: grid; gap: 4px; min-width: 0; }
+.combo-head { display: flex; align-items: center; gap: 4px; }
+.combo-input { flex: 1 1 auto; }
+.combo-list {
+  max-height: min(240px, 40dvh);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  box-shadow: var(--shadow-md);
+  list-style: none;
+  scrollbar-width: thin;
+}
+.combo-list:empty { display: none; }
+.combo-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  cursor: pointer;
+}
+.combo-option[aria-selected="true"] { background: var(--accent); }
+.combo-name { min-width: 0; overflow-wrap: anywhere; }
+.combo-type { color: var(--muted-foreground); font-size: var(--text-2xs); text-align: right; }
+.combo-note { grid-column: 1 / -1; color: var(--muted-foreground); font-size: var(--text-2xs); overflow-wrap: anywhere; }
+.combo-option.disabled { cursor: default; }
+.combo-option.disabled .combo-name, .combo-option.disabled .combo-type { opacity: 0.5; }
+.combo-option.disabled .combo-note { color: var(--warning-foreground); }
+.combo-message { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
+.combo-message:empty { display: none; }
+
+@media (pointer: coarse) {
+  .inline-form .field, .combo .field, .inspector-form .field { height: var(--control); font-size: var(--text-touch); }
+  .combo-option { padding-block: 10px; }
+}

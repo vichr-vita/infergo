@@ -25,6 +25,7 @@ Regenerate your evaluators after every upgrade.
 | Look up flags, configuration, and generation behavior | [Generator reference](docs/generator.md) |
 | Handle concurrency, errors, and cancellation | [Runtime and API reference](docs/runtime.md) |
 | Explore rule graphs, values, source, and saved scenarios | [Visualization guide](docs/visualization.md) |
+| Compose rules on a canvas in the browser (prototype) | [Editor guide](docs/editor.md) |
 | Understand the compiler and scheduler | [Architecture](docs/architecture.md) |
 | Follow the included 26-rule calculation | [Bonus example](docs/bonus-example.md) |
 | Diagnose generation and evaluation problems | [Troubleshooting](docs/troubleshooting.md) |
@@ -146,10 +147,20 @@ source, and switch scenarios. Generated rulesets expose `EvaluateTrace` for
 diagnostic snapshots and `ExportHTML` for offline viewers. See the
 [visualization guide](docs/visualization.md) for custom exports and API behavior.
 
+## Edit rules in the browser
+
+`go tool infergen edit --rules rules.go --open` serves a page on localhost that
+shows rules and facts as nodes on a canvas. Drag a fact onto a rule to add a
+parameter, drag a rule from the toolbar to add one, and press Edit to open a
+rule's body in your code editor. The Go files stay the only source of truth;
+node positions go in `infergo.layout.json`. The editor is a prototype. See the
+[editor guide](docs/editor.md).
+
 ## License
 
 Copyright 2026 Vít Chrubasík.
 
 Infergo is licensed under the [Apache License 2.0](LICENSE). The viewer includes
 code adapted from Inferrum and third-party layout dependencies. Their license
-notices are retained in the viewer sources and generated bundle.
+notices are retained in the viewer sources and generated bundle. The editor
+bundle retains the notices of its icon and layout dependencies.

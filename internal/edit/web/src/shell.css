@@ -1,0 +1,180 @@
+/*
+  The shell: base styles, the page layout, the top bar, the popovers it opens,
+  the toast host, the keys dialog, and the loading state. build.mjs puts this
+  file after src/ui/ (tokens and shared control classes) and before every
+  region's own stylesheet. DESIGN.md is the specification. Use tokens and the
+  shared classes; never a raw colour, radius, or font size.
+*/
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--foreground);
+  font: 400 var(--text-sm)/18px var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+h1, h2, h3, p { margin: 0; font: inherit; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.text-error { color: var(--error-foreground); }
+.text-warning { color: var(--warning-foreground); }
+
+/* ---- Loading and load failure --------------------------------------------- */
+
+.boot { display: flex; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 16px; color: var(--muted-foreground); }
+.boot-failed { flex-wrap: wrap; color: var(--foreground); }
+.boot-icon { display: inline-flex; color: var(--error-foreground); }
+.boot-message { display: grid; gap: 4px; max-width: 480px; min-width: 0; overflow-wrap: anywhere; }
+.boot-message strong { font-weight: 600; }
+.boot-message span { color: var(--muted-foreground); }
+
+/* ---- Layout: the top bar over the workspace -------------------------------- */
+
+.app { display: grid; grid-template-rows: var(--topbar) minmax(0, 1fr); height: 100%; }
+
+/* The canvas fills the workspace; the docked inspector takes its column at the right. */
+.workspace { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+#graph-root { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+#graph-root:focus { outline: none; }
+
+/* ---- Top bar ---------------------------------------------------------------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+.topbar-title { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; }
+#package { flex: 0 1 auto; min-width: 0; overflow: hidden; font: 600 var(--text-base)/20px var(--font-sans); white-space: nowrap; text-overflow: ellipsis; }
+.topbar-files { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; }
+.topbar-actions { display: flex; flex: none; align-items: center; gap: 2px; }
+.topbar-divider { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--border); }
+
+.find { display: flex; align-items: center; min-width: 0; }
+.find-field { position: relative; display: flex; align-items: center; min-width: 0; }
+.find-field > svg { position: absolute; left: 8px; color: var(--muted-foreground); pointer-events: none; }
+.find-field .field { width: 200px; padding-left: 30px; padding-right: 48px; }
+.find-count { position: absolute; right: 8px; color: var(--muted-foreground); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; pointer-events: none; }
+.find-count:empty { display: none; }
+/* The current Find match on the canvas: a dashed ring outside the node, so it differs from other matches by shape. */
+.node[data-find-current] { outline: 2px dashed var(--primary); outline-offset: 3px; }
+.find-field .field::-webkit-search-cancel-button { display: none; }
+
+.topbar-indicator, .evaluator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control);
+  height: var(--control);
+  border-radius: var(--radius);
+}
+.topbar-indicator { color: var(--error-foreground); }
+.topbar-indicator:focus-visible, .evaluator:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+.problems { gap: 4px; padding: 0 4px; }
+.problems > .badge { height: 20px; }
+
+/* The evaluator: a filled dot when current or updated, a warning triangle when
+   the last valid one was kept, and a hollow ring while a check is behind. */
+.evaluator-dot { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--success); }
+.evaluator[data-state="checking"] .evaluator-dot { border: 1.5px solid var(--muted-foreground); background: transparent; }
+.evaluator[data-state="kept"] { color: var(--warning-foreground); }
+
+@media (max-width: 720px) {
+  .topbar { padding-left: 12px; }
+  .topbar-files { display: none; }
+}
+@media (max-width: 480px) {
+  .evaluator, .topbar-divider { display: none; }
+  .topbar[data-find-open] .topbar-title { display: none; }
+  .topbar[data-find-open] .topbar-actions, .topbar[data-find-open] .find, .topbar[data-find-open] .find-field { flex: 1 1 auto; }
+  .topbar[data-find-open] .find-field .field { width: 100%; }
+}
+
+/* ---- Popovers the top bar opens ------------------------------------------------ */
+
+.topbar-popover { position: fixed; z-index: 50; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.topbar-popover:focus { outline: none; }
+.popover-heading { display: flex; align-items: center; gap: 8px; padding: 4px 8px; color: var(--muted-foreground); font: 500 var(--text-2xs)/16px var(--font-sans); }
+.popover-heading-note { margin-left: auto; }
+
+.problems-popover { width: min(380px, calc(100vw - 16px)); }
+.problems-list { margin: 0; padding: 0; list-style: none; }
+.problem-row { border-radius: var(--radius-md); }
+.problem-row > .problem-main { align-items: flex-start; padding-block: 6px; line-height: 16px; }
+.problem-main > svg { flex: none; width: 16px; height: 16px; color: var(--error-foreground); }
+.problem-warning .problem-main > svg { color: var(--warning-foreground); }
+.problem-text { display: grid; flex: 1 1 auto; min-width: 0; }
+.problem-message { overflow-wrap: anywhere; }
+.problem-subject { color: var(--muted-foreground); font-size: var(--text-2xs); overflow-wrap: anywhere; }
+.problem-fixes { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 6px 32px; }
+.problems-empty { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; color: var(--muted-foreground); font-size: var(--text-xs); }
+.problems-empty > svg { color: var(--success-foreground); }
+
+/* ---- Toast ------------------------------------------------------------------------ */
+
+/* While the inspector is a bottom sheet, main.ts lifts the toast above it with --toast-lift; while it is a panel,
+   --toast-right centres the toast on the canvas. Where the canvas is wide enough for the minimap (180 px, 12 px from
+   the edge) and the zoom group, the toast keeps 202 px clear on both sides, so it never runs into them. */
+.toast-host {
+  position: fixed;
+  right: var(--toast-right, 0px);
+  container-type: inline-size;
+  bottom: calc(16px + var(--toast-lift, 0px));
+  left: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+.toast-host .toast { pointer-events: auto; }
+.toast-icon { display: inline-flex; flex: none; color: var(--muted-foreground); }
+.toast[data-kind="receipt"] .toast-icon { color: var(--success-foreground); }
+.toast.toast-warning .toast-icon { color: var(--warning-foreground); }
+.toast-error .toast-icon { color: var(--error-foreground); }
+.toast-text { display: flex; flex-direction: column; min-width: 0; padding: 3px 0; }
+.toast-message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A receipt's note: a second, quieter line that wraps rather than being cut. */
+.toast-note { color: var(--muted-foreground); font-size: var(--text-xs); line-height: 16px; }
+@container (min-width: 720px) { .toast-host .toast { max-width: min(480px, calc(100cqw - 404px)); } }
+.toast[data-kind="opened"] .toast-message { font-family: var(--font-mono); font-size: var(--text-xs); }
+.toast:has(.toast-action[hidden]):has(.toast-dismiss[hidden]) { padding-right: 12px; }
+.toast-action, .toast-edit, .toast-dismiss { flex: none; }
+.toast-edit + .toast-action:not([hidden]) { margin-left: -6px; }
+.toast-enter { animation: toast-enter 180ms var(--ease); }
+@keyframes toast-enter { from { opacity: 0; translate: 0 8px; } }
+@media (prefers-reduced-motion: reduce) { .toast-enter { animation: none; } }
+
+/* ---- Keys dialog ------------------------------------------------------------------- */
+
+.keys {
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--popover);
+  box-shadow: var(--shadow-lg);
+  color: var(--foreground);
+}
+.keys::backdrop { background: var(--overlay); }
+.keys-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--border); }
+.keys h2 { font: 600 var(--text-sm)/20px var(--font-sans); }
+.keys table { width: 100%; margin: 4px 0 8px; border-collapse: collapse; }
+.keys td { padding: 4px 16px; font-size: var(--text-xs); vertical-align: middle; }
+.keys td:first-child { width: 1%; padding-right: 8px; white-space: nowrap; }
+.keys td:last-child { padding-left: 8px; }
+.keys .kbd + .kbd { margin-left: 2px; }
+/* Between two bindings for one action, so their keys do not read as one chord. */
+.keys-sep { margin: 0 6px; color: var(--muted-foreground); }

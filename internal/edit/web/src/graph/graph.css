@@ -1,0 +1,489 @@
+/* The canvas. DESIGN.md, "The canvas", is the specification. Node heights,
+   paddings, and font sizes here are the ones layout.ts (metrics) and
+   index.ts (canvasMeasure) compute sizes with; change them together.
+   Flat fills that are translucent in dark mode sit on an opaque base layer
+   (`linear-gradient(<fill> 0 0), <base>`), so wires never show through a node. */
+
+#graph-root { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+.graph-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--background);
+  background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.25px);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  touch-action: none;
+  outline: none;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* The canvas itself takes focus only while it has no node to hold the tab stop; then a keyboard user sees the ring. */
+.graph-viewport[tabindex="0"]:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.graph-viewport.panning { cursor: grabbing; }
+.graph-viewport.pulling, .graph-viewport.pulling .node { cursor: crosshair; }
+.graph-viewport.moving-node, .graph-viewport.moving-node .node { cursor: grabbing; }
+:root.graph-dragging, :root.graph-dragging .graph-viewport, :root.graph-dragging .node { cursor: grabbing; }
+:root.graph-dragging.graph-no-drop, :root.graph-dragging.graph-no-drop * { cursor: no-drop; }
+
+.graph-scene { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.graph-nodes { position: absolute; left: 0; top: 0; }
+
+/* Wires: thin, secondary to the nodes. Strokes keep their screen width at any zoom. */
+.graph-wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.graph-wires .wire-line { fill: none; stroke: var(--edge); stroke-width: 1.5; vector-effect: non-scaling-stroke; transition: stroke 120ms, opacity 120ms; }
+/* The arrowhead is drawn in canvas units, so it shrinks with the zoom; its 1.5 px outline is the floor that keeps it
+   visible when zoomed far out. */
+.graph-wires .wire-arrow { fill: var(--edge); stroke: var(--edge); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; transition: fill 120ms, stroke 120ms, opacity 120ms; }
+.graph-wires .wire-hit { fill: none; stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
+.graph-wires .wire.near .wire-line, .graph-wires .wire.lit .wire-line { stroke: var(--primary); }
+.graph-wires .wire.near .wire-arrow, .graph-wires .wire.lit .wire-arrow { fill: var(--primary); stroke: var(--primary); }
+.graph-wires .wire.error .wire-line { stroke: var(--error); }
+.graph-wires .wire.error .wire-arrow { fill: var(--error); stroke: var(--error); }
+.graph-wires .wire.cycle .wire-line { stroke: var(--warning); stroke-width: 2; }
+.graph-wires .wire.cycle .wire-arrow { fill: var(--warning); stroke: var(--warning); }
+.graph-wires .wire.selected .wire-line { stroke: var(--primary); stroke-width: 2; }
+.graph-wires .wire.selected .wire-arrow { fill: var(--primary); stroke: var(--primary); }
+.graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow, .graph-wires .wire.dim .wire-ends, .graph-wires .wire.dim .wire-dots { opacity: 0.25; }
+/* A long wire (its path longer than about two steps), or one that runs under a node it does not connect, rests as its
+   two ends: a straight horizontal stub beside each port, each finished with a small dot that says the wire continues
+   elsewhere, and the arrowhead, nothing between (layout.ts, wireStubs). Only the stubs take the pointer. It is whole,
+   and clickable all along, while an end node is hovered, focused, selected, or lit, while the pointer is on one of its
+   ends (`.open`), while it is selected, and always when it is in error or on a cycle. */
+.graph-wires .wire-ends, .graph-wires .wire-dots, .graph-wires .wire-ends-hit { display: none; fill: none; vector-effect: non-scaling-stroke; }
+.graph-wires .wire-ends { stroke: var(--edge); stroke-width: 1.5; }
+/* Zero-length segments: the round cap draws each as a dot 3 px across, at any zoom. */
+.graph-wires .wire-dots { stroke: var(--edge); stroke-width: 3; stroke-linecap: round; }
+.graph-wires .wire-ends-hit { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+/* The stubs keep the pointer once the wire is whole too: where the path bends at once, a stub is not on the path, and
+   the wire must not close under the pointer that opened it. */
+.graph-wires .wire.long .wire-ends-hit { display: inline; }
+.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) :is(.wire-ends, .wire-dots) { display: inline; }
+.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) :is(.wire-line, .wire-hit) { display: none; }
+/* A wire shown whole (selected, near the selected node, lit, open, in error, or on a cycle) has a copy in the layer
+   above the nodes, so it never vanishes under a node it passes. The copy is fainter: where no node is, it lies on the
+   wire itself and the colour is the wire's; over a node it does not connect, only the fainter copy shows. */
+.graph-wires-top { z-index: 5; }
+.graph-wires-top .wire { opacity: 0.6; }
+.graph-wires .wire-pending { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 2; vector-effect: non-scaling-stroke; }
+
+/* Nodes. */
+.node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  /* --w is the node's detail width in canvas units, from layout.ts (nodeSize); index.ts sets it. */
+  width: var(--w);
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  font: 400 var(--text-xs)/16px var(--font-mono);
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  transition: border-color 120ms, box-shadow 120ms, opacity 120ms, background-color 120ms;
+}
+/* The name takes the room left, so a hidden badge or Edit button leaves it more, never less. */
+.node-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A rule name is its camel-case parts, one line in detail; below the detail floor `.two-lines` stacks them. */
+.name-part { white-space: pre; }
+.node .badge { flex: none; }
+
+.node-rule {
+  height: 36px;
+  gap: 8px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-xs);
+}
+/* Rule names are set in the interface font, fact names and types in mono: one more difference between the two. */
+.node-rule .node-name { font-family: var(--font-sans); font-weight: 600; }
+.node-tile {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--muted-foreground);
+}
+/* With problems, a count badge sits on the card's top-left corner, half above it, so the card keeps its width and its
+   icon, and it stays clear of the Edit button near the right end. Errors also turn the border red. The badge fills sit
+   on the card's surface, so nothing shows through. */
+.node-rule .node-count { position: absolute; left: -6px; top: -9px; min-width: 18px; padding: 0 4px; box-shadow: var(--shadow-xs); }
+.node-rule .node-count[hidden] { display: none; }
+.node-rule .node-count.badge-error { background: linear-gradient(var(--error-surface) 0 0), var(--card); }
+.node-rule .node-count.badge-warning { background: linear-gradient(var(--warning-surface) 0 0), var(--card); }
+/* The Edit button sits on the card's top edge near its right end, half above the card: its lower edge stays above
+   the name's line, it is clear of the ports and the results under the card, and it fits in the 16 units Organize
+   leaves above a card. The card's width never changes, and the pointer reaches it without leaving the card. The
+   rule showing it paints over its neighbours. */
+.node-rule .node-edit { position: absolute; right: 6px; top: -16px; visibility: hidden; }
+.node-rule:hover .node-edit, .node-rule:focus-within .node-edit, .node-rule.selected .node-edit { visibility: visible; }
+.node-rule:hover, .node-rule:focus-within, .node-rule.selected { z-index: 1; }
+
+.node-fact {
+  height: 26px;
+  gap: 6px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(var(--muted) 0 0), var(--background);
+}
+.node-icon { flex: none; display: inline-flex; color: var(--muted-foreground); }
+.node-fact.kind-output { border-color: var(--primary-border); background: linear-gradient(var(--primary-surface) 0 0), var(--background); }
+.node-fact.kind-output .node-icon { color: var(--primary); }
+.node-fact.no-producer { border-style: dashed; border-color: var(--error); }
+.node-fact.no-producer .node-icon { color: var(--error-foreground); }
+
+/* Ports: the out port at the right edge pulls a wire. Shown on hover, focus, and selection, always on touch. */
+.port {
+  position: absolute;
+  top: 50%;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-full);
+  background: var(--background);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms, scale 120ms, background-color 120ms, border-color 120ms;
+}
+.port-in { left: -4.5px; }
+.port-out { right: -4.5px; pointer-events: auto; cursor: crosshair; }
+.port-out::before { content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; translate: -50% -50%; }
+.node:hover .port, .node:focus-visible .port, .node.selected .port, .node.source .port-out { opacity: 1; }
+.port-out:hover, .node.source .port-out { scale: 1.5; border-color: var(--primary); background: var(--primary); }
+@media (pointer: coarse) { .port { opacity: 1; } }
+
+/* States, in increasing precedence. */
+.node:hover { border-color: var(--input); }
+.node-rule.pruned { border-style: dashed; }
+.node-rule.pruned .node-name { color: var(--muted-foreground); }
+/* Selected, the ring says enough: a dashed border under it would read as a second border. */
+.node-rule.pruned.selected { border-style: solid; }
+.node.has-error { border-color: var(--error); }
+.node.lit, .node.source { border-color: var(--primary); }
+.node.valid { border-style: dashed; border-color: var(--primary); }
+.node.aimed { border-style: solid; border-color: var(--primary); background: linear-gradient(var(--primary-surface) 0 0), var(--card); }
+.node.refused { border-style: solid; border-color: var(--warning); }
+.node.dim { border-color: var(--border); box-shadow: none; }
+/* Dimmed contents, not the node: its surface stays opaque, so no wire shows through. */
+.node.dim > :not(.port) { opacity: 0.4; }
+.node.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-ring); }
+.node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.node.moving { z-index: 2; box-shadow: var(--shadow-md); cursor: grabbing; transition: none; }
+
+/* Overview, from zoom 0.35 up to the detail floor (0.92): the same nodes at a smaller scale. A node keeps its detail
+   anatomy; only its text stops shrinking. A rule name stays at 11 px on screen and a fact name at 10 px (each scales
+   with the zoom until it reaches that size, so nothing jumps at the floor), and the node grows in canvas units just
+   enough to hold it, with at least 6 px of padding on screen. --zoom is set on the viewport when the zoom changes;
+   index.ts sets the per-node properties (--t, --t1, --t2, --lines, --lift, --pad, --push-f, --rule-pad) and the classes (.two-lines,
+   .rest, .named, .grow-right) when the view settles, the tier changes, nodes move, or the model changes, from
+   overview.ts, which computes the same boxes. Change the two together. The forms and the drag ghost in the overlay
+   are not restyled. */
+.graph-viewport.overview .graph-nodes .node {
+  --border-width: calc(1px / var(--zoom, 1));
+  /* --pad is the least padding on screen; a rule card with no room for 6 px gets 3 px (overview.ts, `tight`). */
+  --pad-left: max(8px, calc(var(--pad, 6px) / var(--zoom, 1)));
+  --pad-right: max(12px, calc(var(--pad, 6px) / var(--zoom, 1)));
+  --slack: max(1px, calc(1px / var(--zoom, 1)));
+  border-width: var(--border-width);
+  padding: 0 var(--pad-right) 0 var(--pad-left);
+}
+/* The name may overhang its box by a rounding error; it is never cut short with an ellipsis here. */
+.graph-viewport.overview .graph-nodes .node-name { overflow: visible; text-overflow: clip; }
+.graph-viewport.overview .graph-nodes .node-rule {
+  --scale: max(1, calc(11 / (12 * var(--zoom, 1))));
+  --line: max(16px, calc(13px / var(--zoom, 1)));
+  --tall: max(36px, calc((2px + 2 * var(--pad, 6px)) / var(--zoom, 1) + var(--lines, 1) * var(--line)));
+  --text: var(--t1);
+  width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--tile-room, 28px) + var(--text) * var(--scale) + var(--pad-right) + var(--slack)));
+  height: var(--tall);
+  /* A card that grows reaches up by --lift of its growth, so the results docked under it can stay where they are. */
+  translate: 0 calc(-1 * var(--lift, 0) * (var(--tall) - 36px));
+  border-radius: max(var(--radius), calc(6px / var(--zoom, 1)));
+}
+.graph-viewport.overview .graph-nodes .node-rule .node-name { font-size: calc(12px * var(--scale)); line-height: var(--line); }
+.graph-viewport.overview .graph-nodes .node-rule.two-lines { --text: var(--t2); }
+.graph-viewport.overview .graph-nodes .node-rule.two-lines .name-part { display: block; }
+/* A rule with no room for its whole name, the last resort (overview.ts), shows as much of it on one line as fits, with
+   an ellipsis; its tooltip names it. */
+.graph-viewport.overview .graph-nodes .node-rule.shortened { --text: var(--t-short); }
+.graph-viewport.overview .graph-nodes .node-rule.shortened .node-name { overflow: hidden; text-overflow: ellipsis; }
+.graph-viewport.overview .graph-nodes .node-fact {
+  --scale: max(1, calc(10 / (12 * var(--zoom, 1))));
+  /* A result docked under (or over) a rule whose card grew is drawn below (or above) that card: --lines is the
+     rule's, --rule-pad its padding, and --push-f the share of its growth that pushes this way. Its place does not change. */
+  --push: calc(var(--push-f, 0) * (max(36px, calc((2px + 2 * var(--rule-pad, 6px)) / var(--zoom, 1) + var(--lines, 1) * max(16px, calc(13px / var(--zoom, 1))))) - 36px));
+  translate: 0 var(--push);
+}
+.graph-viewport.overview .graph-nodes .node-fact .node-name { font-size: calc(12px * var(--scale)); line-height: max(16px, calc(12px / var(--zoom, 1))); }
+/* A docked result grows away from its rule's card: down from its top edge under it, up from its bottom edge over it. */
+.graph-viewport.overview .graph-nodes .node-fact { --grow-share: 0.5; }
+.graph-viewport.overview .graph-nodes .node-fact.dock-under { --grow-share: 0; }
+.graph-viewport.overview .graph-nodes .node-fact.dock-over { --grow-share: 1; }
+/* A fact shows its name where its grown pill fits at rest (`.rest`) and at once while it is hovered, focused,
+   selected, held, under a pulled wire, a Find match, or wired to the rule that is (`.named`). At rest, where the whole
+   name fits nowhere, it may show as much of it as fits with an ellipsis (`.shortened`, --t-short); named on demand it
+   is whole. Otherwise it is a plain pill, filled solid so it reads as a shape on its own. A named pill grows to its
+   left, keeping its out port where it is, or with `.grow-right` to its right, keeping its in port, and it is centred
+   on its place. */
+.graph-viewport.overview .graph-nodes .node-fact:not(.rest, .named) { border-color: var(--input); background: var(--shape-fact); }
+.graph-viewport.overview .graph-nodes .node-fact.kind-output:not(.rest, .named) { border-color: var(--primary-border); background: var(--shape-output); }
+.graph-viewport.overview .graph-nodes .node-fact:not(.rest, .named) .node-name { visibility: hidden; }
+.graph-viewport.overview .graph-nodes .node-fact.shortened:not(.named) { --t-shown: var(--t-short); }
+.graph-viewport.overview .graph-nodes .node-fact.shortened:not(.named) .node-name { overflow: hidden; text-overflow: ellipsis; }
+.graph-viewport.overview .graph-nodes .node-fact:is(.rest, .named) {
+  width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--icon-room, 20px) + var(--t-shown, var(--t)) * var(--scale) + var(--pad-right) + var(--slack)));
+  height: max(26px, calc(14px / var(--zoom, 1)));
+  translate: calc(var(--w) - 100%) calc(var(--push) + (26px - 100%) * var(--grow-share));
+}
+.graph-viewport.overview .graph-nodes .node-fact.grow-right:is(.rest, .named) { translate: 0 calc(var(--push) + (26px - 100%) * var(--grow-share)); }
+/* Named on demand, a pill grows over its neighbours; the rule whose facts are named paints above them all, so the card
+   being pointed at is never covered by a pill it named, and a press on it moves it. A fact pointed at, focused, or
+   selected comes after the rules and paints over them in turn. */
+.graph-viewport.overview .graph-nodes .node-fact.named { z-index: 3; }
+.graph-viewport.overview .graph-nodes :is(.node-rule.showing, .node-fact.named:is(:hover, :focus-visible, .selected)) { z-index: 4; }
+.graph-viewport.overview .graph-nodes .node.moving { z-index: 5; }
+/* Rings and outlines keep their screen width. */
+.graph-viewport.overview .graph-nodes .node.selected { box-shadow: 0 0 0 calc(2px / var(--zoom, 1)) var(--primary-ring); }
+.graph-viewport.overview .graph-nodes .node:focus-visible { outline-width: calc(2px / var(--zoom, 1)); outline-offset: calc(2px / var(--zoom, 1)); }
+.graph-viewport.overview .graph-nodes .node[data-find-current] { outline-width: calc(2px / var(--zoom, 1)); outline-offset: calc(3px / var(--zoom, 1)); }
+/* Ports keep their screen size, so they can be seen and hit. */
+.graph-viewport.overview .graph-nodes .port {
+  width: calc(8px / var(--zoom, 1));
+  height: calc(8px / var(--zoom, 1));
+  margin-top: calc(-4px / var(--zoom, 1));
+  border-width: calc(1.5px / var(--zoom, 1));
+}
+.graph-viewport.overview .graph-nodes .port-in { left: calc(-4.5px / var(--zoom, 1)); }
+.graph-viewport.overview .graph-nodes .port-out { right: calc(-4.5px / var(--zoom, 1)); }
+.graph-viewport.overview .graph-nodes .port-out::before { width: calc(20px / var(--zoom, 1)); height: calc(20px / var(--zoom, 1)); }
+/* A fact's badge would change its pill's width, and a rule's count would be unreadably small below zoom 0.8
+   (`.no-controls`, partsAt in overview.ts): such a node with findings keeps an 8 px dot on its top-right corner, in the
+   badge's colour, and errors keep the red border. */
+.graph-viewport.overview .graph-nodes .node-badge, .graph-viewport.no-controls .graph-nodes .node-count { display: none; }
+.graph-viewport.overview .graph-nodes .node-fact:is(.has-error, .has-warning)::after,
+.graph-viewport.overview.no-controls .graph-nodes .node-rule:is(.has-error, .has-warning)::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: calc(8px / var(--zoom, 1));
+  height: calc(8px / var(--zoom, 1));
+  translate: 50% -50%;
+  border-radius: var(--radius-full);
+  background: var(--finding, var(--warning));
+}
+.graph-viewport.overview .graph-nodes .node.has-error { --finding: var(--error); }
+/* The kind icons drop out once an icon would be under 10 px on screen (zoom 0.71), the rule's icon tile once it would
+   (zoom 0.5); the names then start where the icons were. The Edit button and the count go below zoom 0.8, where they
+   would be too small to press and read. */
+.graph-viewport.no-icons { --icon-room: 0px; }
+.graph-viewport.no-icons .graph-nodes .node-icon { display: none; }
+.graph-viewport.no-controls .graph-nodes .node-edit { display: none; }
+.graph-viewport.no-tiles { --tile-room: 0px; }
+.graph-viewport.no-tiles .graph-nodes .node-tile { display: none; }
+
+/* Below zoom 0.35 every node is a plain shape. Nothing moves, only text and icons hide. */
+.graph-viewport.far .graph-nodes :is(.node-name, .node-icon, .node-tile, .node-badge, .node-count, .node-edit) { visibility: hidden; }
+/* A 1 px border scaled this far is a hairline, so the shapes carry a fill: rules darker than facts, as in the minimap. */
+.graph-viewport.far .graph-nodes .node-rule { background: var(--shape-rule); }
+.graph-viewport.far .graph-nodes .node-fact { background: var(--shape-fact); }
+.graph-viewport.far .graph-nodes .node-fact.kind-output { background: var(--shape-output); }
+.graph-viewport.far .graph-nodes .node.selected { background: var(--primary); }
+/* The shapes are small this far out, so wires at rest take a stronger colour to stay visible. */
+.graph-viewport.far .graph-wires { --edge: var(--edge-far); }
+.node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md); }
+
+/* The unscaled layer over the canvas: forms, the refused note, the toolbar ghost. */
+.graph-overlay { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.graph-overlay > * { position: absolute; left: 0; top: 0; pointer-events: auto; }
+.graph-overlay > [hidden] { display: none; }
+
+.graph-note {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  box-shadow: var(--shadow-md);
+  color: var(--warning-foreground);
+  font: 400 var(--text-xs)/16px var(--font-sans);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.graph-overlay > .graph-note { pointer-events: none; }
+
+/* The toolbar drag ghost: the naming form it opens, at screen size. Over the toolbar or off the canvas it cannot drop:
+   grey, faded, and the cursor says so. */
+.graph-ghost { pointer-events: none; }
+.graph-overlay > .graph-ghost { pointer-events: none; }
+.graph-ghost.placeholder-rule { width: 200px; }
+.graph-ghost.placeholder-fact { width: 160px; padding-right: 12px; }
+.graph-ghost-name { color: var(--muted-foreground); }
+.graph-ghost.placeholder-rule .graph-ghost-name { font-family: var(--font-sans); font-weight: 600; }
+.graph-ghost.refused { border-color: var(--muted-foreground); box-shadow: var(--shadow-xs); opacity: 0.5; }
+.graph-ghost.refused :is(.node-tile, .node-icon) { color: var(--muted-foreground); }
+
+/* Placeholders: a dashed node holding its name field, and the type field for a fact. */
+.placeholder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px dashed var(--primary);
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+  color: var(--foreground);
+  font: 400 var(--text-xs)/16px var(--font-mono);
+}
+.placeholder-rule { height: 36px; min-width: 200px; padding: 0 10px 0 8px; border-radius: var(--radius); }
+.placeholder-fact { height: 26px; gap: 6px; padding: 0 4px 0 8px; border-radius: var(--radius-full); }
+.placeholder:has([aria-invalid="true"]) { border-color: var(--error); }
+.placeholder .node-icon { color: var(--primary); }
+.placeholder-field {
+  appearance: none;
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 140px;
+  height: 20px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: 400 var(--text-xs)/20px var(--font-mono);
+}
+.placeholder-rule .placeholder-field { font-family: var(--font-sans); font-weight: 600; }
+.placeholder-field::placeholder { color: var(--muted-foreground); font-weight: 400; }
+.placeholder-fact .placeholder-field { width: 120px; }
+.placeholder-fact .placeholder-type { flex: none; width: 72px; padding: 0 8px; border-left: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--text-2xs); }
+@media (pointer: coarse) { .placeholder-field { font-size: var(--text-touch); } }
+.placeholder-problem {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  box-shadow: var(--shadow-md);
+  color: var(--error-foreground);
+  font: 400 var(--text-xs)/16px var(--font-sans);
+  white-space: nowrap;
+}
+.placeholder-problem[hidden] { display: none; }
+
+/* The delete question holds the shared .inline-confirm, which wraps inside this width. */
+.graph-confirm { width: max-content; max-width: min(260px, calc(100vw - 32px)); padding: 8px 8px 8px 12px; }
+
+/* Floating controls: the toolbar at the left, the zoom group at the bottom left, the minimap at the bottom right,
+   all inside the part of the canvas the inspector sheet leaves free (main.ts sets the covers on #app). */
+.graph-chrome {
+  position: absolute;
+  top: 0;
+  right: var(--canvas-cover-right, 0px);
+  bottom: var(--canvas-cover-bottom, 0px);
+  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  container: graph-chrome / size;
+}
+.graph-chrome > * { pointer-events: auto; }
+.graph-toolbar, .graph-zoom {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+}
+.graph-toolbar { left: 12px; top: 50%; flex-direction: column; translate: 0 -50%; }
+.graph-zoom { left: 12px; bottom: 12px; }
+/* A short free part: the toolbar (155 px tall) moves to the top when centring it would meet the zoom group (38 px),
+   the zoom group hides when the two no longer fit one above the other, and the toolbar hides when it alone does not
+   fit. Nothing shows half covered. */
+@container graph-chrome (height < 272px) { .graph-toolbar { top: 12px; translate: none; } }
+@container graph-chrome (height < 225px) { .graph-zoom { visibility: hidden; } }
+@container graph-chrome (height < 180px) { .graph-toolbar { visibility: hidden; } }
+.graph-divider { width: 24px; height: 1px; margin: 3px 0; background: var(--border); }
+
+.palette-tile {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 48px;
+  height: 52px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: 500 var(--text-3xs)/14px var(--font-sans);
+  cursor: grab;
+  touch-action: none;
+  transition: background-color 120ms, color 120ms;
+}
+.palette-tile:hover { background: var(--accent); color: var(--foreground); }
+.palette-tile:active { scale: 0.97; }
+.palette-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* The tiles' miniatures: a rule card with its function tile, a fact pill with the input glyph, in the text colour. */
+.palette-preview { display: flex; align-items: center; gap: 3px; box-sizing: border-box; border: 1.5px solid currentColor; color: var(--foreground); opacity: 0.6; transition: opacity 120ms; }
+.palette-tile:hover .palette-preview { opacity: 0.9; }
+.palette-rule { width: 34px; height: 20px; padding: 0 4px 0 3px; border-radius: var(--radius-sm); }
+.palette-input { width: 34px; height: 16px; padding: 0 6px 0 4px; border-radius: var(--radius-full); }
+.palette-preview > svg { flex: none; }
+.palette-line { flex: 1; height: 2px; border-radius: var(--radius-full); background: currentColor; opacity: 0.6; }
+
+/* The overview of a graph wider than the view, at the bottom right. Drawn in one SVG; aria-hidden. */
+.graph-minimap {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  box-sizing: content-box;
+  width: 180px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  touch-action: none;
+  overflow: hidden;
+}
+.graph-minimap[hidden] { display: none; }
+/* It yields while the selected or a new node would lie under it (index.ts, #yieldMinimap). */
+.graph-minimap.yield { visibility: hidden; }
+.graph-minimap svg { display: block; width: 100%; height: 100%; }
+.minimap-rules { fill: var(--foreground); opacity: 0.55; }
+.minimap-facts { fill: var(--muted-foreground); opacity: 0.55; }
+.minimap-selected { fill: var(--primary); }
+.minimap-view { fill: var(--primary-surface); stroke: var(--primary); stroke-width: 1.5; vector-effect: non-scaling-stroke; }

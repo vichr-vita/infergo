@@ -1,0 +1,370 @@
+# Editor page
+
+The browser half of `infergen edit`. The plan is
+[docs/proposals/gui-overhaul.md](../../../docs/proposals/gui-overhaul.md), and
+the visual language is [DESIGN.md](../../../DESIGN.md). This file is for the
+people building the page: how to run it without the server, how it is put
+together, and the rules every part follows.
+
+## Run it
+
+From the repository root, after `npm ci`:
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev:editor` | Builds `internal/edit/web/dev/` (gitignored): `index.html`, an unminified `editor.js` with an inline source map, and `editor.css`, all on the mock Api |
+| `npm run dev:editor -- --watch` | The same, rebuilt whenever `src/` or `editor.html` changes |
+| `npm run test:editor` | Unit tests: every `src/**/*.test.ts`, bundled for Node and run with `node --test` |
+| `npm run check:editor` | Type check (including the fixtures), bundle staleness, unit tests |
+| `npm run build:editor` | Rebuilds the shipped `editor.js` and `editor.css` |
+
+Open `internal/edit/web/dev/index.html` straight from disk (`file://`) or from
+any static server. Playwright can drive it the same way. The page exposes
+`window.infergoStore` (the store) and `window.infergoMock` (the mock Api), so a
+console or a test can call actions directly:
+
+```js
+infergoStore.select({ fact: 'active', rule: undefined, edge: undefined });
+infergoStore.apply({ op: 'add_input', fact: 'loyaltyMonths', type: 'uint64' });
+infergoStore.notify({ kind: 'info', message: 'Organized', action: { label: 'Undo', run: () => {} } });
+infergoMock.simulateConnection('lost');
+```
+
+Query parameters pick the mock's starting point. `?check=fixture` sends
+`fixtures/check.json` first, which has one diagnostic of every kind. Its
+diagnostics name facts that are not in the model, so use it to look at drawing,
+not logic. `?history=fixture` starts from `fixtures/history.json`. Those
+entries cannot be undone because the mock has no bytes for them.
+
+The mock (`src/mock.ts`) applies every operation in the protocol to its own
+copy of the bonus model, keeps a real undo journal, computes believable
+diagnostics, and refuses what the server refuses. It is never in the shipped
+bundle: `build.mjs` fails if it is.
+
+## Files
+
+```text
+editor.html          the page skeleton, hand-written
+editor.js, .css      built and checked in; only the build lead commits rebuilds
+build.mjs            the build, see the table above
+src/protocol.ts      wire types shared with the Go server
+src/boot.ts          shipped entry: start(serverApi())
+src/dev.ts           dev entry: start(mockApi())
+src/main.ts          the shell: top bar, popovers, toast, keys dialog, global keys
+src/region.ts        the Region and Shell types
+src/store.ts         State, actions, selectors
+src/derive.ts        pure graph logic: Graph, Wire, Verdict, cycle paths
+src/api.ts           Api interface, Result type, the server implementation
+src/mock.ts          the mock Api
+src/dom.ts           h, reconcile, holdsFocus, setText
+src/icons.ts         icon(name): the Lucide icons the page uses
+src/ui/              tokens.css and controls.css: the design system
+src/shell.css        base styles and the shell's layout
+src/graph/           region: the canvas
+src/inspector/       region: the selected rule, fact, or edge
+src/history/         region: the undo journal, inside the History popover
+src/widgets/         shared parts: tooltip, toast, popover, combobox, inline forms
+```
+
+## The page
+
+The top bar (`#topbar`) sits over a workspace that holds the canvas
+(`#graph-root`) and the inspector (`#inspector`). Nothing else is permanent.
+
+- The canvas fills the window below the top bar and shrinks when the
+  inspector is docked at the right. While the inspector is a sheet,
+  `main.ts` sets `--canvas-cover-bottom` (and `--canvas-cover-right` for a
+  panel beside the canvas) on `#app`, and the canvas reveals a selected node,
+  a focused node, and a Find match in the part left free. The toolbar, the
+  zoom group, and the minimap sit in `.graph-chrome`, a box over that part.
+  As it gets shorter, its container queries move the toolbar to the top, then
+  hide the zoom group, then the toolbar, so no control is half covered.
+- The inspector is 280 px wide and shows while a rule, fact, or edge is
+  selected. Under 720 px it is a sheet at the bottom, at most half the height,
+  over the canvas.
+- The top bar holds the package and file names, then Find, the connection
+  indicator, the problems badge, the evaluator mark, Undo, Redo, History, and
+  the keys dialog. Under 720 px the file names hide. Under 480 px the
+  evaluator hides, and an open Find field takes the title's place.
+- Problems and History open popovers under their buttons. The keys dialog is
+  a modal `<dialog>`.
+- The toast at the bottom centre shows `state.notice`.
+- The minimap (`src/graph/minimap.ts`) sits at the canvas's bottom right
+  while part of the graph is out of view and the canvas is at least 720 px
+  wide. It is `aria-hidden` and takes no focus. A press or drag in it pans.
+- The zoom tiers are `zoomTiers` in `src/graph/view.ts`: detail from 0.92,
+  where a 12 px rule name is 11 px on screen, overview from 0.35, and shapes
+  below. In the overview the canvas puts `.overview` on `.graph-viewport` and
+  sets `--zoom` there (only when the zoom changes). Nodes keep their detail
+  anatomy and their text stops shrinking: rule names hold 11 px and fact names
+  10 px on screen, and a node grows just enough to hold its name. Parts drop
+  out by size (`partsAt` in `src/graph/overview.ts`): `.no-icons` on the
+  viewport hides the kind icons, `.no-tiles` the rule's icon tile, and
+  `.no-controls`, below 0.8, hides Edit and turns the finding count into a dot.
+- `declutter` in `src/graph/overview.ts` decides each node's look in the
+  overview. It is a pure function of the node rectangles, the name widths, and
+  the zoom. Inputs and requested outputs first reserve room for a short name.
+  Each rule then takes one line or two (`.two-lines`), growing up, down, or
+  both ways to a place that overlaps nothing, with tighter padding and, last
+  of all, a shortened name when nothing else fits. Facts follow in order of
+  priority (inputs, requested outputs, facts away from their producer, docked
+  results). A fact is named at rest (`.rest`) when its grown pill stays on
+  screen, clear of every other node and floating control, and inside the room
+  its wires leave. When the whole name has no room it is shortened with an
+  ellipsis (`.shortened`, at least six characters, and for a docked result at
+  least three quarters of the name), and otherwise the pill stays plain.
+  `.grow-right` marks a pill that grows from its in port, and `.dock-under`
+  and `.dock-over` a result stacked on its rule. The canvas decides the looks
+  again 150 ms after the view, the nodes, or the model last changed, never
+  during a gesture, and draws them through per-node custom properties.
+- A fact hovered, focused, selected, pulled, or found has `.named` and shows
+  its whole name above its neighbours. A hovered, focused, or selected rule
+  has `.showing` and names those of its facts whose whole names touch no other
+  node (`#roomForName`). The canvas toggles those classes on the nodes that change
+  (`#drawNames`), never restyling every node on a pointer move. Leaving every
+  node keeps the names for `hoverLinger` (250 ms), so they do not flicker
+  between a rule and its facts.
+- Below 0.35 the viewport has `.far`, and nodes become plain shapes: text and
+  icons hide and the fill shows the kind. The overview and shapes rules are
+  scoped to `.graph-nodes`, so the forms and the drag ghost in the overlay
+  look the same at any zoom.
+- Naming forms, the delete question, and the toolbar drag ghost live in the
+  unscaled `.graph-overlay` and never move the view. `Forms` (in
+  `src/graph/forms.ts`) asks a `Place` function for each form's top-left on
+  every view change; `clampBox` and `besideBox` in `view.ts` keep it inside the
+  part of the canvas the inspector leaves free. A new node's form opens where
+  it was dropped, a rename over its node, and the delete question right of its
+  node, else left.
+- Organize keeps the zoom: `placeKeeper` picks the selected node, else the one
+  nearest the middle of the view, and `keepPlace` pans so it stays put on
+  screen while the nodes move. Its Undo glides back to the view from before.
+- Organize stacks each rule's results under it. Its gaps are `spacing` in
+  `src/graph/layout.ts`: results indented 16 canvas units and 6 apart, 40 from
+  a fact to its reader, 16 between stacked units, and 12 of clearance between
+  packed ones. Its ranks are dagre's longest-path, except that a unit nothing
+  reads and holding no requested output comes one step after what it reads
+  (`sinksAfterReads`), and units that produce requested outputs end the flow
+  together in the last column. An input moves right until it sits right before
+  its first reader. Outside Organize, a result that arrives from the inspector
+  or the code editor goes under its rule, below its other results, and one
+  pulled out of a rule's port goes where it was dropped, or to the nearest free
+  spot above or below when that is on a node.
+- Moving a rule, by dragging or with Alt and an arrow key, moves the results
+  docked under or over it that only it produces (`dockedResults` in
+  `src/graph/layout.ts`). Dragging a result moves only that result. The move
+  saves every position once, when it ends.
+- Wire routes are computed in `src/graph/layout.ts`. A wire into a docked
+  result is an elbow down a trunk 6 units inside the rule's left edge
+  (`elbow`). A forward wire whose curve would cross a node bends to a level
+  lane 16 units clear of it, but only if the route stays 12 units from every
+  other node and trunk and is at most 1.35 times as long (`avoidSpacing`). A
+  backward wire leaves to the right, turns with 8 px corners, and runs through
+  the gap between the two nodes or 16 units above or below both
+  (`detourSpacing`); a route around nodes in its way may be up to 1.6 times as
+  long (`detourStretch`). A wire that is too long, or still runs under a node,
+  rests as its two ends (`longWire`, the `.long` class). `wireStubs` cuts each
+  end as a straight stub beside its port, finished with a dot (`.wire-dots`),
+  and stops it short of any unrelated node on its line. A wire shown whole is
+  copied into `svg.graph-wires-top`, above the nodes.
+- The last pan and zoom are kept in `localStorage` under
+  `infergo.view:<package>:<files>`, read inside `try`, and used on load only
+  while they still show a node; otherwise the canvas opens on its first view
+  (`firstView` in `src/graph/view.ts`): Fit when Fit is in the detail tier,
+  else Actual size at the graph's left end, centred on the graph's height when
+  that fits, else on the band of that left part that holds the most nodes.
+
+## Regions
+
+Three regions, one directory each. Each exports `mount` from `index.ts`:
+
+```ts
+// src/region.ts
+export type Region = (root: HTMLElement, store: Store, shell: Shell) => void;
+export interface Shell {
+  announce(text: string): void; // polite live region
+}
+```
+
+| Region | Directory | Root element |
+| --- | --- | --- |
+| Canvas | `src/graph/` | `#graph-root` |
+| Inspector | `src/inspector/` | `#inspector` |
+| History | `src/history/` | `#history-popover` |
+
+`main.ts` shows the app, then calls each `mount` once, so the canvas measures
+a real box. A region renders only inside its root, subscribes with
+`store.watch`, turns input into store actions, and never touches another
+region's DOM or the Api. The inspector hides its own root and sets
+`data-kind` on it.
+
+The shell owns everything outside the roots: the top bar, both popovers,
+tooltips, the toast, the live region, the keys dialog, and the global keys.
+It announces receipts, refusals, a new hold, and changes in the error count.
+
+**Global keys** live in `main.ts` and run in the bubbling phase on
+`document`. They skip any event whose default was prevented, so a region that
+handles a key calls `event.preventDefault()` and wins.
+
+| Key | Handled by |
+| --- | --- |
+| `Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y` | Shell: undo and redo, except in text fields, which keep their own text undo |
+| `Ctrl+F`, `/` | Shell: opens Find |
+| `Enter`, `Shift+Enter`, `Esc` in Find | Shell: next match, previous match, close on the current match |
+| `Esc` | Shell: puts a held fact down. The canvas: puts a held fact down and focuses it. The inspector: closes itself. Popovers, pickers, and forms: close |
+| `?` | Shell: the keys dialog |
+| `F2`, `A` | Inspector, when focus is in it: rename, add a read |
+| `N`, `I`, `W`, arrows, `Enter`, `Delete`, `+`, `-`, `0` | Canvas. While nothing has focus (focus on `<body>`, no dialog or popover open), the shell focuses `#graph-root` and hands it `N`, `I`, `+`, `-`, `0`, and the arrows |
+
+### Selection
+
+`state.selection` is `{ rule?, fact?, edge? }` with at most one of the three
+set. Always pass every field, so a stale one is cleared:
+
+```ts
+store.select({ rule: 'FinalBonus', fact: undefined, edge: undefined });
+```
+
+The inspector shows the edge, else the fact, else the rule, and hides when
+none of them exists in the current graph.
+
+### Events between regions
+
+Bubbling `CustomEvent`s on `document`:
+
+| Event | Detail | Sent by | Handled by |
+| --- | --- | --- | --- |
+| `infergo:add-read` | `{ rule }` | canvas (`A`) | inspector: selects the rule and opens Add read |
+| `infergo:drop` | `ZoneDrop` | pointer wiring (`drag.ts`) | the zone's region |
+| `infergo:find-step` | `{ delta: 1 \| -1 }` | shell (`Enter`, `Shift+Enter` in Find) | canvas: marks and reveals the next or previous match |
+| `infergo:find-count` | `{ count }` | canvas | shell: the text of `#find-count` |
+| `infergo:find-close` | none, cancelable | shell (`Esc` in Find) | canvas: focuses the current match and cancels the event, else the shell focuses the Find button |
+
+## Widgets
+
+`src/widgets/` is shared by the shell and the regions. It owns no root.
+
+| File | Gives |
+| --- | --- |
+| `tooltip.ts` | `installTooltips()`, called once by `main.ts` |
+| `toast.ts` | `mountToast(host, store)`, called once by `main.ts` |
+| `popover.ts` | `popover(button, element, options)`: an anchored popover |
+| `combobox.ts` | the ARIA combobox picker: the field keeps focus, arrows move `aria-activedescendant`, disabled options stay listed with their reason |
+| `inline.ts` | `inlineName` (rename in place) and `inlineConfirm`, the one delete question the inspector and the canvas share (focus starts on Keep) |
+| `actions.ts` | `applyAndSettle`, `stepAndSettle`, `previewWhileAimed`, `fixButton`, `plainKey`, `typingTarget` |
+| `names.ts`, `pickers.ts` | pure checks for names and types, and the Add read options with reasons; unit tested |
+
+**Tooltips.** Give any element, HTML or SVG, `data-tip="Text"` and optionally
+`data-tip-kbd="Ctrl Z"` (keys split on spaces), and `data-tip-side="above"`
+to open it above the element when there is room. Its tooltip shows after a
+400 ms rest under a mouse or pen, and at once on keyboard focus. It hides on
+leave, press, Esc, scroll, wheel, and blur. It never shows while a fact is
+held in any way (`carrying()` in `drag.ts`), and after a press it shows
+nothing until the released pointer enters another element. It stays inside
+the viewport, never takes focus or pointer events, and is `aria-hidden`, so
+the control needs its own `aria-label`. Changing `data-tip` while it shows
+updates it.
+Never use `title`.
+
+**Toast.** One at a time, bottom centre of the canvas. A receipt shows its
+label with Undo (the newest applied entry) or Redo (just undone), and redraws
+when the history changes, which may arrive after the receipt. A receipt with a
+`note` has the warning look (`.toast-warning`), shows the note as a second
+line (`.toast-note`), adds Edit, which opens the rule the receipt changed, and
+a dismiss button, and stays until dismissed or the next notice. A label too long for the toast ends
+in an ellipsis and is whole in its tooltip. A refusal has the warning
+look, an error the error look, and an info notice shows its message and its
+optional action. After Edit, an `opened` notice shows only `file:line` with
+the `square-arrow-out-up-right` icon and leaves after 2 s; pressing Edit again
+restarts its timer without a new entrance. A toast leaves after 6 s, on the
+next notice, or when its button is used. The timer waits while the pointer rests on it or keyboard focus is in
+it. It never takes focus and is not a live region.
+
+**Popover.** `popover(button, element)` toggles a hidden `.popover` element
+under the button, right-aligned and kept inside the viewport. A press
+outside, Esc, or Tab out closes it. Esc and the button return focus to the
+button. The button's `aria-expanded` follows. One popover is open at a time.
+
+## DOM hooks
+
+Browser tests rely on these. Keep them stable.
+
+| Hook | What it is |
+| --- | --- |
+| `#app`, `#topbar`, `#package` | the app, the top bar, the package name |
+| `[data-action="find"]`, `#find` | the Find button and its field |
+| `#find-count` | the Find count: `3/7` for the third of seven matches, `0` for none, empty with no query |
+| `[data-node][data-find-current]` | the current Find match on the canvas |
+| `#undo`, `#redo` | Undo and Redo |
+| `[data-action="problems"]` | the problems button; `data-errors` and `data-warnings` carry the counts |
+| `#problems-popover`, `#history-popover` | the popovers |
+| `[data-action="history"]`, `[data-action="keys"]`, `#keys` | History, the keys button, the keys dialog |
+| `#evaluator` | `data-state` is `current`, `updated`, `kept`, or `checking` |
+| `#connection` | shown while the connection is lost |
+| `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
+| `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output`; `edit`, `rename`, and `delete` sit in `.inspector-actions` at the top of the rule and fact views |
+| `#toast` | `data-kind` is the notice kind (`receipt`, `refusal`, `error`, `info`, or `opened` after Edit); `[data-action="toast-action"]` is its button; a receipt with a note adds `.toast-note`, `[data-action="toast-edit"]`, and `[data-action="toast-dismiss"]` |
+| `[data-node].named` | in the overview tier, a fact showing its whole name on demand; a rule whose facts are named has `.showing` |
+| `[data-node].rest` | in the overview tier, a fact named at rest; `.shortened` when that name ends in an ellipsis (also on a rule whose name is cut short) |
+| `.node-rule .node-name` | a rule's name, in `.name-part` spans so it can break at a capital; `.two-lines` on the node when it does |
+| `.graph-viewport` | `.overview` or `.far` by zoom tier; `.no-icons`, `.no-tiles`, and `.no-controls` as parts drop out |
+| `.graph-minimap.yield` | the minimap hidden because the selected or new node lies under it |
+| `.graph-wires [data-edge]` | one wire, its key from `edgeKey`; `.long` when it is long or runs under a node, so it rests as its two ends until shown whole; `.open` while the pointer is on it. Copies in `svg.graph-wires-top` carry no `data-edge` |
+| `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
+| `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
+| `.graph-overlay > .graph-confirm` | the delete question, beside its node |
+| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, and `tier()`, the zoom tier: `detail`, `overview`, or `shapes` |
+
+## Focus rule
+
+A redraw never replaces the element that has focus. Replacing it drops the
+caret, the open picker, and the keyboard user's place.
+
+- Build a region's structure once in `mount`, and update text and attributes
+  in place on each change (`setText` skips unchanged text).
+- Render lists with `reconcile(parent, items, key, create, update)`. It keeps
+  each keyed element, updates it in place, and never moves the focused one.
+- Before rebuilding a subtree, check `holdsFocus(subtree)`. If it holds focus,
+  update in place or skip that pass.
+- A control that changes meaning, such as the toast's Undo becoming Redo, is
+  one element whose label changes.
+- When something hides the element that has focus, move focus somewhere
+  sensible: the inspector moves it to the new view's heading or to
+  `#graph-root`. After a delete, the canvas focuses the nearest node the
+  deleted one was wired to, else the nearest node. After an undo or redo,
+  `store.onRestore` names the node the change was about, and the canvas
+  selects and focuses it when focus is on the page, the canvas, or the toast.
+
+## Styles
+
+[DESIGN.md](../../../DESIGN.md) is the specification. `src/ui/tokens.css`
+defines every colour, size, radius, and shadow as a custom property, light and
+dark. `src/ui/controls.css` has the shared classes: `.btn` with `.btn-ghost`,
+`.btn-outline`, `.btn-primary`, `.btn-danger`, `.btn-icon`,
+and `.btn-sm`, plus `.field`, `.switch`, `.badge`, `.kbd`, `.tooltip`,
+`.popover`, `.menu-row`, and `.toast`.
+
+`build.mjs` writes `editor.css` from `src/ui/*.css`, then `src/shell.css`,
+then every other `src/<region>/**/*.css` in path order. To style a region, add
+a `.css` file in its directory and scope selectors to its root or to classes
+only it uses. Use the tokens and the shared classes; never write a raw
+colour, radius, or font size. Get icons with `icon('undo-2')`; add a new one
+to `src/icons.ts` first.
+
+## Tests
+
+Put unit tests next to the code as `*.test.ts`; `npm run test:editor` finds
+them. They run in Node, so test pure logic and the store (with `mockApi({
+latency: { request: 0, check: 0, values: 0 } })`), not the DOM. The available
+`node:test` and `node:assert/strict` surface is declared in
+`src/node-test.d.ts`. Extend it there if you need more.
+
+## Committing
+
+Commit sources only. Do not commit rebuilt `editor.js` or `editor.css`, because
+every branch would conflict on them. The build lead rebuilds and commits the
+bundle after merging, and `npm run check:editor` fails until then, which is
+expected on a branch. `dev/` and `.test/` are gitignored.
+
+The bundle header lists the licence of every npm package esbuild pulls in,
+plus their runtime dependencies. Nothing to do by hand unless a package ships
+no LICENSE file, in which case the build fails and says so.
