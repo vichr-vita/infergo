@@ -2,10 +2,12 @@
 // installTooltips() once. Any element that carries `data-tip="Text"` (and
 // optionally `data-tip-kbd="Ctrl Z"`) gets one `.tooltip`: after a short rest
 // under a mouse or pen, at once on keyboard focus. It hides on leave, press,
-// Esc, scroll, wheel, and blur. The tooltip never takes focus or pointer
-// events and is hidden from assistive technology, so a control still needs
-// its own aria-label. Do not use `title` anywhere: this replaces it.
+// Esc, scroll, wheel, and blur, and never shows while a fact is dragged. The
+// tooltip never takes focus or pointer events and is hidden from assistive
+// technology, so a control still needs its own aria-label. Do not use `title`
+// anywhere: this replaces it.
 import { h } from '../dom';
+import { dragging } from '../drag';
 
 /** How long the pointer rests on an element before its tooltip shows. */
 const restDelay = 400;
@@ -40,7 +42,7 @@ export function installTooltips(doc: Document = document) {
 
   function show(element: Element) {
     clearTimeout(timer);
-    if (!element.isConnected || !element.getAttribute('data-tip')) return;
+    if (dragging() || !element.isConnected || !element.getAttribute('data-tip')) return;
     target = element;
     tip.hidden = false;
     fill(element);
@@ -77,7 +79,7 @@ export function installTooltips(doc: Document = document) {
   doc.addEventListener('pointerover', event => {
     if (event.pointerType === 'touch') return;
     const element = tipped(event.target);
-    if (!element || element === target || element === suppressed) return;
+    if (!element || element === target || element === suppressed || dragging()) return;
     clearTimeout(timer);
     if (target || performance.now() - hiddenAt < chainWindow) { show(element); return; }
     timer = setTimeout(() => show(element), restDelay);
@@ -91,6 +93,8 @@ export function installTooltips(doc: Document = document) {
     clearTimeout(timer);
     if (element === target) hide();
   });
+  // A drag starts on a move past its threshold, after the press.
+  doc.addEventListener('pointermove', () => { if (target && dragging()) hide(); });
   doc.addEventListener('pointerdown', event => {
     suppressed = tipped(event.target);
     hide();

@@ -1,15 +1,16 @@
 // The canvas's inline forms, one open at a time in the unscaled overlay so
 // they stay readable at any zoom: the placeholder of a new rule, input, or
-// result where it was dropped, the rename field over a node, and the one
-// question before deleting a rule. Enter submits, Esc cancels, leaving the
+// result where it was dropped, the rename field over a node, and the
+// question before a delete that takes more than the node. Enter submits, Esc cancels, leaving the
 // form cancels it, and a problem shows beside the field. index.ts sends the
-// operation, so it can remember where the new node goes.
+// creating operation, so it can remember where the new node goes.
 import { addRuleOp, factKey, ruleKey, suggestedResult, type Graph } from '../derive';
 import { h } from '../dom';
 import { icon } from '../icons';
 import type { Fact, Op, Point } from '../protocol';
 import type { Store } from '../store';
-import { submitOnEnter, uniqueId } from '../widgets/inline';
+import { applyAndSettle, failureText } from '../widgets/actions';
+import { inlineConfirm, submitOnEnter, uniqueId } from '../widgets/inline';
 import { factNameProblem, modelTypes, ruleNameProblem, typeProblem } from '../widgets/names';
 
 /** What a placeholder creates: a rule, an input, or a new result of a rule. */
@@ -218,24 +219,25 @@ export class Forms {
     this.#mount(form, at, input);
   }
 
-  /** Asks once before delete_rule, in a popover below the node at `at`. Focus starts on Delete, so Delete then Enter removes it. */
-  confirmDelete(rule: string, at: Point, deleted: () => void) {
-    const store = this.#store;
-    const remove = h('button', { type: 'submit', class: 'btn btn-sm btn-danger' }, icon('trash'), 'Delete');
-    const keep = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, 'Keep');
-    const problem = h('span', { class: 'placeholder-problem', role: 'status', hidden: true });
-    const form = h('form', { class: 'popover graph-confirm', role: 'alertdialog', 'aria-label': `Delete ${rule}` },
-      h('span', { class: 'graph-confirm-question' }, 'Delete ', h('span', { class: 'mono' }, rule), '?'), remove, keep, problem);
-    keep.addEventListener('click', () => this.close());
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      form.setAttribute('aria-busy', 'true');
-      const outcome = await store.apply({ op: 'delete_rule', rule });
-      form.removeAttribute('aria-busy');
-      if (outcome.kind === 'ok') { this.close(); deleted(); return; }
-      problem.textContent = outcome.kind === 'refused' ? outcome.refusal.message : outcome.error;
-      problem.hidden = false;
+  /**
+   * Asks `question` before sending the delete `op`, in a popover below the
+   * node at `at`. It is the inspector's inlineConfirm, so focus starts on Keep.
+   */
+  confirmDelete(question: string, op: Op, at: Point, announce: (text: string) => void, deleted: () => void) {
+    const popover = h('div', { class: 'popover graph-confirm', role: 'alertdialog', 'aria-label': question });
+    const confirm = inlineConfirm({
+      question,
+      confirm: 'Delete',
+      submit: async () => {
+        popover.setAttribute('aria-busy', 'true');
+        const refusal = failureText(await applyAndSettle(this.#store, op));
+        popover.removeAttribute('aria-busy');
+        return refusal;
+      },
+      announce,
+      closed: how => { this.close(); if (how === 'applied') deleted(); },
     });
-    this.#mount(form, at, remove);
+    popover.append(confirm.element);
+    this.#mount(popover, at, confirm.keep);
   }
 }

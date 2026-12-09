@@ -1,7 +1,7 @@
 // The inspector's fact view: the kind icon and name, the type, the Requested
 // output switch, the rules that produce and read the fact, its problems, and
 // Edit, Rename, and (for an input) Delete in the footer.
-import type { FactInfo } from '../derive';
+import { deleteNote, type FactInfo } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
 import type { Shell } from '../region';
 import { diagnosticsFor, type State, type Store } from '../store';
@@ -77,7 +77,7 @@ export function factView(store: Store, shell: Shell): FactView {
         const refusal = failureText(await applyAndSettle(store, { op: 'rename_fact', fact, to: value }));
         if (open) open.busy = false;
         // The store keeps a fact selection only while the name exists, so follow the rename.
-        if (!refusal) store.select({ fact: renamedTo, rule: undefined, edge: undefined, wire: undefined });
+        if (!refusal) store.select({ fact: renamedTo, rule: undefined, edge: undefined });
         return refusal;
       },
       announce: text => shell.announce(text),
@@ -96,13 +96,17 @@ export function factView(store: Store, shell: Shell): FactView {
   }
   renameButton.addEventListener('click', rename);
 
+  // Removes at once when no rule reads the input, else asks (deleteNote).
   deleteButton.addEventListener('click', () => {
     if (!current?.input || open) return;
     const fact = current.name;
+    const op = { op: 'remove_input', fact } as const;
+    const note = deleteNote(store.state.graph, { input: fact });
+    if (!note) { void applyAndSettle(store, op); return; }
     const confirm = inlineConfirm({
-      question: `Remove input ${fact}?`,
+      question: `Remove input ${fact}? ${note}`,
       confirm: 'Remove',
-      submit: async () => failureText(await applyAndSettle(store, { op: 'remove_input', fact })),
+      submit: async () => failureText(await applyAndSettle(store, op)),
       announce: text => shell.announce(text),
       closed: how => {
         open = undefined;
@@ -113,7 +117,7 @@ export function factView(store: Store, shell: Shell): FactView {
     foot.actions.hidden = true;
     foot.host.append(confirm.element);
     open = { fact, element: confirm.element, close: confirm.close };
-    confirm.focus();
+    confirm.keep.focus();
   });
 
   const choose = (item: ChipItem) => selectRule(store, item.name);

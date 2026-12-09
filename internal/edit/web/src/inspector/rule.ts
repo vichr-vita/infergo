@@ -2,7 +2,7 @@
 // requirement (edited in place), the rule's problems, Reads and Results as
 // chips with the Add read picker and the Add result form, and Rename and
 // Delete in the footer.
-import { addReadOp } from '../derive';
+import { addReadOp, deleteNote } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
 import { icon } from '../icons';
 import type { Diagnostic, Fix, Op, Rule } from '../protocol';
@@ -193,13 +193,17 @@ export function ruleView(store: Store, shell: Shell): RuleView {
   }
   renameButton.addEventListener('click', rename);
 
+  // Deletes at once when nothing else goes with the rule, else asks (deleteNote).
   function deleteRule() {
     if (!current || open) return;
     const rule = current;
+    const op: Op = { op: 'delete_rule', rule: rule.id };
+    const note = deleteNote(store.state.graph, { rule: rule.id });
+    if (!note) { void applyAndSettle(store, op); return; }
     const confirm = inlineConfirm({
-      question: `Delete ${rule.id}?`,
+      question: `Delete ${rule.id}? ${note}`,
       confirm: 'Delete',
-      submit: async () => failureText(await applyAndSettle(store, { op: 'delete_rule', rule: rule.id })),
+      submit: async () => failureText(await applyAndSettle(store, op)),
       announce: text => shell.announce(text),
       closed: how => {
         open = undefined;
@@ -210,7 +214,7 @@ export function ruleView(store: Store, shell: Shell): RuleView {
     foot.actions.hidden = true;
     foot.host.append(confirm.element);
     open = { rule: rule.id, element: confirm.element, close: confirm.close };
-    confirm.focus();
+    confirm.keep.focus();
   }
   deleteButton.addEventListener('click', deleteRule);
 

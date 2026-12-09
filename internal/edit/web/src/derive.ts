@@ -287,3 +287,33 @@ export function renamedFact(before: Graph, after: Graph, name: string): string |
 export function sameOp(a: Op | undefined, b: Op | undefined): boolean {
   return a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b));
 }
+
+/** Something the Delete key or a delete button removes: a rule, an input, or one result of a rule. */
+export type Removal = { rule: string } | { input: string } | { result: { rule: string; fact: string } };
+
+/**
+ * What deleting `removal` takes beyond the node itself, as a short sentence:
+ * rules left reading a fact nobody produces, or a requested output left
+ * without a producer. Undefined when it takes nothing else. The canvas and the
+ * inspector delete at once when this is undefined and ask first otherwise.
+ */
+export function deleteNote(graph: Graph, removal: Removal): string | undefined {
+  const producer = 'rule' in removal ? removal.rule : 'result' in removal ? removal.result.rule : undefined;
+  const facts = 'rule' in removal ? graph.rules.get(removal.rule)?.produces.map(fact => fact.name) ?? []
+    : 'input' in removal ? [removal.input] : [removal.result.fact];
+  const readers = new Set<string>();
+  const requested: string[] = [];
+  for (const name of facts) {
+    const info = graph.facts.get(name);
+    // A fact another rule also produces keeps a producer.
+    if (!info || info.producers.some(rule => rule !== producer)) continue;
+    for (const reader of info.readers) if (reader !== producer) readers.add(reader);
+    if (info.requested) requested.push(name);
+  }
+  const subject = 'rule' in removal ? (facts.length > 1 ? 'its results' : 'its result') : 'it';
+  const notes = [
+    readers.size === 1 ? `${[...readers][0]} reads ${subject}.` : readers.size > 1 ? `${readers.size} rules read ${subject}.` : '',
+    requested.length ? `${requested.join(', ')} ${requested.length > 1 ? 'are' : 'is'} requested.` : '',
+  ].filter(Boolean);
+  return notes.length ? notes.join(' ') : undefined;
+}

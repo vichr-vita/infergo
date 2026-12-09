@@ -18,13 +18,14 @@
 // new result). A press on empty canvas pans (View). Positions are the user's:
 // see layout.ts. They are saved through the store whenever the user moves,
 // creates, or organizes, and never just because the page opened.
-import { edgeKey, factKey, factKind, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Verdict } from '../derive';
+import { deleteNote, edgeKey, factKey, factKind, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
 import { icon } from '../icons';
 import type { Diagnostic, Fact, Layout, Op, Point } from '../protocol';
 import type { Region, Shell } from '../region';
 import { matchesQuery, validTargets, type State, type Store } from '../store';
+import { applyAndSettle } from '../widgets/actions';
 import { Forms, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { neighbour, stepTarget, type Direction } from './keys';
@@ -437,7 +438,7 @@ class Canvas {
     });
   }
 
-  /** Moves nodes to `target` positions in one 200 ms transition (none under reduced motion), then saves. */
+  /** Moves nodes to `target` positions in one 200 ms transition (none under reduced motion), then calls `done`. A newer call cancels this one before `done`. */
   #animateTo(target: ReadonlyMap<string, Point>, done?: () => void) {
     if (this.#animation !== undefined) cancelAnimationFrame(this.#animation);
     const from = new Map(this.#positions);
@@ -470,7 +471,7 @@ class Canvas {
     const state = this.#store.state;
     const before = new Map(this.#positions);
     const after = this.#organized(state.graph);
-    this.#save();
+    // Saved once, when the final positions are on screen.
     this.#animateTo(after, () => {
       this.#save();
       this.#view.open(true);
@@ -1087,7 +1088,7 @@ class Canvas {
   #onKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing) return;
     const target = event.target instanceof Element ? event.target : undefined;
-    if (!target || target.closest('form, input, textarea, .graph-toolbar, .graph-zoom')) return;
+    if (!target || target.closest('form, input, textarea, .graph-overlay, .graph-toolbar, .graph-zoom')) return;
     if (event.ctrlKey || event.metaKey) return;
     const store = this.#store;
     const state = store.state;
@@ -1218,21 +1219,32 @@ class Canvas {
     void this.#store.apply(op).then(outcome => { if (outcome.kind === 'ok') this.#store.select({}); });
   }
 
-  // Delete on a node: a rule asks once, an input is removed, a derived fact
-  // with one producer loses that result. Anything else says why not.
+  // Delete on a node removes a rule, an input, or a derived fact's one
+  // result. It asks first only when more goes with it (deleteNote), as the
+  // inspector does. Anything else says why not.
   #remove(key: string, state: State) {
     const name = keyName(key);
+    const info = state.graph.facts.get(name);
+    let removal: Removal, op: Op, question: string;
     if (key.startsWith('rule:')) {
-      const rect = this.#rect(key);
-      if (!rect) return;
-      this.#forms.confirmDelete(name, { x: rect.x, y: rect.y + rect.height + 6 / this.#view.transform.k }, () => this.#shell.announce(`Deleted ${name}.`));
+      [removal, op, question] = [{ rule: name }, { op: 'delete_rule', rule: name }, `Delete ${name}?`];
+    } else if (!info) {
+      return;
+    } else if (info.input) {
+      [removal, op, question] = [{ input: name }, { op: 'remove_input', fact: name }, `Remove input ${name}?`];
+    } else if (info.producers.length === 1) {
+      const rule = info.producers[0]!;
+      [removal, op, question] = [{ result: { rule, fact: name } }, { op: 'remove_produce', rule, fact: name }, `Remove ${name} from ${rule}?`];
+    } else {
+      this.#shell.announce(info.producers.length ? `${name} has ${info.producers.length} producers. Remove one wire instead.` : `${name} has no producer. Remove its reads instead.`);
       return;
     }
-    const info = state.graph.facts.get(name);
-    if (!info) return;
-    if (info.input) { void this.#store.apply({ op: 'remove_input', fact: name }); return; }
-    if (info.producers.length === 1) { void this.#store.apply({ op: 'remove_produce', rule: info.producers[0]!, fact: name }); return; }
-    this.#shell.announce(info.producers.length ? `${name} has ${info.producers.length} producers. Remove one wire instead.` : `${name} has no producer. Remove its reads instead.`);
+    const note = deleteNote(state.graph, removal);
+    if (!note) { void applyAndSettle(this.#store, op); return; }
+    const rect = this.#rect(key);
+    if (!rect) return;
+    this.#forms.confirmDelete(`${question} ${note}`, op, { x: rect.x, y: rect.y + rect.height + 6 / this.#view.transform.k },
+      text => this.#shell.announce(text), () => this.#shell.announce(`Deleted ${name}.`));
   }
 
   #rename(key: string) {

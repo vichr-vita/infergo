@@ -23,7 +23,7 @@ export function edgeView(store: Store): EdgeView {
     if (!current || remove.getAttribute('aria-disabled') === 'true') return;
     const { kind, rule, fact } = current;
     const result = await applyAndSettle(store, kind === 'read' ? { op: 'remove_read', rule, fact } : { op: 'remove_produce', rule, fact });
-    if (result.kind === 'ok') store.select({ rule: undefined, fact: undefined, edge: undefined, wire: undefined });
+    if (result.kind === 'ok') store.select({ rule: undefined, fact: undefined, edge: undefined });
   });
 
   const choose = (item: ChipItem) => (item.kind === 'rule' ? selectRule(store, item.name) : selectFact(store, item.name));
