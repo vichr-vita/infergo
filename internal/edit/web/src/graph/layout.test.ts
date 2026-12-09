@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, besideNeighbours, detourAround, restsAsEnds, wireRoute, longWire, trunks, wireEnds, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, besideNeighbours, detourAround, restsAsEnds, wireRoute, longWire, trunks, wireStubs, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -328,6 +328,21 @@ test('a detour is taken only when it stays clear of every node and trunk and is 
   assert.ok(taken.segments[1]![2].y > card.y + card.height);
 });
 
+test('a resting wire ends in straight horizontal stubs beside its ports, never a hook', () => {
+  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 700, y: 200, width: 80, height: 26 };
+  const ends = wireStubs(wireRoute(from, to), from, to, 32, 1);
+  const level = [...ends.d.matchAll(/M(-?[\d.]+),(-?[\d.]+) L(-?[\d.]+),(-?[\d.]+)/g)].map(match => match.slice(1).map(Number) as [number, number, number, number]);
+  assert.equal(level.length, 2);
+  for (const [x1, y1, x2, y2] of level) assert.ok(y1 === y2 && x2 > x1, `level and pointing right: ${ends.d}`);
+  assert.equal(level[0]![0], 100);
+  assert.equal(level[1]![2], 700 - 6, 'the arrival stub ends at the arrowhead');
+  assert.match(ends.dots, /^M[\d.]+,18 l0,0 M[\d.]+,213 l0,0$/);
+  // A result's branch leaves its rule's bottom edge: the start stub comes out of the out port instead.
+  const rule = { x: 0, y: 0, width: 120, height: 36 }, result = { x: -200, y: 100, width: 80, height: 26 };
+  const branch = wireStubs(wireRoute(rule, result, true), rule, result, 32, 1);
+  assert.match(branch.d, /^M120,18 L152,18 /);
+});
+
 test('the trunk of a rule runs from its edge to its farthest docked result', () => {
   const positions = organize(graph, sizes);
   const rects = new Map([...positions].map(([key, at]) => [key, rectAt(at, sizes.get(key)!)] as const));
@@ -343,7 +358,6 @@ test('a wire rests as its two ends when its path is long or it runs under a node
   const to = { x: 700, y: 200, width: 80, height: 26 };
   const far = wireRoute(from, to);
   assert.ok(far.length > longWire.length && restsAsEnds(far));
-  assert.deepEqual(wireEnds(far.d, to), { start: { x: 100, y: 18 }, tip: { x: 700, y: 213 }, radius: longWire.end });
   // Short, but no clean bend past the node between: it runs under it, so it rests as its ends too.
   const blocked = wireRoute(from, { x: 300, y: 0, width: 80, height: 36 }, false, [{ x: 150, y: -200, width: 100, height: 440 }]);
   assert.ok(blocked.crosses && blocked.length < longWire.length && restsAsEnds(blocked));

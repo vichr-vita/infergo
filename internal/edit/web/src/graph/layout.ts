@@ -558,8 +558,12 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
   return { positions: next, memory, changed };
 }
 
-/** A wire as drawn: its SVG path, its length along that path, and whether it runs under a node it does not connect. */
-export type Route = { d: string; length: number; crosses: boolean };
+/**
+ * A wire as drawn: its SVG path, its length along that path, whether it runs
+ * under a node it does not connect, and points along it from start to end, for
+ * cutting its resting ends (`wireStubs`).
+ */
+export type Route = { d: string; length: number; crosses: boolean; points: Point[] };
 
 /**
  * The wire between two node rects, from the middle of the source's right edge
@@ -577,17 +581,17 @@ export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly
   const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   const polyline = (points: Point[]): Route => {
     const samples = sample(points);
-    return { d: rounded(points, detourSpacing.radius), length: lengthOf(samples), crosses: hitCount(samples, nodes) > 0 };
+    return { d: rounded(points, detourSpacing.radius), length: lengthOf(samples), crosses: hitCount(samples, nodes) > 0, points: samples };
   };
   if (produce && stacked(from, to)) {
     const points = elbowPoints(from, end);
-    return { d: rounded(points, elbow.radius), length: lengthOf(points), crosses: false };
+    return { d: rounded(points, elbow.radius), length: lengthOf(points), crosses: false, points: sample(points) };
   }
   const start = { x: from.x + from.width, y: from.y + from.height / 2 };
   if (end.x >= start.x) {
     const curve = forwardCurve(start, end, [...nodes, ...trunks]);
     const points = trace(curve);
-    return { d: curvePath(curve), length: lengthOf(points), crosses: hitCount(points, nodes) > 0 };
+    return { d: curvePath(curve), length: lengthOf(points), crosses: hitCount(points, nodes) > 0, points };
   }
   if (produce) {
     const points = branchPoints(from, to, end);
@@ -881,9 +885,9 @@ export function pullPath(start: Point, end: Point, snapped: boolean): string {
 /**
  * A wire whose drawn path is longer than `length` canvas units (about two
  * steps), or that runs under a node it does not connect, rests as its two
- * ends: it shows only its first and last stretch, each within `end` canvas
- * units of the port and at least `screen` pixels on screen, so it says where
- * it leaves and arrives without a line across the graph or through a node.
+ * ends: a straight stub beside each port (`wireStubs`), `end` canvas units
+ * long and at least `screen` pixels on screen, so it says where it leaves and
+ * arrives without a line across the graph or through a node.
  */
 export const longWire = { length: 480, end: 32, screen: 16 };
 
@@ -893,15 +897,43 @@ export function restsAsEnds(route: Route): boolean {
 }
 
 /**
- * The two discs that hold a long wire's ends: one around where the path `d`
- * starts, one around the arrow's tip on `to`'s in port, each `longWire.end`
- * in radius. Clipped to them, the wire shows its first and last stretch, the
- * arrowhead included.
+ * The two ends a resting wire shows, as straight horizontal stubs beside its
+ * ports: one leaving the source's out port and one arriving at the arrowhead
+ * on `to`'s in port, each `length` canvas units long, or shorter where the
+ * path bends sooner (`tolerance` is how far, in canvas units, it may drift up
+ * or down and still count as straight). A path that leaves its source
+ * downwards or upwards (a result's branch) gets its start stub out of the
+ * source's out port instead, so no end is ever a vertical tick or a hook.
+ * `d` draws both stubs, the arrowhead's base included; `dots` is the terminal
+ * mark at each stub's far end, a zero-length segment that a round cap draws
+ * as a dot.
  */
-export function wireEnds(d: string, to: Rect): { start: Point; tip: Point; radius: number } {
-  const match = /^M(-?[\d.]+),(-?[\d.]+)/.exec(d);
-  const start = match ? { x: Number(match[1]), y: Number(match[2]) } : { x: to.x, y: to.y + to.height / 2 };
-  return { start, tip: { x: to.x, y: to.y + to.height / 2 }, radius: longWire.end };
+export function wireStubs(route: Route, from: Rect, to: Rect, length: number, tolerance: number): { d: string; dots: string } {
+  const points = route.points;
+  const straight = (ordered: readonly Point[], direction: 1 | -1) => {
+    const first = ordered[0]!;
+    let run = 0;
+    for (const point of ordered.slice(1)) {
+      if (Math.abs(point.y - first.y) > tolerance || (point.x - first.x) * direction < run - 1e-6) break;
+      run = (point.x - first.x) * direction;
+    }
+    return run;
+  };
+  let start = points[0] ?? { x: from.x + from.width, y: from.y + from.height / 2 };
+  let out = Math.min(length, straight(points, 1));
+  if (out < length / 2) {
+    start = { x: from.x + from.width, y: from.y + from.height / 2 };
+    out = length;
+  }
+  const tip = { x: to.x, y: to.y + to.height / 2 };
+  const base = { x: tip.x - arrow.length, y: tip.y };
+  const into = Math.max(arrow.length, Math.min(length, straight([...points].reverse(), -1) + arrow.length));
+  const startEnd = { x: start.x + out, y: start.y };
+  const tipEnd = { x: tip.x - into, y: tip.y };
+  return {
+    d: `M${r(start.x)},${r(start.y)} L${r(startEnd.x)},${r(startEnd.y)} M${r(tipEnd.x)},${r(tipEnd.y)} L${r(base.x)},${r(base.y)}`,
+    dots: `M${r(startEnd.x)},${r(startEnd.y)} l0,0 M${r(tipEnd.x)},${r(tipEnd.y)} l0,0`,
+  };
 }
 
 /** The arrowhead: its length along the wire and its half-width. */

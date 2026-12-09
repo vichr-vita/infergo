@@ -6,9 +6,24 @@
 // released, next enters an element, and none shows while a fact is held. The
 // tooltip never takes focus or pointer events and is hidden from assistive
 // technology, so a control still needs its own aria-label. Do not use `title`
-// anywhere: this replaces it.
+// anywhere: this replaces it. Focus the page moves by itself (a new node, the
+// node left after a delete or an undo) goes through `focusQuietly`, which
+// shows no tooltip: only the pointer resting and focus the user moved do.
 import { h } from '../dom';
 import { carrying } from '../drag';
+
+/** True while `focusQuietly` moves focus, so the focusin it causes shows no tooltip. */
+let quiet = false;
+
+/** Focuses `element` without showing its tooltip: for focus the page moves itself, not the user. */
+export function focusQuietly(element: HTMLElement | SVGElement, options: FocusOptions = { preventScroll: true }) {
+  quiet = true;
+  try {
+    element.focus(options);
+  } finally {
+    quiet = false;
+  }
+}
 
 /** How long the pointer rests on an element before its tooltip shows. */
 const restDelay = 400;
@@ -119,8 +134,9 @@ export function installTooltips(doc: Document = document) {
   doc.addEventListener('focusin', event => {
     const element = event.target instanceof Element ? event.target : undefined;
     if (!element?.hasAttribute('data-tip')) { if (target && document.activeElement !== target) hide(); return; }
-    // Only keyboard focus shows a tooltip at once; focus after a click does not.
-    if (element.matches(':focus-visible')) show(element);
+    // Only keyboard focus the user moved shows a tooltip at once; focus after a click, or moved by the page, does not.
+    if (!quiet && element.matches(':focus-visible')) show(element);
+    else if (target && target !== element) hide();
   });
   doc.addEventListener('focusout', event => { if (event.target === target) hide(); });
   doc.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); }, true);

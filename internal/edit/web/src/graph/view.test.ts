@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { besideBox, clampBox, edgePan, edgePanning, edgeSpeed, firstView, fitTransform, keepPlace, placeKeeper, revealShift, showsAny, tierOf, zoomTiers } from './view';
+import { besideBox, clampBox, clearOf, edgePan, edgePanning, edgeSpeed, firstView, fitTransform, keepPlace, placeKeeper, revealShift, showsAny, tierOf, zoomTiers } from './view';
 
 const size = { width: 700, height: 600 };
 const node = { x: 100, y: 100, width: 280, height: 150 };
@@ -64,14 +64,14 @@ test('fit centres the whole graph in the room the controls leave, never past Act
   assert.deepEqual(inset, { x: 80 + (604 - 200) / 2, y: 250, k: 1 });
 });
 
-test('the first view fits when Fit is in the detail tier, else opens at Actual size at the left end', () => {
+test('the first view fits when Fit is at least 0.8, else opens at Actual size at the left end', () => {
   const insets = { top: 24, right: 24, bottom: 24, left: 88 };
   const small = [{ x: 0, y: 0, width: 1000, height: 600 }];
   assert.deepEqual(firstView(small, 1440, 856, insets), fitTransform(small[0]!, 1440, 856, insets));
-  // Fit at 0.83: still detail, so Fit.
+  // Fit at 0.83: every name still shows, so Fit.
   const medium = [{ x: 0, y: 0, width: 1600, height: 400 }];
   assert.equal(firstView(medium, 1440, 856, insets).k, (1440 - 88 - 24) / 1600);
-  // Fit at 0.42, the overview tier: Actual size instead, the left end at the inset, centred on the graph's height.
+  // Fit at 0.42: Actual size instead, the left end at the inset, centred on the graph's height.
   const wide = [{ x: -50, y: 10, width: 3200, height: 700 }];
   const view = firstView(wide, 1440, 856, insets);
   assert.equal(view.k, 1);
@@ -90,11 +90,11 @@ test('the first view centres on the nodes at the left end, never on the empty mi
   assert.ok(showsAny(view, { width: 1440, height: 856 }, row));
 });
 
-test('the zoom tier: detail from 0.8, where 12 px names are 9.6 px on screen, overview from 0.35, plain shapes below', () => {
+test('the zoom tier: detail from 0.92, where 12 px names are 11 px on screen, overview from 0.35, plain shapes below', () => {
   assert.equal(tierOf(1), 'detail');
-  assert.equal(tierOf(0.8), 'detail');
-  assert.ok(12 * zoomTiers.detail >= 9.5);
-  assert.equal(tierOf(0.79), 'overview');
+  assert.equal(tierOf(0.92), 'detail');
+  assert.ok(12 * zoomTiers.detail >= 11);
+  assert.equal(tierOf(0.91), 'overview');
   assert.equal(tierOf(0.35), 'overview');
   assert.equal(tierOf(0.34), 'shapes');
 });
@@ -128,6 +128,17 @@ test('a form stays inside the visible canvas, and the delete question opens besi
   assert.deepEqual(besideBox(node, { width: 240, height: 80 }, area), { x: 228, y: 175 });
   // No room on the right: left of it.
   assert.deepEqual(besideBox({ ...node, x: 600 }, { width: 240, height: 80 }, area), { x: 352, y: 175 });
+  // Room on both sides: the side with more of it.
+  assert.deepEqual(besideBox({ ...node, x: 420 }, { width: 120, height: 80 }, area), { x: 292, y: 175 });
+});
+
+test('a node being revealed or a form keeps off the minimap, moving up or left by the least', () => {
+  const area = { width: 1000, height: 800 }, minimap = { x: 808, y: 688, width: 180, height: 100 };
+  assert.deepEqual(clearOf({ x: 100, y: 100, width: 100, height: 30 }, minimap, area), { dx: 0, dy: 0 });
+  // Low and to the right: up above the map is the shorter move.
+  assert.deepEqual(clearOf({ x: 850, y: 700, width: 100, height: 30 }, minimap, area), { dx: 0, dy: -54 });
+  // A wide, tall box beside it: left is shorter.
+  assert.deepEqual(clearOf({ x: 760, y: 300, width: 60, height: 460 }, minimap, area), { dx: -24, dy: 0 });
 });
 
 test('a remembered view is used only while it still shows a node', () => {
