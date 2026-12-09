@@ -547,15 +547,48 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
  * to just before the middle of the target's left edge, where `arrowPath`
  * draws the head. A produce wire into a result stacked under (or over) its
  * rule is a short elbow out of the rule's bottom (or top) edge, like a branch
- * in a tree view. A forward wire is a horizontal cubic Bézier. A backward one
- * (target left of source) takes the rounded detour of `detour`.
+ * in a tree view. A forward wire is a horizontal cubic Bézier. A backward
+ * produce wire into a result below, above, or left of its rule leaves the
+ * rule's bottom or top edge (`branchPoints`). Any other backward wire (target
+ * left of source) takes the rounded detour of `detour`.
  */
 export function wirePath(from: Rect, to: Rect, produce = false, obstacles: readonly Rect[] = []): string {
   const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   if (produce && stacked(from, to)) return rounded(elbowPoints(from, end), elbow.radius);
   const start = { x: from.x + from.width, y: from.y + from.height / 2 };
   if (end.x >= start.x) return curvePath(forwardCurve(start, end, obstacles));
+  if (produce) {
+    const points = branchPoints(from, to, end);
+    if (points) return rounded(points, detourSpacing.radius);
+  }
   return rounded(detour(start, end, from, to), detourSpacing.radius);
+}
+
+/**
+ * The corners of a produce wire from `rule` into a `result` whose in port lies
+ * left of the rule's out port but which is not docked (see `stacked`): out of
+ * the rule's bottom edge at the elbow trunk (its top edge for a result above),
+ * along a lane between the two nodes (below or above both when the result sits
+ * beside the rule, on its left), to a stub left of the in port, and right into
+ * it. Neither node is crossed. Undefined when the result overlaps the rule's
+ * height without lying wholly left of it, for `detour` to route.
+ */
+export function branchPoints(rule: Rect, result: Rect, end: Point): Point[] | undefined {
+  const { stub, clearance } = detourSpacing;
+  const bottom = rule.y + rule.height;
+  let lane: number;
+  if (result.y >= bottom) lane = (bottom + result.y) / 2;
+  else if (result.y + result.height <= rule.y) lane = (result.y + result.height + rule.y) / 2;
+  else if (result.x + result.width <= rule.x) {
+    const above = Math.min(rule.y, result.y) - clearance, below = Math.max(bottom, result.y + result.height) + clearance;
+    const travel = (y: number) => Math.abs(rule.y + rule.height / 2 - y) + Math.abs(end.y - y);
+    lane = travel(above) < travel(below) ? above : below;
+  } else return undefined;
+  const x = rule.x + elbow.trunk;
+  // Like the elbow, the wire starts a unit inside the card, which paints over it.
+  const y = lane > bottom ? bottom - 1 : rule.y + 1;
+  const into = end.x - stub;
+  return [{ x, y }, { x, y: lane }, { x: into, y: lane }, { x: into, y: end.y }, end];
 }
 
 /** A run of cubic Béziers: a start point, then each segment's two controls and its end. */

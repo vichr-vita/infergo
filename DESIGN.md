@@ -232,7 +232,12 @@ size.
 - A wire spanning more than 480 units across (about two steps) is at 40%
   strength at rest, and at full strength while either end is hovered,
   focused, or selected.
-- A wire whose target sits left of its source leaves the out port to the
+- A wire into a result that sits below, above, or left of its rule but is not
+  docked leaves the rule's bottom (or top) edge at the trunk, runs through the
+  gap between the two (16 units below or above both when the result sits
+  beside the rule), and enters the in port from the left. It never crosses
+  the nodes it joins.
+- Any other wire whose target sits left of its source leaves the out port to the
   right, turns with 8 px rounded corners, runs through the gap between the two
   nodes when one is stacked above the other, else 16 units above or below both,
   and enters the in port from the left. It never crosses the nodes it joins.
