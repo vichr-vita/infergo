@@ -46,16 +46,11 @@
 .btn-primary:hover { background: color-mix(in srgb, var(--primary) 90%, var(--background)); }
 
 .btn-danger { color: var(--muted-foreground); }
-.btn-danger:hover { background: var(--error-surface); color: var(--error-foreground); }
-
-.btn-destructive { border-color: var(--error); background: var(--error); color: var(--primary-foreground); box-shadow: var(--shadow-xs); }
-.btn-destructive:hover { background: color-mix(in srgb, var(--error) 88%, var(--foreground)); }
+.btn-danger:hover, .btn-danger:focus-visible { background: var(--error-surface); color: var(--error-foreground); }
 
 .btn-icon { width: var(--control); padding: 0; }
 .btn-sm { height: var(--control-sm); padding: 0 6px; border-radius: var(--radius-md); font-size: var(--text-xs); }
 .btn-sm > svg { width: 14px; height: 14px; }
-.btn-sm.btn-destructive { border-color: var(--error); background: var(--error); color: var(--primary-foreground); box-shadow: var(--shadow-xs); }
-.btn-destructive:hover { background: color-mix(in srgb, var(--error) 88%, var(--foreground)); }
 
 .btn-icon { width: var(--control-sm); padding: 0; }
 

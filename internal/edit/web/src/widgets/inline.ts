@@ -115,7 +115,7 @@ export type ConfirmOptions = {
  */
 export function inlineConfirm(options: ConfirmOptions): { element: HTMLElement; keep: HTMLButtonElement; close(): void } {
   const id = uniqueId('confirm');
-  const yes = h('button', { type: 'button', class: 'btn btn-sm btn-destructive' }, options.confirm);
+  const yes = h('button', { type: 'button', class: 'btn btn-sm btn-danger' }, options.confirm);
   const no = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, 'Keep');
   const message = h('span', { class: 'inline-message' });
   const element = h('div', { class: 'inline-confirm', role: 'group', 'aria-labelledby': id },
