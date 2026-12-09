@@ -20,12 +20,13 @@ test('a wire still starts at its fact when the zoom changes while the fact shows
   test.fail(true, 'Canvas drawing fault, not fixed yet: the wires are drawn from the box of the whole name and stay there when the fact goes back to its shortened name.');
   await fit(page);
   await nodeBoxesAtRest(page);
-  // At Fit this requested output rests under its rule with its name cut short, and shows the whole name under the pointer.
+  // At Fit this requested output rests under its rule with its name cut short, and shows the whole name under the
+  // pointer. The pill grows over its wire then, and the wire stays where it was.
   const pill = factNode(page, 'finalBonusCents');
   await expect(pill).toHaveClass(/shortened/);
+  expect(Math.abs(await gapAtSource(page, 'finalBonusCents', 'PaymentReady'))).toBeLessThanOrEqual(2);
   await pill.hover();
   await expect(pill).toHaveClass(/named/);
-  expect(Math.abs(await gapAtSource(page, 'finalBonusCents', 'PaymentReady'))).toBeLessThanOrEqual(2);
 
   // Zooming in a little moves the pill out from under the pointer, and the canvas draws every wire again.
   await page.keyboard.down('Control');
