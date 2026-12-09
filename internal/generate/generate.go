@@ -11,13 +11,13 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/vichr-vita/infergo"
 	"golang.org/x/tools/go/packages"
@@ -165,7 +165,11 @@ type rule struct {
 }
 
 type compiler struct {
-	pkg     *packages.Package
+	pkg *packages.Package
+	// sources holds the bytes the loader parsed for each file of pkg, keyed by
+	// file name. Rule text is cut from these, never from a second read of the
+	// file, which can have changed since.
+	sources map[string][]byte
 	dir     string
 	facts   map[string]fact
 	rules   []rule
@@ -248,6 +252,10 @@ func Check(config Config) (Report, error) {
 	return c.check(config, output, selected, packageClause.Name.Name)
 }
 
+// afterLoad runs once the package is loaded and before the analysis continues.
+// Tests replace it to change the rule files at that moment.
+var afterLoad = func() {}
+
 // stop is a finding that ends analysis early: the diagnostics for the caller
 // and the error Generate returns for them, which is the joined text of the
 // errors as they are printed.
@@ -265,6 +273,7 @@ func (c *compiler) check(config Config, output string, selected map[string]bool,
 	if err != nil {
 		return Report{}, err
 	}
+	afterLoad()
 	if stopped != nil {
 		return Report{Diagnostics: stopped.diagnostics, failure: stopped.failure}, nil
 	}
@@ -295,10 +304,7 @@ func (c *compiler) check(config Config, output string, selected map[string]bool,
 		if !ok {
 			return Report{}, c.packageError(fmt.Sprintf("rule file %q is missing or excluded by build constraints", c.relative(path)))
 		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return Report{}, fmt.Errorf("read rule source: %w", err)
-		}
+		raw := c.sources[path]
 		for _, declaration := range file.Decls {
 			fn, ok := declaration.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil || !fn.Name.IsExported() {
@@ -346,11 +352,11 @@ func stripCarriageReturns(text string) string {
 // has already caught the contract and naming problems that would otherwise show
 // up as confusing errors in the stubs.
 func (c *compiler) load(config Config, output, packageName string) (*stop, error) {
-	pkg, err := loadPackage(c.dir, output, []byte("package "+packageName+"\n"))
+	pkg, sources, err := loadPackage(c.dir, output, []byte("package "+packageName+"\n"))
 	if err != nil {
 		return nil, err
 	}
-	c.pkg = pkg
+	c.pkg, c.sources = pkg, sources
 	if !recoverable(pkg) {
 		return c.loadStop()
 	}
@@ -370,7 +376,7 @@ func (c *compiler) load(config Config, output, packageName string) (*stop, error
 	if stopped := c.errorStop(); stopped != nil {
 		return stopped, nil
 	}
-	stubbed, err := loadPackage(c.dir, output, apiStubs(pkg.Types.Scope(), packageName, config))
+	stubbed, stubbedSources, err := loadPackage(c.dir, output, apiStubs(pkg.Types.Scope(), packageName, config))
 	if err != nil {
 		return nil, err
 	}
@@ -381,28 +387,39 @@ func (c *compiler) load(config Config, output, packageName string) (*stop, error
 	if slices.ContainsFunc(stubbed.Errors, func(err packages.Error) bool { return strings.HasPrefix(err.Pos, output+":") }) {
 		return nil, errors.Join(slices.Insert(c.loadFailures(), 0, c.packageError("load ruleset: "+runtimeUnavailable))...)
 	}
-	c.pkg = stubbed
+	c.pkg, c.sources = stubbed, stubbedSources
 	if len(c.pkg.Errors) != 0 {
 		return c.loadStop()
 	}
 	return nil, nil
 }
 
-func loadPackage(dir, output string, overlay []byte) (*packages.Package, error) {
+// loadPackage loads the ruleset package with overlay as the output file. It
+// also returns the bytes it parsed for each file, which the AST's offsets index.
+func loadPackage(dir, output string, overlay []byte) (*packages.Package, map[string][]byte, error) {
+	var mu sync.Mutex
+	sources := make(map[string][]byte)
 	// Overlay reaches both go list and the type checker. Stripping the AST alone
 	// would still let stale generated code break go list's export-data build.
 	pkgs, err := packages.Load(&packages.Config{
 		Dir:     dir,
 		Mode:    packages.LoadSyntax,
 		Overlay: map[string][]byte{output: overlay},
+		// This is the loader's default parse plus a record of the bytes.
+		ParseFile: func(fset *token.FileSet, filename string, src []byte) (*ast.File, error) {
+			mu.Lock()
+			sources[filepath.Clean(filename)] = src
+			mu.Unlock()
+			return parser.ParseFile(fset, filename, src, parser.AllErrors|parser.ParseComments)
+		},
 	}, ".")
 	if err != nil {
-		return nil, fmt.Errorf("load ruleset: %w", err)
+		return nil, nil, fmt.Errorf("load ruleset: %w", err)
 	}
 	if len(pkgs) != 1 {
-		return nil, fmt.Errorf("expected one ruleset package, found %d", len(pkgs))
+		return nil, nil, fmt.Errorf("expected one ruleset package, found %d", len(pkgs))
 	}
-	return pkgs[0], nil
+	return pkgs[0], sources, nil
 }
 
 // apiStubs declares the generated API with the signatures emit produces. The
