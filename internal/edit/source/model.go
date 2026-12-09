@@ -330,23 +330,30 @@ func isError(expr ast.Expr) bool {
 }
 
 // isStub reports whether the body is exactly the placeholder add_rule writes:
-// a return of the named results and errors.New("<Name> is not implemented").
+// an assignment of errors.New("<Name> is not implemented") to the named error
+// result, then a bare return. The body never lists the other results, so
+// operations that change them need not rewrite it.
 func (r *rule) isStub() bool {
 	body := r.decl.Body
-	if body == nil || len(body.List) != 1 || !r.model.ReturnsError || len(r.problems) > 0 || r.unnamedResults {
+	if body == nil || len(body.List) != 2 || !r.model.ReturnsError || len(r.problems) > 0 || r.unnamedResults {
 		return false
 	}
-	ret, ok := body.List[0].(*ast.ReturnStmt)
-	if !ok || len(ret.Results) != len(r.model.Produces)+1 {
+	results := r.decl.Type.Results.List
+	errField := results[len(results)-1]
+	if len(errField.Names) != 1 || errField.Names[0].Name == "_" {
 		return false
 	}
-	for i, produce := range r.model.Produces {
-		ident, ok := ret.Results[i].(*ast.Ident)
-		if !ok || ident.Name != produce.Name {
-			return false
-		}
+	assign, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || assign.Tok != token.ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return false
 	}
-	call, ok := ret.Results[len(ret.Results)-1].(*ast.CallExpr)
+	if target, ok := assign.Lhs[0].(*ast.Ident); !ok || target.Name != errField.Names[0].Name {
+		return false
+	}
+	if ret, ok := body.List[1].(*ast.ReturnStmt); !ok || len(ret.Results) != 0 {
+		return false
+	}
+	call, ok := assign.Rhs[0].(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 {
 		return false
 	}

@@ -555,11 +555,11 @@ function shiftLines(model: Model, file: string, from: number, delta: number) {
 
 function stubSource(name: string, reads: Fact[], produces: Fact[]): string {
   const results = [...produces.map(fact => `${fact.name} ${fact.type}`), 'err error'].join(', ');
-  const returned = [...produces.map(fact => fact.name), `errors.New("${name} is not implemented")`].join(', ');
   return [
     `// ${name} TODO: state the requirement.`,
     `func ${name}(${reads.map(fact => `${fact.name} ${fact.type}`).join(', ')}) (${results}) {`,
-    `\treturn ${returned}`,
+    `\terr = errors.New("${name} is not implemented")`,
+    '\treturn',
     '}',
   ].join('\n');
 }

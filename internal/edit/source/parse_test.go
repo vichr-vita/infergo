@@ -141,7 +141,8 @@ func Generic[T any](value T) (out T) {
 
 // Stub TODO: state the requirement.
 func Stub(a int) (b int, err error) {
-	return b, errors.New("Stub is not implemented")
+	err = errors.New("Stub is not implemented")
+	return
 }
 
 func helper() {}

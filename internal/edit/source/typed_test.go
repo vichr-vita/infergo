@@ -424,3 +424,62 @@ func TestRenameUntaggedInputAddsTag(t *testing.T) {
 		t.Fatalf("rename of an untagged input:\n%s", got)
 	}
 }
+
+// TestStubStaysCompilableAndRecognisedAcrossResultEdits changes the results of
+// a new stub rule one operation at a time, and proves after each that the
+// module compiles and the rule is still a stub.
+func TestStubStaysCompilableAndRecognisedAcrossResultEdits(t *testing.T) {
+	dir := tempModule(t, map[string]string{
+		"rules.go": "package rules\n\n// Base reads a count.\nfunc Base(count int) (total int) {\n\treturn count\n}\n",
+		"facts.go": "package rules\n\ntype Inputs struct{}\n\ntype Outputs struct{}\n",
+	})
+	config := Config{RuleFiles: []string{"rules.go"}, Inputs: "Inputs", Outputs: "Outputs"}
+	step := func(op protocol.Op) {
+		t.Helper()
+		files, pkgs := loadDir(t, dir)
+		var result Result
+		var err error
+		if NeedsTypes(op) {
+			result, err = ApplyTyped(pkgs, files, config, op)
+		} else {
+			result, err = Apply(files, config, op)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", op.Op, err)
+		}
+		for name, src := range result.Files {
+			if err := os.WriteFile(filepath.Join(dir, name), src, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		build := exec.CommandContext(t.Context(), "go", "build", "./...")
+		build.Dir, build.Env = dir, goEnv()
+		if output, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("%s leaves a package that does not compile: %v\n%s\n%s", op.Op, err, output, result.Files["rules.go"])
+		}
+		files, _ = loadDir(t, dir)
+		for _, rule := range Parse(files, config).Rules {
+			if rule.ID == "LoyaltyTopUp" && !rule.Stub {
+				t.Fatalf("%s: LoyaltyTopUp is no longer recognised as a stub:\n%s", op.Op, rule.Source)
+			}
+		}
+	}
+	step(protocol.Op{Op: "add_rule", Name: "LoyaltyTopUp", Reads: []protocol.Fact{{Name: "count", Type: "int"}}, Produces: []protocol.Fact{{Name: "loyaltyTopUp", Type: "bool"}}})
+	step(protocol.Op{Op: "add_produce", Rule: "LoyaltyTopUp", Fact: "loyaltyBonus", Type: "uint64"})
+	step(protocol.Op{Op: "rename_fact", Fact: "loyaltyBonus", To: "bonusPoints"})
+	step(protocol.Op{Op: "set_type", Rule: "LoyaltyTopUp", Fact: "bonusPoints", Type: "int64"})
+	step(protocol.Op{Op: "remove_produce", Rule: "LoyaltyTopUp", Fact: "loyaltyTopUp"})
+	step(protocol.Op{Op: "remove_produce", Rule: "LoyaltyTopUp", Fact: "bonusPoints"})
+	step(protocol.Op{Op: "add_produce", Rule: "LoyaltyTopUp", Fact: "loyaltyTopUp", Type: "bool"})
+
+	// A fact named like the errors package would hide the stub's errors.New.
+	files, _ := loadDir(t, dir)
+	for _, op := range []protocol.Op{
+		{Op: "add_produce", Rule: "LoyaltyTopUp", Fact: "errors", Type: "int"},
+		{Op: "add_read", Rule: "LoyaltyTopUp", Fact: "errors", Type: "int"},
+	} {
+		if _, err := Apply(files, config, op); err == nil {
+			t.Errorf("%s of a fact named errors to a stub was accepted", op.Op)
+		}
+	}
+}

@@ -217,12 +217,12 @@ func TestApply(t *testing.T) {
 			Reads: []protocol.Fact{{Name: "b", Type: "int"}}, Produces: []protocol.Fact{{Name: "topUp", Type: "uint64"}}},
 			want: []substitution{{"\treturn a\n}\n\n// Lines", "\treturn a\n}\n\n" +
 				"// LoyaltyTopUp TODO: state the requirement.\nfunc LoyaltyTopUp(b int) (topUp uint64, err error) {\n" +
-				"\treturn topUp, errors.New(\"LoyaltyTopUp is not implemented\")\n}\n\n// Lines"}},
+				"\terr = errors.New(\"LoyaltyTopUp is not implemented\")\n\treturn\n}\n\n// Lines"}},
 			label: "Added rule LoyaltyTopUp"},
 		{name: "add_rule at the end adds the import", files: Files{"rules.go": []byte("package rules\n\nimport \"fmt\"\n\n// Show prints.\nfunc Show(a int) (s string) {\n\treturn fmt.Sprint(a)\n}\n")},
 			op: protocol.Op{Op: "add_rule", Name: "Next", Produces: []protocol.Fact{{Name: "n", Type: "int"}}},
 			want: []substitution{{"import \"fmt\"\n", "import \"fmt\"\nimport \"errors\"\n"},
-				{"\treturn fmt.Sprint(a)\n}\n", "\treturn fmt.Sprint(a)\n}\n\n// Next TODO: state the requirement.\nfunc Next() (n int, err error) {\n\treturn n, errors.New(\"Next is not implemented\")\n}\n"}}},
+				{"\treturn fmt.Sprint(a)\n}\n", "\treturn fmt.Sprint(a)\n}\n\n// Next TODO: state the requirement.\nfunc Next() (n int, err error) {\n\terr = errors.New(\"Next is not implemented\")\n\treturn\n}\n"}}},
 
 		// delete_rule
 		{name: "delete_rule", op: protocol.Op{Op: "delete_rule", Rule: "Group"},

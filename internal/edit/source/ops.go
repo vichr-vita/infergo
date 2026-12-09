@@ -77,6 +77,15 @@ func checkFact(name, typ string) error {
 	return nil
 }
 
+// shadowsStub refuses a fact named like the errors package in a stub rule,
+// where the name would hide the errors.New its body calls.
+func (r *rule) shadowsStub(fact string) error {
+	if r.model.Stub && fact == r.file.importName("errors") {
+		return refuse(protocol.ReasonUnsupported, "%s is a stub that calls errors.New, so it cannot have a fact named %s.", r.model.ID, fact)
+	}
+	return nil
+}
+
 // addRead appends a parameter for the fact to the rule.
 func (e *edit) addRead(op protocol.Op) (string, error) {
 	r, err := e.rs.findRule(op.Rule)
@@ -91,6 +100,9 @@ func (e *edit) addRead(op protocol.Op) (string, error) {
 	}
 	if r.declares(op.Fact) {
 		return "", refuse(protocol.ReasonExists, "%s already has a parameter or result named %s.", r.model.ID, op.Fact)
+	}
+	if err := r.shadowsStub(op.Fact); err != nil {
+		return "", err
 	}
 	fe := e.in(r.file)
 	params := r.decl.Type.Params
@@ -175,6 +187,9 @@ func (e *edit) addProduce(op protocol.Op) (string, error) {
 	}
 	if r.declares(op.Fact) {
 		return "", refuse(protocol.ReasonExists, "%s already has a parameter or result named %s.", r.model.ID, op.Fact)
+	}
+	if err := r.shadowsStub(op.Fact); err != nil {
+		return "", err
 	}
 	fe := e.in(r.file)
 	results := r.decl.Type.Results
@@ -438,6 +453,11 @@ func (e *edit) addRule(op protocol.Op) (string, error) {
 	case "_", ".":
 		return "", refuse(protocol.ReasonUnsupported, "%s imports errors as %s, so a stub cannot call errors.New.", file.path, errorsName)
 	}
+	for _, fact := range append(append([]protocol.Fact(nil), op.Reads...), op.Produces...) {
+		if fact.Name == errorsName {
+			return "", refuse(protocol.ReasonUnsupported, "A stub calls errors.New, so %s cannot have a fact named %s.", op.Name, fact.Name)
+		}
+	}
 	stub := stubSource(op, errorsName)
 	if atEnd {
 		fe.replace(len(file.src), len(file.src), "\n"+stub+"\n")
@@ -450,8 +470,10 @@ func (e *edit) addRule(op protocol.Op) (string, error) {
 }
 
 // stubSource is the declaration add_rule writes: a doc comment asking for the
-// requirement, and a body that returns the zero results with an error, so the
-// rule shows as failed until someone implements it.
+// requirement, and a body that sets the error result and returns, leaving the
+// other named results zero, so the rule shows as failed until someone
+// implements it. The body names no result but the error, so adding, removing,
+// renaming, or retyping the others keeps it compiling.
 func stubSource(op protocol.Op, errorsName string) string {
 	params := make([]string, len(op.Reads))
 	taken := make(map[string]bool)
@@ -460,10 +482,8 @@ func stubSource(op protocol.Op, errorsName string) string {
 		taken[read.Name] = true
 	}
 	results := make([]string, len(op.Produces))
-	returns := make([]string, len(op.Produces))
 	for i, produce := range op.Produces {
 		results[i] = produce.Name + " " + produce.Type
-		returns[i] = produce.Name
 		taken[produce.Name] = true
 	}
 	errName := "err"
@@ -471,9 +491,9 @@ func stubSource(op protocol.Op, errorsName string) string {
 		errName = "err" + strconv.Itoa(i)
 	}
 	results = append(results, errName+" error")
-	returns = append(returns, errorsName+".New("+strconv.Quote(stubMessage(op.Name))+")")
-	return fmt.Sprintf("// %s TODO: state the requirement.\nfunc %s(%s) (%s) {\n\treturn %s\n}",
-		op.Name, op.Name, strings.Join(params, ", "), strings.Join(results, ", "), strings.Join(returns, ", "))
+	return fmt.Sprintf("// %s TODO: state the requirement.\nfunc %s(%s) (%s) {\n\t%s = %s.New(%s)\n\treturn\n}",
+		op.Name, op.Name, strings.Join(params, ", "), strings.Join(results, ", "),
+		errName, errorsName, strconv.Quote(stubMessage(op.Name)))
 }
 
 // editableContract returns a contract the rewriter can change, or the refusal
