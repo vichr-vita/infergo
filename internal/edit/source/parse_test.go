@@ -190,9 +190,11 @@ func TestStandardPackages(t *testing.T) {
 		path, name, _ := strings.Cut(line, " ")
 		names[path] = name
 	}
+	// The table also lists packages newer than the running toolchain, so a
+	// path go list doesn't know is skipped rather than reported.
 	for path, name := range standardPackages {
-		if names[path] != name {
-			t.Errorf("standardPackages has %s as %q, go list says %q", path, name, names[path])
+		if listed, ok := names[path]; ok && listed != name {
+			t.Errorf("standardPackages has %s as %q, go list says %q", path, name, listed)
 		}
 	}
 }
