@@ -3,7 +3,7 @@
 // shortest path to one fault. A fault in the canvas drawing that is not fixed
 // yet is marked with test.fail, so the test passes while the fault is there and
 // fails as soon as it is gone, which is the moment to remove the mark.
-const { test, expect, fit, nodeBoxesAtRest, factNode, transform, toast, emptySpot, dragTile } = require('./editor-fixture.cjs');
+const { test, expect, fit, nodeBoxesAtRest, ruleNode, factNode, transform, toast, emptySpot, dragTile } = require('./editor-fixture.cjs');
 
 /** How far the wire from `fact` into `rule` starts from the fact's drawn right edge, in canvas units. */
 async function gapAtSource(page, fact, rule) {
@@ -62,3 +62,26 @@ for (const { width, height } of [{ width: 320, height: 640 }, { width: 390, heig
     });
   });
 }
+
+test.describe('with the inspector as a sheet', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  // Found as a naming form that opened under the toast: the form went to the middle of the whole canvas, which the
+  // sheet covers, and was pushed up to the sheet's edge, where the toast shows.
+  test('a click on a tile opens its form in the middle of the canvas the sheet leaves free', async ({ app: page }) => {
+    await ruleNode(page, 'TotalCompensation').focus();
+    await page.keyboard.press(' ');
+    await expect(page.locator('#inspector')).toHaveAttribute('data-kind', 'rule');
+    await nodeBoxesAtRest(page);
+
+    await page.locator('[data-palette="input"]').click();
+    const form = await page.locator('.placeholder').boundingBox();
+    const canvas = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+    const sheet = await page.locator('#inspector').boundingBox();
+    const free = sheet.y - canvas.y;
+    // Other nodes can push the form off the exact middle, so it is held to the middle half.
+    const middle = form.y + form.height / 2 - canvas.y;
+    expect(middle).toBeGreaterThan(free * 0.25);
+    expect(middle).toBeLessThan(free * 0.75);
+  });
+});

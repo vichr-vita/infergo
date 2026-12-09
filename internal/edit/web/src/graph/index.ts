@@ -1815,9 +1815,9 @@ class Canvas {
     document.documentElement.classList.toggle('graph-no-drop', refused);
   }
 
-  /** N, I, or a click on a tile: a placeholder at the centre of the view, clear of other nodes. */
+  /** N, I, or a click on a tile: a placeholder at the centre of the part of the view the inspector leaves free, clear of other nodes. */
   #createAtCentre(kind: 'rule' | 'input') {
-    const { width, height } = this.#view.size;
+    const { width, height } = this.#uncovered();
     const local = this.#viewport.getBoundingClientRect();
     const centre = this.#view.toGraph({ x: local.left + width / 2, y: local.top + height / 2 });
     const size = kind === 'rule' ? placeholderSize.rule : placeholderSize.fact;
