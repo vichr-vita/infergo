@@ -156,7 +156,7 @@ export const tuning: Tuning = { ranker: 'network-simplex', align: 'DR', produceW
  * rule one column after what it reads, each result one column after its
  * rule) and sets their vertical positions. Then the columns are packed: a
  * node starts right after the nodes before it that it is wired to (24 units
- * after its producer, 64 after a fact it reads) or that share its height band,
+ * after its producer, 56 after a fact it reads) or that share its height band,
  * not after the widest node of the column before. Last, a fact nothing
  * produces (an input) moves right until it sits just before its first reader.
  * Returns top-left corners in whole canvas units, with the top-left of the
@@ -363,34 +363,66 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
 }
 
 /**
- * The wire between two node rects: a horizontal cubic Bézier from the middle
- * of the source's right edge to just before the middle of the target's left
- * edge, where `arrowPath` draws the head. Wires that run backwards bend wider
- * so they do not cut through the nodes they join.
+ * The wire between two node rects, from the middle of the source's right edge
+ * to just before the middle of the target's left edge, where `arrowPath`
+ * draws the head. A forward wire is a horizontal cubic Bézier. A backward one
+ * (target left of source) takes the rounded detour of `detour`.
  */
 export function wirePath(from: Rect, to: Rect): string {
   const start = { x: from.x + from.width, y: from.y + from.height / 2 };
-  return curve(start, { x: to.x - arrow.length, y: to.y + to.height / 2 });
-}
-
-/**
- * A horizontal curve from a node's out port to `end`: a target's in port, or
- * the pointer while a wire is pulled. A curve that runs backwards (right to
- * left) loops below both ends, so it does not run along the row behind the
- * nodes between them.
- */
-export function curve(start: Point, end: Point): string {
-  const r = (value: number) => Math.round(value * 10) / 10;
-  const dx = end.x - start.x;
-  if (dx >= 0) {
-    const bend = Math.max(24, Math.min(160, dx / 2));
+  const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
+  if (end.x >= start.x) {
+    const bend = Math.max(24, Math.min(160, (end.x - start.x) / 2));
     return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(end.x - bend)},${r(end.y)} ${r(end.x)},${r(end.y)}`;
   }
-  const bend = 64;
-  const below = Math.max(start.y, end.y) + 56;
-  return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(start.x + bend)},${r(below)} ${r(start.x)},${r(below)}`
-    + ` L${r(end.x)},${r(below)} C${r(end.x - bend)},${r(below)} ${r(end.x - bend)},${r(end.y)} ${r(end.x)},${r(end.y)}`;
+  return rounded(detour(start, end, from, to), detourSpacing.radius);
 }
+
+/** The short leg out of and into a port, the room kept around both nodes, and the corner radius of a backward wire. */
+export const detourSpacing = { stub: 16, clearance: 16, radius: 8 };
+
+/**
+ * The corners of a backward wire from `start` on `from` to `end` before `to`:
+ * a stub right out of the port, a vertical leg, a horizontal lane, a vertical
+ * leg, and a stub right into the port. The lane runs through the gap between
+ * the nodes when one is stacked above the other with room for the corners,
+ * else above or below both, whichever is shorter. Neither node is crossed.
+ */
+export function detour(start: Point, end: Point, from: Rect, to: Rect): Point[] {
+  const { stub, clearance, radius } = detourSpacing;
+  const [upper, lower] = from.y <= to.y ? [from, to] : [to, from];
+  const gapTop = upper.y + upper.height, gapBottom = lower.y;
+  let lane: number;
+  if (gapBottom - gapTop >= 2 * radius) lane = (gapTop + gapBottom) / 2;
+  else {
+    const above = Math.min(from.y, to.y) - clearance;
+    const below = Math.max(from.y + from.height, to.y + to.height) + clearance;
+    const travel = (y: number) => Math.abs(start.y - y) + Math.abs(end.y - y);
+    lane = travel(above) < travel(below) ? above : below;
+  }
+  const out = start.x + stub, into = end.x - stub;
+  return [start, { x: out, y: start.y }, { x: out, y: lane }, { x: into, y: lane }, { x: into, y: end.y }, end];
+}
+
+/** An SVG path through `points` with each corner rounded to at most `radius`, less where a leg is too short for it. */
+function rounded(points: Point[], radius: number): string {
+  let d = `M${r(points[0]!.x)},${r(points[0]!.y)}`;
+  for (let index = 1; index < points.length - 1; index++) {
+    const before = points[index - 1]!, corner = points[index]!, after = points[index + 1]!;
+    const inLength = Math.hypot(corner.x - before.x, corner.y - before.y);
+    const outLength = Math.hypot(after.x - corner.x, after.y - corner.y);
+    const cut = Math.min(radius, inLength / 2, outLength / 2);
+    if (cut === 0) continue;
+    const entry = { x: corner.x - (corner.x - before.x) / inLength * cut, y: corner.y - (corner.y - before.y) / inLength * cut };
+    const exit = { x: corner.x + (after.x - corner.x) / outLength * cut, y: corner.y + (after.y - corner.y) / outLength * cut };
+    d += ` L${r(entry.x)},${r(entry.y)} Q${r(corner.x)},${r(corner.y)} ${r(exit.x)},${r(exit.y)}`;
+  }
+  const last = points[points.length - 1]!;
+  return `${d} L${r(last.x)},${r(last.y)}`;
+}
+
+/** Rounds a coordinate to a tenth, which keeps path strings short. */
+const r = (value: number) => Math.round(value * 10) / 10;
 
 /**
  * The wire being pulled, from a node's out port to `end`: one simple curve
@@ -400,7 +432,6 @@ export function curve(start: Point, end: Point): string {
  * the left as a wire does.
  */
 export function pullPath(start: Point, end: Point, snapped: boolean): string {
-  const r = (value: number) => Math.round(value * 10) / 10;
   const bend = Math.max(16, Math.min(96, Math.hypot(end.x - start.x, end.y - start.y) / 3));
   const into = snapped ? { x: end.x - bend, y: end.y } : end;
   return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(into.x)},${r(into.y)} ${r(end.x)},${r(end.y)}`;
