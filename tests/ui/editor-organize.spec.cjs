@@ -16,6 +16,20 @@ async function settledAs(page, editor) {
   return positions(page);
 }
 
+/**
+ * Presses Organize and returns the positions once its move is saved. The page
+ * and the file still agree on the old places until the first frame of the move,
+ * which headless WebKit can draw late, so it waits for the file to change first.
+ * Each test calls it on a page whose nodes Organize is bound to move.
+ */
+async function organize(page, editor) {
+  const fileBefore = JSON.stringify(editor.layout() ?? null);
+  await page.locator('[data-action="organize"]').click();
+  await expect(toast(page)).toContainText('Organized');
+  await expect.poll(() => JSON.stringify(editor.layout() ?? null)).not.toBe(fileBefore);
+  return settledAs(page, editor);
+}
+
 /** Every wire of the page, as { from, to } node keys: a read goes fact to rule, a result rule to fact. */
 const wires = page => page.locator('[data-edge]').evaluateAll(edges => edges.map(edge => {
   const [kind, rest] = edge.dataset.edge.split(':');
@@ -31,11 +45,9 @@ test('Organize rearranges the nodes, saves them, and its Undo puts every node ba
   const fileBefore = editor.layout();
   const bonus = editor.read('bonus.go');
 
-  await page.locator('[data-action="organize"]').click();
-  await expect(toast(page)).toContainText('Organized');
+  const organized = await organize(page, editor);
   const undo = toast(page).locator('[data-action="toast-action"]');
   await expect(undo).toHaveText('Undo');
-  const organized = await settledAs(page, editor);
   expect(moved(before, organized).length).toBeGreaterThan(0);
   expect(Object.keys(editor.layout().nodes)).toHaveLength(bonusNodes);
   expect(editor.read('bonus.go')).toBe(bonus);
@@ -50,9 +62,7 @@ test('Organize rearranges the nodes, saves them, and its Undo puts every node ba
 
 test('Organize on a fresh page saves the layout file for the first time', async ({ app: page, editor }) => {
   expect(editor.exists('infergo.layout.json')).toBe(false);
-  await page.locator('[data-action="organize"]').click();
-  await expect(toast(page)).toContainText('Organized');
-  await settledAs(page, editor);
+  await organize(page, editor);
   expect(Object.keys(editor.layout().nodes)).toHaveLength(bonusNodes);
 });
 
@@ -63,9 +73,7 @@ test('after Organize every producer is left of its readers, and no two drawn nod
   await moveTowardCentre(page, 'rule:CappedBonus', { x: 60, y: 50 });
   await settledAs(page, editor);
 
-  await page.locator('[data-action="organize"]').click();
-  await expect(toast(page)).toContainText('Organized');
-  const all = await settledAs(page, editor);
+  const all = await organize(page, editor);
 
   for (const { from, to } of await wires(page)) {
     expect(all[from].x, `${from} is left of ${to}`).toBeLessThan(all[to].x);
@@ -81,9 +89,7 @@ test('after Organize every producer is left of its readers, and no two drawn nod
 });
 
 test('after Organize, at Fit every input shows its name, whole or shortened to at least six characters', async ({ app: page, editor }) => {
-  await page.locator('[data-action="organize"]').click();
-  await expect(toast(page)).toContainText('Organized');
-  await settledAs(page, editor);
+  await organize(page, editor);
   await fit(page);
   await nodeBoxesAtRest(page);
   const inputs = await page.locator('[data-node][data-kind="input"]').evaluateAll(nodes => nodes.map(element => {
@@ -106,9 +112,7 @@ test('after Organize, at Fit every input shows its name, whole or shortened to a
 });
 
 test('Organize stacks each rule\'s results under it, indented, and Fit then reads at 0.40 or more', async ({ app: page, editor }) => {
-  await page.locator('[data-action="organize"]').click();
-  await expect(toast(page)).toContainText('Organized');
-  const all = await settledAs(page, editor);
+  const all = await organize(page, editor);
   await fit(page);
 
   // A fact with one producer is stacked under it: indented 16 units from the rule's left edge, wholly below the card.
@@ -158,9 +162,7 @@ test('Organize keeps the zoom and the selected node where it is on screen, and i
   const tierBefore = await tier(page);
   const placed = await positions(page);
 
-  await page.locator('[data-action="organize"]').click();
-  await expect(toast(page)).toContainText('Organized');
-  await settledAs(page, editor);
+  await organize(page, editor);
   // The kept node moved on the canvas, and the view panned with it so it stays at its spot on screen.
   expect(moved(placed, await positions(page))).toContain(kept);
   await expect.poll(async () => {
