@@ -301,3 +301,22 @@ test('on a fresh load, before anything is clicked, 0 fits the graph and N opens 
   await expect(nameField(page)).toBeFocused();
   await expect(page.locator('.placeholder-rule:not(.graph-ghost)')).toBeVisible();
 });
+
+test('on a fresh load the first arrow key, with nothing focused, goes to the top-left input in view', async ({ page, editor }) => {
+  await page.goto(editor.url);
+  await ready(page);
+  await viewAtRest(page);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  // Where the flow starts: the topmost input in the leftmost column of inputs on screen (within 80 canvas units of it).
+  const { k } = await viewAtRest(page);
+  const expected = await page.locator('[data-node][data-kind="input"]').evaluateAll((nodes, column) => {
+    const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
+    const seen = nodes.map(element => ({ key: element.dataset.node, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.right > view.left && box.left < view.right && box.bottom > view.top && box.top < view.bottom);
+    const left = Math.min(...seen.map(({ box }) => box.left));
+    return seen.filter(({ box }) => box.left <= left + column).sort((a, b) => a.box.top - b.box.top)[0].key;
+  }, 80 * k);
+
+  await page.keyboard.press('ArrowRight');
+  await expect(node(page, expected)).toBeFocused();
+});

@@ -106,3 +106,22 @@ test('a successful Edit shows one toast with the file and line, a repeat does no
   // An error and a receipt wait six seconds; this one does not.
   await expect(toast(page)).toHaveCount(0, { timeout: 4000 });
 });
+
+test('a receipt with a note stays, shows the note, and its Edit opens the rule in the code editor', async ({ app: page, editor }) => {
+  // A body that already uses the new result's name keeps its returns, and the receipt says one needs updating.
+  editor.editOutside('bonus.go', '\treturn tenureMonths >= 12\n', '\ttenureBand := tenureMonths >= 12\n\treturn tenureBand\n');
+  await inspect(page, 'rule:TenureEligible');
+  await page.locator('#inspector .inspector-view:not([hidden]) [data-action="add-result"]').click();
+  await page.getByRole('textbox', { name: 'Result name' }).fill('tenureBand');
+  await page.getByLabel('Go type').fill('bool');
+  await page.keyboard.press('Enter');
+
+  await expect(toast(page)).toHaveAttribute('data-kind', 'receipt');
+  await expect(toast(page).locator('.toast-note')).toBeVisible();
+  await expect(toast(page).locator('.toast-note')).toHaveText('1 return in the body needs updating');
+  // Any other toast leaves after six seconds; this one stays.
+  await page.waitForTimeout(6500);
+  await expect(toast(page)).toBeVisible();
+  await toast(page).locator('[data-action="toast-edit"]').click();
+  expect(await lastCall(editor, 1)).toEqual(callFor(editor, 'TenureEligible'));
+});

@@ -1,7 +1,7 @@
 // Organize: the one button that moves nodes the user has placed. It lays the
 // graph out left to right, saves the result, and its toast offers Undo, which
 // puts every node back where it was.
-const { test, expect, bonusNodes, positions, fit, toast, moveTowardCentre, nodeBoxes, transform, viewAtRest, node, tier, centre } = require('./editor-fixture.cjs');
+const { test, expect, bonusNodes, positions, fit, toast, moveTowardCentre, nodeBoxesAtRest, overlappingBoxes, zoomTo, transform, viewAtRest, node, tier, centre } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
 
@@ -56,7 +56,7 @@ test('Organize on a fresh page saves the layout file for the first time', async 
   expect(Object.keys(editor.layout().nodes)).toHaveLength(bonusNodes);
 });
 
-test('after Organize every producer is left of its readers and no two nodes overlap', async ({ app: page, editor }) => {
+test('after Organize every producer is left of its readers, and no two drawn nodes overlap at Fit or at 0.6', async ({ app: page, editor }) => {
   await fit(page);
   // Scramble two nodes so the result is not just the layout the page opened with.
   await moveTowardCentre(page, 'rule:FinalBonus');
@@ -71,19 +71,38 @@ test('after Organize every producer is left of its readers and no two nodes over
     expect(all[from].x, `${from} is left of ${to}`).toBeLessThan(all[to].x);
   }
 
-  // Organize shows the whole graph again when it is done; read the boxes once the view is at rest.
+  // Below the detail floor cards and pills grow to hold their names; read the boxes once the drawing is at rest.
   await fit(page);
-  const boxes = await nodeBoxes(page);
+  const boxes = await nodeBoxesAtRest(page);
   expect(Object.keys(boxes)).toHaveLength(bonusNodes);
-  const keys = Object.keys(boxes);
-  const overlaps = [];
-  for (let i = 0; i < keys.length; i++) {
-    for (let j = i + 1; j < keys.length; j++) {
-      const a = boxes[keys[i]], b = boxes[keys[j]];
-      if (a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5) overlaps.push(`${keys[i]} / ${keys[j]}`);
-    }
+  expect(overlappingBoxes(boxes)).toEqual([]);
+  await zoomTo(page, 0.6);
+  expect(overlappingBoxes(await nodeBoxesAtRest(page))).toEqual([]);
+});
+
+test('after Organize, at Fit every input shows its name, whole or shortened to at least six characters', async ({ app: page, editor }) => {
+  await page.locator('[data-action="organize"]').click();
+  await expect(toast(page)).toContainText('Organized');
+  await settledAs(page, editor);
+  await fit(page);
+  await nodeBoxesAtRest(page);
+  const inputs = await page.locator('[data-node][data-kind="input"]').evaluateAll(nodes => nodes.map(element => {
+    const name = element.querySelector('.node-name');
+    const box = element.getBoundingClientRect(), text = name.getBoundingClientRect();
+    // Names are monospace: the characters that show are the name's room over one character's width, the ellipsis included.
+    const char = name.scrollWidth / element.dataset.fact.length;
+    return {
+      fact: element.dataset.fact, visible: getComputedStyle(name).visibility === 'visible',
+      shortened: element.classList.contains('shortened'), shown: Math.floor((name.clientWidth + 0.5) / char) - 1,
+      inside: text.left >= box.left - 0.5 && text.right <= box.right + 0.5,
+    };
+  }));
+  expect(inputs).toHaveLength(14);
+  for (const input of inputs) {
+    expect(input.visible, `${input.fact} is named`).toBe(true);
+    if (input.shortened) expect(input.shown, `${input.fact} shows at least six characters`).toBeGreaterThanOrEqual(6);
+    else expect(input.inside, `${input.fact}'s whole name lies inside its pill`).toBe(true);
   }
-  expect(overlaps).toEqual([]);
 });
 
 test('Organize stacks each rule\'s results under it, indented, and Fit then reads at 0.40 or more', async ({ app: page, editor }) => {
@@ -96,7 +115,8 @@ test('Organize stacks each rule\'s results under it, indented, and Fit then read
   const produced = await page.locator('[data-edge^="produce:"]').evaluateAll(edges => edges.map(edge => edge.dataset.edge.slice('produce:'.length).split('>')));
   const producers = new Map();
   for (const [rule, fact] of produced) producers.set(fact, [...(producers.get(fact) ?? []), rule]);
-  const boxes = await nodeBoxes(page);
+  // Each card's look is decided for its new neighbours a moment after the nodes stop; read the boxes after that.
+  const boxes = await nodeBoxesAtRest(page);
   const stacked = produced.filter(([, fact]) => producers.get(fact).length === 1);
   expect(stacked.length).toBeGreaterThan(20);
   for (const [rule, fact] of stacked) {
@@ -126,8 +146,15 @@ test('Organize keeps the zoom and the selected node where it is on screen, and i
   const before = await viewAtRest(page);
   // The zoom is not Fit's, so an Organize that fitted the graph again would change it.
   expect(before.k).toBeGreaterThan(fitted.k);
-  await expect(node(page, kept)).toBeInViewport({ ratio: 1 });
-  const spot = (await nodeBoxes(page))[kept];
+  // Wholly in view; the ratio of a box at fractional pixels can come out a hair under 1.
+  await expect(node(page, kept)).toBeInViewport({ ratio: 0.99 });
+  // The node's place on screen: its anchor, the top-left of its detail box. Below the detail floor the card around it
+  // is decided for its neighbours, which Organize changes, so its drawn top edge may move by part of its growth.
+  const anchor = async () => {
+    const [{ x, y, k }, at] = await Promise.all([transform(page), positions(page)]);
+    return { x: x + at[kept].x * k, y: y + at[kept].y * k };
+  };
+  const spot = await anchor();
   const tierBefore = await tier(page);
   const placed = await positions(page);
 
@@ -137,7 +164,7 @@ test('Organize keeps the zoom and the selected node where it is on screen, and i
   // The kept node moved on the canvas, and the view panned with it so it stays at its spot on screen.
   expect(moved(placed, await positions(page))).toContain(kept);
   await expect.poll(async () => {
-    const now = (await nodeBoxes(page))[kept];
+    const now = await anchor();
     return Math.max(Math.abs(now.x - spot.x), Math.abs(now.y - spot.y));
   }).toBeLessThanOrEqual(1.5);
   const after = await viewAtRest(page);
