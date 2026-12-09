@@ -35,11 +35,12 @@ type Config struct {
 
 // Result is what an applied operation produces. The caller writes Files,
 // shows Changes as the preview or the applied diff, and records Label in the
-// history receipt.
+// history receipt, with Note as its remark.
 type Result struct {
 	Files   Files             // new content of each file whose bytes changed
 	Changes []protocol.Change // one per declaration whose source changed
 	Label   string            // the receipt sentence
+	Note    string            // an extra remark for the receipt, or ""
 }
 
 // NeedsTypes reports whether op must go through ApplyTyped, because it needs

@@ -170,7 +170,8 @@ func countUses(body *ast.BlockStmt, name string) int {
 	return count
 }
 
-// addProduce adds a named result before any error result.
+// addProduce adds a named result before any error result, and the result's
+// name to each return in the body that lists a value for every result.
 func (e *edit) addProduce(op protocol.Op) (string, error) {
 	r, err := e.rs.findRule(op.Rule)
 	if err != nil {
@@ -193,6 +194,8 @@ func (e *edit) addProduce(op protocol.Op) (string, error) {
 	}
 	fe := e.in(r.file)
 	results := r.decl.Type.Results
+	before := resultCount(results)
+	slot := 0
 	if results == nil {
 		at := r.file.offset(r.decl.Type.Params.End())
 		fe.replace(at, at, " ("+op.Fact+" "+op.Type+")")
@@ -204,7 +207,9 @@ func (e *edit) addProduce(op protocol.Op) (string, error) {
 		if err := fe.insertField(results, index, op.Fact, op.Type, r.model.ID); err != nil {
 			return "", err
 		}
+		slot = resultSlot(results, index)
 	}
+	e.insertResultInReturns(r, fe, slot, before, op.Fact)
 	fe.touch(r.index, "", r.model.ID)
 	return fmt.Sprintf("Added result %s %s to %s", op.Fact, op.Type, r.model.ID), nil
 }
@@ -263,6 +268,8 @@ func freshName(base string, signature *ast.FuncType) string {
 }
 
 // removeProduce removes a result, and the parentheses when no result is left.
+// It also drops the result's value from each return in the body that lists one
+// per result, where that loses nothing.
 func (e *edit) removeProduce(op protocol.Op) (string, error) {
 	r, err := e.rs.findRule(op.Rule)
 	if err != nil {
@@ -277,6 +284,7 @@ func (e *edit) removeProduce(op protocol.Op) (string, error) {
 		return "", refuse(protocol.ReasonNotFound, "%s does not produce %s.", r.model.ID, op.Fact)
 	}
 	fe := e.in(r.file)
+	before, slot := resultCount(results), resultSlot(results, fieldIndex)+nameIndex
 	if len(results.List) == 1 && len(results.List[0].Names) == 1 {
 		start, end := r.file.offset(r.decl.Type.Params.End()), r.file.offset(results.End())
 		if r.file.commentIn(start, end) {
@@ -286,6 +294,7 @@ func (e *edit) removeProduce(op protocol.Op) (string, error) {
 	} else if err := fe.removeName(results, fieldIndex, nameIndex, r.model.ID); err != nil {
 		return "", err
 	}
+	e.dropResultFromReturns(r, fe, slot, before)
 	fe.touch(r.index, "", r.model.ID)
 	return fmt.Sprintf("Removed result %s from %s", op.Fact, r.model.ID), nil
 }
