@@ -36,11 +36,13 @@ make check
 git diff --check
 ```
 
-`make check` runs `make check-go`, `make check-viewer`, and `make check-editor`.
-The Go checks verify formatting, that `go.mod` is tidy, `go vet`, that the
-generated output is current, and the tests with the race detector. The viewer
-check type-checks the viewer and verifies that the committed bundle is current.
-The editor check does the same for the editor page and also runs its unit tests.
+`make check` runs `make check-go`, `make check-viewer`, `make check-editor`, and
+`make check-bombadil`. The Go checks verify formatting, that `go.mod` is tidy,
+`go vet`, that the generated output is current, and the tests with the race
+detector. The viewer check type-checks the viewer and verifies that the
+committed bundle is current. The editor check does the same for the editor page
+and also runs its unit tests. The Bombadil check type-checks the spec in
+`tests/bombadil`.
 `git diff --check` depends on what is staged, so run it yourself.
 
 Review changes to `ruleset/bonus/zz_infergo_gen.go` whenever you change emission
@@ -76,6 +78,15 @@ copy of the bonus ruleset in `.edit-test/` (ignored by Git), so they never touch
 the [viewer development instructions](docs/visualization.md#maintain-the-viewer)
 when changing the viewer. A docs-only change should also check relative links, keep Go blocks
 gofmt clean, and compile any new complete Go examples.
+
+`make test-bombadil` lets [Bombadil](https://github.com/antithesishq/bombadil)
+click, drag, and type through the editor at random for five minutes while it
+checks properties such as "a reload brings back the same graph". It needs
+Playwright's Chromium and Go, edits only a copy of the bonus ruleset in
+`.edit-test/`, and writes its traces to `.bombadil/` (ignored by Git). CI does
+not run it. Run it after a change to how the editor saves, undoes, or lays out,
+and read [the run-bombadil skill](.agents/skills/run-bombadil/SKILL.md) before
+you triage a violation or add a property.
 
 ## Choose the relevant tests
 

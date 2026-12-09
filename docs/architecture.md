@@ -18,6 +18,7 @@ generated Go file connects the two.
 | [ruleset/bonus/zz_infergo_gen.go](../ruleset/bonus/zz_infergo_gen.go) | Committed generated example evaluator. |
 | [examples/bonus-viewer/](../examples/bonus-viewer/) | Command that exports the bonus rules and saved scenarios to a viewer page. |
 | [tests/ui/](../tests/ui/) | Playwright tests and fixtures for the viewer. |
+| [tests/bombadil/](../tests/bombadil/) | Bombadil spec that explores the editor at random and checks it against the server, run on demand. |
 | [Makefile](../Makefile) | The checks that contributors and CI run. |
 
 The runtime imports only standard-library packages. Generator dependencies stay
