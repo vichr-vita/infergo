@@ -1,0 +1,100 @@
+/* Design tokens. DESIGN.md at the repository root documents every one. The
+   names and values follow T3 Code (apps/web/src/index.css, MIT). Regions use
+   these and never a raw colour, radius, or font size. */
+:root {
+  color-scheme: light;
+
+  --background: oklch(99.2% 0 0);
+  --foreground: #18181b;
+  --card: #fff;
+  --popover: #fff;
+  --muted: #fafafa;
+  --muted-foreground: #71717b;
+  --accent: #f4f4f5;
+  --border: #e4e4e7;
+  --input: #d4d4d8;
+  --primary: oklch(0.488 0.217 264);
+  --primary-foreground: #fff;
+  --ring: var(--primary);
+
+  --error: #fb2c36;
+  --error-foreground: #c10007;
+  --error-surface: color-mix(in srgb, var(--error) 8%, transparent);
+  --warning: #fe9a00;
+  --warning-foreground: #bb4d00;
+  --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
+  --success: #00bc7d;
+  --success-foreground: #007a55;
+  --success-surface: color-mix(in srgb, var(--success) 8%, transparent);
+  --info: #2b7fff;
+  --info-foreground: #1447e6;
+  --info-surface: color-mix(in srgb, var(--info) 8%, transparent);
+
+  --primary-surface: color-mix(in srgb, var(--primary) 8%, transparent);
+  --primary-ring: color-mix(in srgb, var(--primary) 24%, transparent);
+  --primary-border: color-mix(in srgb, var(--primary) 32%, transparent);
+  --edge: #a1a1aa;
+  --canvas-dot: #e4e4e7;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --text-base: 0.875rem;
+  --text-sm: 0.8125rem;
+  --text-xs: 0.75rem;
+  --text-2xs: 0.6875rem;
+  --text-3xs: 0.625rem;
+
+  --radius: 8px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-xl: 12px;
+  --radius-full: 999px;
+
+  --control: 28px;
+  --control-sm: 24px;
+  --topbar: 44px;
+  --inspector: 280px;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 5%);
+  --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 10%), 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-lg: 0 12px 32px -8px rgb(0 0 0 / 18%), 0 2px 4px rgb(0 0 0 / 6%);
+
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --background: #000;
+    --foreground: #f5f5f5;
+    --card: color-mix(in srgb, #0a0a0a 97%, #fff);
+    --popover: color-mix(in srgb, #0a0a0a 97%, #fff);
+    --muted: rgb(255 255 255 / 3%);
+    --muted-foreground: #a1a1a1;
+    --accent: rgb(255 255 255 / 6%);
+    --border: rgb(255 255 255 / 8%);
+    --input: rgb(255 255 255 / 11%);
+    --primary: oklch(0.571 0.21 264);
+
+    --error: color-mix(in srgb, #fb2c36 90%, #fff);
+    --error-foreground: #ff6467;
+    --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
+    --warning-foreground: #ffb900;
+    --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
+    --success-foreground: #00d492;
+    --success-surface: color-mix(in srgb, var(--success) 16%, transparent);
+    --info-foreground: #51a2ff;
+    --info-surface: color-mix(in srgb, var(--info) 16%, transparent);
+
+    --primary-surface: color-mix(in srgb, var(--primary) 16%, transparent);
+    --primary-ring: color-mix(in srgb, var(--primary) 32%, transparent);
+    --primary-border: color-mix(in srgb, var(--primary) 48%, transparent);
+    --edge: rgb(255 255 255 / 26%);
+    --canvas-dot: rgb(255 255 255 / 9%);
+
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);
+    --shadow-md: 0 6px 16px -4px rgb(0 0 0 / 70%);
+    --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 85%);
+  }
+}

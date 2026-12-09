@@ -11,8 +11,9 @@
 // metafile plus those packages' runtime dependencies, so adding CodeMirror or
 // dagre needs no change here.
 //
-// editor.css is src/shell.css followed by every src/<region>/**/*.css in path
-// order. A region adds styles by adding a .css file to its own directory.
+// editor.css is src/ui/*.css (the design system, see DESIGN.md), then
+// src/shell.css, then every other src/<region>/**/*.css in path order. A region
+// adds styles by adding a .css file to its own directory.
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 import { existsSync, watch } from 'node:fs';
@@ -85,8 +86,10 @@ async function licenceHeader(inputs, label) {
 }
 
 async function stylesheet({ minify, label }) {
-  const regions = (await files(source)).filter(path => path.endsWith('.css') && dirname(path) !== source).sort();
-  const parts = [join(source, 'shell.css'), ...regions];
+  // The design system in ui/ comes first, so the shell and the regions can build on it.
+  const shared = join(source, 'ui');
+  const nested = (await files(source)).filter(path => path.endsWith('.css') && dirname(path) !== source).sort();
+  const parts = [...nested.filter(path => dirname(path) === shared), join(source, 'shell.css'), ...nested.filter(path => dirname(path) !== shared)];
   const css = (await Promise.all(parts.map(async path => `/* ${relative(web, path)} */\n${await readFile(path, 'utf8')}`))).join('\n');
   if (!minify) return css;
   const result = await build({ stdin: { contents: css, loader: 'css', resolveDir: source }, minify: true, write: false, logLevel: 'warning' });

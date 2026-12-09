@@ -1,0 +1,244 @@
+# Design language
+
+This is the visual language of the pages Infergo serves, starting with the rule
+editor (`infergen edit`). It is adapted from T3 Code
+(`github.com/pingdotgg/t3code`, MIT), read from `apps/web/src/index.css` and
+`apps/web/src/components/ui/` at commit `23e5b9aa`. The tokens below exist as
+CSS custom properties in `internal/edit/web/src/ui/tokens.css`. Use the tokens
+and the shared classes. Do not write a raw colour, radius, or font size in a
+region's stylesheet.
+
+## Principles
+
+1. **Calm neutral surfaces.** The page is near-white or true black. Colour is
+   spent on state (selected, error, warning) and on the one accent.
+2. **Icons before words.** A control is an icon with a tooltip unless its
+   meaning cannot be drawn. Labels are one or two words. No sentences sit on
+   the page permanently. Explanations go in tooltips, the inspector, and the
+   keys dialog.
+3. **Compact controls.** 28 px controls with 16 px icons on a pointer device.
+   Touch devices get a 44 px hit area without a larger visible control.
+4. **Borders separate, shadows lift.** A 1 px low-contrast border draws every
+   edge. Shadows are only for things that float above the canvas: nodes, the
+   toolbar, popovers, toasts.
+5. **State is never colour alone.** Every state also changes an icon, a border
+   style, a shape, or text.
+6. **Still unless touched.** No animation loops. Transitions run once, for
+   120 to 200 ms, on hover, selection, and Organize.
+
+## Tokens
+
+The page follows `prefers-color-scheme`. Names match T3 Code's so its component
+recipes translate directly.
+
+### Colour
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `--background` | `oklch(99.2% 0 0)` | `#000` | The canvas and the page. |
+| `--foreground` | `#18181b` | `#f5f5f5` | Text. |
+| `--card` | `#fff` | `#0a0a0a` mixed with 3% white | Raised surfaces: rule nodes, the top bar, the inspector. |
+| `--popover` | `#fff` | same as `--card` | Popovers, tooltips, toasts, menus. |
+| `--muted` | `#fafafa` | white at 3% | Flat fills: fact pills, inset areas. |
+| `--muted-foreground` | `#71717b` | `#a1a1a1` | Secondary text, types, idle icons. |
+| `--accent` | `#f4f4f5` | white at 6% | Hover and pressed fill of ghost controls. |
+| `--border` | `#e4e4e7` | white at 8% | Every 1 px edge. |
+| `--input` | `#d4d4d8` | white at 11% | Edges of fields and outline buttons. |
+| `--primary` | `oklch(0.488 0.217 264)` | `oklch(0.571 0.21 264)` | The accent: selection, focus, the pending wire, requested outputs. |
+| `--primary-foreground` | `#fff` | `#fff` | Text on `--primary`. |
+| `--ring` | `--primary` | `--primary` | Focus ring. |
+| `--error`, `--error-foreground`, `--error-surface` | red 500, red 700, 8% | red 500 lightened, red 400, 16% | Errors and destructive actions. |
+| `--warning`, `--warning-foreground`, `--warning-surface` | amber 500, amber 700, 8% | amber 500, amber 400, 16% | Warnings and refusals. |
+| `--success`, `--success-foreground` | emerald 500, emerald 700 | emerald 500, emerald 400 | The evaluator is current. |
+| `--edge` | `#a1a1aa` | white at 26% | Wires at rest. |
+| `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. |
+
+Dark mode deviates from T3 Code in one value: `--accent` is 6% white, not 4%,
+because a 28 px icon button on a black canvas needs a visible hover.
+
+### Type
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--font-sans` | `-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif` | All interface text. |
+| `--font-mono` | `ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace` | Identifiers: rule names, fact names, types, file paths. |
+| `--text-base` | 14 px / 20 px | Inspector body, dialog text. |
+| `--text-sm` | 13 px / 18 px | Control labels, toasts. |
+| `--text-xs` | 12 px / 16 px | Node names, popover rows, tooltips. |
+| `--text-2xs` | 11 px / 16 px | Types, counts, metadata. |
+| `--text-3xs` | 10 px / 14 px | Toolbar tile labels, badges. |
+
+Weights are 400 for text, 500 for control labels, 600 for rule names and
+headings. There is no weight above 600 and no text above 14 px except the
+package name in the top bar (14 px, 600).
+
+### Shape and space
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--radius` | 8 px | Controls, rule nodes, panels, popovers. |
+| `--radius-sm` | 4 px | Badges, `kbd`, the icon tile inside a rule node. |
+| `--radius-md` | 6 px | Compact buttons, fields inside a panel. |
+| `--radius-xl` | 12 px | The toolbar, toasts, dialogs. |
+| `--radius-full` | 999 px | Fact pills, ports, dots. |
+| `--control` | 28 px | Height of buttons and fields. |
+| `--control-sm` | 24 px | Controls inside a node or a dense row. |
+| `--topbar` | 44 px | Height of the top bar. |
+| `--inspector` | 280 px | Width of the inspector. |
+| Spacing | 4, 8, 12, 16, 24 px | Gaps and padding. Nothing else. |
+
+Shadows: `--shadow-xs` (`0 1px 2px` at 5% black) on nodes and outline buttons,
+`--shadow-md` on the toolbar and toasts, `--shadow-lg` on popovers and dialogs.
+Dark mode uses the same offsets at higher opacity, and floating surfaces rely
+on their border there.
+
+## Components
+
+### Buttons
+
+| Class | Look | Use |
+| --- | --- | --- |
+| `.btn` | Base: `--control` tall, `--radius`, 13 px, weight 500, 1 px transparent border, 8 px horizontal padding, 6 px gap. | Never alone. |
+| `.btn-ghost` | Transparent. Hover fills `--accent`. Icon in `--muted-foreground`, full `--foreground` on hover. | The default. Top bar and toolbar. |
+| `.btn-outline` | `--input` border, `--popover` fill, `--shadow-xs`. | The one emphasised action in a group, such as Edit in the inspector. |
+| `.btn-primary` | `--primary` fill, white text. | Confirm in a form. At most one per surface. |
+| `.btn-danger` | Ghost with `--error-foreground` text on hover. | Delete. |
+| `.btn-icon` | Square, `--control` by `--control`, no padding. | Icon-only buttons. Always has `aria-label` and `data-tip`. |
+| `.btn-sm` | `--control-sm` tall, `--radius-md`, 12 px. | Inside nodes and rows. |
+
+Pressed toggles (`aria-pressed="true"`) take the `--accent` fill and
+`--foreground` colour. Disabled controls are 50% opaque and ignore the pointer.
+A press scales the button to 0.97. The focus ring is 2 px of `--ring`, drawn
+only for `:focus-visible`.
+
+### Fields
+
+`.field` is `--control` tall with `--radius`, an `--input` border, a `--popover`
+fill, and 13 px text. Focus swaps the border for `--ring` and adds the ring. An
+invalid field (`aria-invalid="true"`) uses `--error` for both. Placeholders are
+`--muted-foreground`. Identifier fields add `.mono`.
+
+### Small parts
+
+- `.badge` is 18 px tall, `--radius-sm`, 11 px, weight 500. Variants
+  `.badge-error`, `.badge-warning`, `.badge-success`, and `.badge-info` use the
+  matching `-surface` fill and `-foreground` text.
+- `.kbd` is 20 px tall, `--radius-sm`, 12 px sans, a 7% foreground fill.
+- `.tooltip` is a `--popover` surface with a border, `--radius-md`,
+  `--shadow-md`, 12 px text, and 4 by 8 px padding. It may end with a `.kbd`.
+  A control asks for one with `data-tip="Undo"` and optionally
+  `data-tip-kbd="Ctrl Z"`.
+- `.popover` is a `--popover` surface with a border, `--radius`, `--shadow-lg`,
+  and 4 px padding. Rows inside are `.menu-row`: 28 px, `--radius-md`, hover
+  `--accent`.
+- `.toast` is a `--popover` surface with a border, `--radius-xl`,
+  `--shadow-md`, 13 px text, and at most one action. Toasts appear at the
+  bottom centre, one at a time, and leave after 6 seconds or on the next one.
+- Icons are Lucide, drawn at 16 px (14 px in `.btn-sm`) with a 2 px stroke in
+  `currentColor`. Get one with `icon('undo-2')` from `src/icons.ts`.
+
+## The canvas
+
+The canvas fills the window below the top bar. Its background is
+`--background` with a dot grid: 1 px dots of `--canvas-dot` every 20 canvas
+units, which pan and zoom with the graph.
+
+### Rule nodes and fact nodes
+
+A rule and a fact must be told apart at a glance and at any zoom.
+
+| | Rule | Fact |
+| --- | --- | --- |
+| Shape | Card, `--radius` (8 px) | Pill, `--radius-full` |
+| Height | 36 px | 26 px |
+| Surface | `--card`, 1 px `--border`, `--shadow-xs` | `--muted`, 1 px `--border`, no shadow |
+| Lead | A 20 px tile, `--radius-sm`, `--accent` fill, with the `square-function` icon | A 14 px icon, no tile: `log-in` for an input, `circle-dot` for a derived fact, `flag` for a requested output |
+| Name | Mono, 12 px, weight 600 | Mono, 12 px, weight 400 |
+| Second text | None | The type, mono, 11 px, `--muted-foreground` |
+| Trailing | Problem badge when it has findings. Edit button (`.btn-icon.btn-sm`, `square-pen`) on hover, focus, and selection, and always on touch | Nothing |
+| Width | Fits the name, 160 to 280 px, then ellipsis | Fits the name and type, 96 to 280 px, then ellipsis |
+
+Fact kinds:
+
+- **Input.** `log-in` icon. Plain pill.
+- **Derived.** `circle-dot` icon. Plain pill.
+- **Requested output.** `flag` icon. `--primary` at 8% (16% in dark mode) as
+  the fill, `--primary` at 32% as the border, and the icon in `--primary`.
+- **No producer.** A dashed `--error` border and the `circle-alert` icon.
+
+Node states:
+
+| State | Look |
+| --- | --- |
+| Hover | Border `--input`. Ports appear. |
+| Selected | Border `--primary` and a 2 px ring of `--primary` at 24%. |
+| Keyboard focus | The focus ring, offset 2 px. |
+| Being moved | `--shadow-md`, cursor `grabbing`. |
+| Valid drop target while a wire is pulled | Border `--primary`, dashed. |
+| Aimed drop target | Border `--primary`, solid, fill `--primary` at 8%. |
+| Refused drop target | Border `--warning`, and a tooltip with the reason. |
+| Out of play while a wire is pulled, or filtered out by Find | 40% opaque. |
+| Has errors | Border `--error`, `.badge-error` with the count. |
+| Has warnings only | `.badge-warning` with the count. |
+| Rule no output needs | Dashed border, name in `--muted-foreground`. |
+| Placeholder for a new item | Dashed `--primary` border, holds the name field. |
+
+### Ports and wires
+
+- A port is an 8 px circle on the middle of a node's left edge (in) or right
+  edge (out), `--background` fill, 1.5 px `--edge` border. Ports show on hover,
+  focus, and selection, and always on touch. The out port of a fact and of a
+  rule is the wire handle. It grows to 12 px and turns `--primary` under the
+  pointer, with cursor `crosshair`. Its hit area is 20 px.
+- A wire is a 1.5 px solid curve in `--edge` from the source's right edge to
+  the target's left edge, a horizontal cubic Bézier with a small arrowhead at
+  the target. Wires have no labels.
+- A wire touching the selected node, or carrying the hovered fact, is
+  `--primary`. The selected wire is `--primary` at 2 px. A wire on a cycle or
+  with a type mismatch is `--error`.
+- The wire being pulled is `--primary`, dashed 4 2, from the port to the
+  pointer.
+
+### Toolbar
+
+The toolbar floats at the left of the canvas, vertically centred: a `--card`
+surface with a border, `--radius-xl`, `--shadow-md`, and 4 px padding. It holds
+the two things that can be dragged onto the canvas, then a divider, then
+Organize.
+
+- The **Rule** tile shows a miniature rule card, and the **Input** tile a
+  miniature fact pill, each over a 10 px label. A tile is 48 px wide, has
+  cursor `grab`, and fills with `--accent` on hover.
+- **Organize** is a `.btn-icon.btn-ghost` with the `workflow` icon and the
+  tooltip "Organize".
+
+Zoom in, zoom out, and Fit sit in a second floating group at the bottom left,
+built the same way.
+
+### Top bar
+
+44 px, `--card`, 1 px bottom border. Left: the package name (14 px, 600) and
+the file names (12 px mono, muted, hidden under 720 px). Right, as ghost icon
+buttons with tooltips: Find, the problems badge, the evaluator dot, Undo, Redo,
+History, Keys. Find opens a field in place. Under 480 px the file names and the
+evaluator dot hide, and nothing wraps to a second row.
+
+### Inspector
+
+A 280 px `--card` panel at the right edge of the canvas with a 1 px left
+border, shown while a rule, fact, or wire is selected. Under 720 px it is a
+sheet at the bottom of the window, at most 50% of the height. It has a header
+(kind icon, name, close button) and short sections separated by 1 px borders.
+Section headings are 11 px, weight 500, `--muted-foreground`.
+
+## Do not
+
+- No continuously running animation: no pulse, shimmer, spinner, or marching
+  dashes.
+- No gradients, glows, or blur.
+- No full sentences as permanent page text. No hint lines.
+- No raw hex colours, pixel radii, or font sizes outside `ui/tokens.css`.
+- No horizontal page scroll at any width down to 320 px. The canvas pans inside
+  its own box. Everything else wraps or collapses. Do not hide overflow to make
+  a layout fit.
+- No em dashes in copy.
