@@ -491,10 +491,27 @@
    has just been placed pops in. Each runs once and ends on the resting look. */
 @keyframes wire-snap { from { stroke: var(--primary); stroke-width: 4; } 60% { stroke: var(--primary); } }
 @keyframes wire-snap-head { from, 60% { fill: var(--primary); stroke: var(--primary); } }
-@keyframes node-land { from { scale: 0.8; opacity: 0; } 60% { scale: 1.05; opacity: 1; } }
+@keyframes node-land { from { opacity: 0; } }
 .graph-wires .wire.fresh .wire-line { animation: wire-snap 600ms var(--ease) 1; }
 .graph-wires .wire.fresh .wire-arrow { animation: wire-snap-head 600ms var(--ease) 1; }
 .node.fresh { animation: node-land 300ms var(--ease) 1; }
 @media (prefers-reduced-motion: reduce) {
   .graph-wires .wire.fresh .wire-line, .graph-wires .wire.fresh .wire-arrow, .node.fresh { animation: none; }
+}
+/* The spark that runs once along a new wire, and the ripple a placed node sends out. The canvas adds each only while
+   motion is allowed and removes it when its animation ends. Both move by transform and opacity alone. */
+@keyframes wire-spark { from { offset-distance: 0%; } 80% { opacity: 1; } to { offset-distance: 100%; opacity: 0; } }
+@keyframes node-ripple { from { scale: 0.6; opacity: 0.8; } to { scale: 1.7; opacity: 0; } }
+.graph-wires .wire-spark { offset-rotate: 0deg; animation: wire-spark 640ms cubic-bezier(0.4, 0, 0.6, 1) 1 both; }
+.graph-wires .wire-spark circle { fill: var(--foreground); }
+.graph-wires .wire-spark .spark-halo { fill: var(--primary); opacity: 0.35; }
+.graph-ripple {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  border: 1.5px solid var(--primary);
+  border-radius: var(--radius-full);
+  pointer-events: none;
+  animation: node-ripple 560ms var(--ease) 1 both;
 }

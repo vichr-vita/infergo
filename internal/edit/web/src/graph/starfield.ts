@@ -19,10 +19,13 @@ export type Layer = { tile: number; count: number; pan: number; zoom: number; ra
 
 /** Far to near. Tiles differ in size so their repeats never line up. */
 export const layers: readonly Layer[] = [
-  { tile: 2048, count: 460, pan: 0.03, zoom: 0.02, radius: [0.45, 0.8], alpha: [0.25, 0.55] },
-  { tile: 2304, count: 190, pan: 0.08, zoom: 0.05, radius: [0.6, 1.05], alpha: [0.4, 0.75] },
-  { tile: 2560, count: 64, pan: 0.16, zoom: 0.1, radius: [0.8, 1.45], alpha: [0.55, 0.95] },
+  { tile: 2048, count: 620, pan: 0.03, zoom: 0.02, radius: [0.45, 0.8], alpha: [0.25, 0.55] },
+  { tile: 2304, count: 240, pan: 0.08, zoom: 0.05, radius: [0.6, 1.05], alpha: [0.4, 0.75] },
+  { tile: 2560, count: 96, pan: 0.16, zoom: 0.1, radius: [0.8, 1.7], alpha: [0.55, 0.95] },
 ];
+
+/** A star at least this large, in CSS pixels, is one of the bright ones and has a halo `haloReach` times its radius. */
+export const haloFrom = 1.2, haloReach = 7;
 
 /** A plain star, or one of the few faintly warm or cool ones. */
 export type Tint = 'plain' | 'warm' | 'cool';
@@ -83,18 +86,37 @@ declare global {
   }
 }
 
+/**
+ * The soft glow around a bright star, drawn once per colour and stamped under
+ * each one, so a redraw rasterises no gradient.
+ */
+function halo(colour: string): HTMLCanvasElement {
+  const sprite = document.createElement('canvas');
+  sprite.width = sprite.height = 64;
+  const context = sprite.getContext('2d');
+  if (!context) throw new Error('The sky needs a 2D canvas context');
+  const glow = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+  glow.addColorStop(0, colour);
+  glow.addColorStop(1, 'transparent');
+  context.globalAlpha = 0.28;
+  context.fillStyle = glow;
+  context.fillRect(0, 0, 64, 64);
+  return sprite;
+}
+
 export class Starfield {
   readonly element = document.createElement('canvas');
   readonly #stars = generateSky();
   #last: { transform: Transform; size: Size } | undefined;
   #colours: Record<Tint, string> | undefined;
+  #halos: Record<Tint, HTMLCanvasElement> | undefined;
 
   constructor() {
     this.element.className = 'graph-sky';
     this.element.setAttribute('aria-hidden', 'true');
     window.infergoSky = { draws: () => draws };
     document.addEventListener('infergo:theme', () => {
-      this.#colours = undefined;
+      this.#colours = this.#halos = undefined;
       this.#draw();
     });
     this.#watchPixelRatio();
@@ -129,6 +151,7 @@ export class Starfield {
     context.clearRect(0, 0, width, height);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     const colours = this.#colours ??= this.#readColours();
+    const halos = this.#halos ??= { plain: halo(colours.plain), warm: halo(colours.warm), cool: halo(colours.cool) };
     this.#stars.forEach((stars, index) => {
       const place = placeLayer(layers[index]!, transform, size);
       for (const star of stars) {
@@ -138,6 +161,10 @@ export class Starfield {
         const top = modulo(star.y * place.scale + place.y, place.period);
         for (let x = left; x < size.width + star.radius; x += place.period) {
           for (let y = top; y < size.height + star.radius; y += place.period) {
+            if (star.radius >= haloFrom) {
+              const reach = star.radius * haloReach;
+              context.drawImage(halos[star.tint], x - reach, y - reach, reach * 2, reach * 2);
+            }
             context.beginPath();
             context.arc(x, y, star.radius, 0, 2 * Math.PI);
             context.fill();

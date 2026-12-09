@@ -114,4 +114,8 @@
   --star: #fff;
   --star-warm: #ffe3c2;
   --star-cool: #c9dcff;
+  /* The two clouds behind the stars, and the glow of a node in hand. */
+  --nebula-cool: oklch(0.3 0.12 264 / 42%);
+  --nebula-warm: oklch(0.3 0.1 318 / 30%);
+  --glow: oklch(0.8 0.08 264 / 28%);
 }

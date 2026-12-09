@@ -8,4 +8,16 @@
 
 /* The stars replace the dot grid: a lattice behind them would read as noise,
    and the stars already move with the pan and zoom. */
+/* Behind the stars, two wide, faint clouds of colour, fixed to the window like a far background. They are the sky
+   element's own CSS background, so no redraw of the stars rasterises them. */
 :root[data-theme="space"] .graph-viewport { background-image: none; }
+:root[data-theme="space"] .graph-sky {
+  background-image:
+    radial-gradient(ellipse 75% 60% at 18% 12%, var(--nebula-cool), transparent 72%),
+    radial-gradient(ellipse 65% 65% at 88% 92%, var(--nebula-warm), transparent 72%);
+}
+
+/* A selected node glows a little, and so does the one in hand. The far zoom keeps its own, thinner ring. */
+:root[data-theme="space"] .node.selected { box-shadow: 0 0 0 2px var(--primary-ring), 0 0 22px -2px var(--primary-border); }
+:root[data-theme="space"] .node.moving { box-shadow: var(--shadow-md), 0 0 26px -4px var(--glow); }
+:root[data-theme="space"] .node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md), 0 0 30px -2px var(--primary-border); }

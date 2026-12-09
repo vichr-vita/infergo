@@ -27,9 +27,9 @@ export const motion = {
   stiffness: 220,
   damping: 13,
   /** A wire pulls its two ends' offsets together with this acceleration per unit of difference, */
-  coupling: 110,
+  coupling: 150,
   /** and feels a difference of at most this much, so a long drag leads its neighbours only a little way. */
-  reach: 160,
+  reach: 190,
   /** Bodies make room for the held one while their boxes are closer than this, */
   margin: 10,
   /** giving way by this share of the overlap each step, */

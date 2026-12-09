@@ -4,7 +4,7 @@
 // stay on their ports, and nothing runs once the graph is at rest. Under
 // prefers-reduced-motion none of it happens.
 const {
-  test, expect, ready, bonusNodes, ruleNode, positions, motion, atRest, centre, drawnWires, toast, transform,
+  test, expect, ready, bonusNodes, node, ruleNode, readWire, positions, motion, atRest, centre, drag, dragTile, emptySpot, drawnWires, toast, transform,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -39,7 +39,7 @@ function expectAttached(wires, k) {
   }
 }
 
-test('a dragged rule tugs the nodes wired to it, saves only its own position, and everything else springs back and comes to rest', async ({ app: page, editor }) => {
+test('a dragged rule tugs the nodes wired to it and nudges aside the one in its way, saves only its own position, and everything else springs back and comes to rest', async ({ app: page, editor }) => {
   await atRest(page);
   const before = await positions(page);
   const idle = (await motion(page)).frames;
@@ -49,10 +49,11 @@ test('a dragged rule tugs the nodes wired to it, saves only its own position, an
   await atRest(page);
   const held = await motion(page);
   expect(held.frames).toBeGreaterThan(idle);
-  // The rule that reads its result, and the fact it reads, have followed it part of the way up.
+  // The rule that reads its result has followed it part of the way up.
   expect(held.offsets['rule:PerformanceBonus'].y).toBeLessThan(-5);
   expect(held.offsets['rule:PerformanceBonus'].y).toBeGreaterThan(-120);
-  expect(held.offsets['fact:roleRateBps'].y).toBeLessThan(-5);
+  // The rule it now hangs over has stepped down out of its way.
+  expect(held.offsets['rule:ExceptionalPerformance'].y).toBeGreaterThan(5);
   // The dragged rule and the result stacked under it are where the pointer put them, with no offset of their own.
   expect(held.offsets['rule:BaseBonus']).toBeUndefined();
   expect(held.offsets['fact:baseBonusCents']).toBeUndefined();
@@ -102,7 +103,7 @@ test('Organize saves the new layout at once, glides every node onto it, and stop
   expectAttached(await drawnWires(page), (await transform(page)).k);
 });
 
-test('under reduced motion a drag moves only the dragged node, Organize jumps, and the canvas never draws a frame of its own', async ({ page, editor }) => {
+test('under reduced motion a drag moves only the dragged node, Organize jumps, nothing sparks or ripples, and the canvas never draws a frame of its own', async ({ page, editor }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(editor.url);
   await ready(page);
@@ -121,5 +122,37 @@ test('under reduced motion a drag moves only the dragged node, Organize jumps, a
   await page.locator('[data-action="organize"]').click();
   await expect(toast(page)).toContainText('Organized');
   expect(await drawn(page)).toEqual(await positions(page));
+
+  await watchEffects(page);
+  await wireAndPlace(page);
+  expect(await page.evaluate(() => window.effects)).toEqual([]);
   expect(await motion(page)).toEqual({ running: false, frames: 0, offsets: {} });
+});
+
+/** Records the class of each one-shot effect as the canvas adds it, since each removes itself within a second. */
+const watchEffects = page => page.evaluate(() => {
+  window.effects = [];
+  new MutationObserver(records => {
+    for (const record of records) for (const added of record.addedNodes) if (added.matches?.('.wire-spark, .graph-ripple')) window.effects.push(added.getAttribute('class'));
+  }).observe(document.querySelector('.graph-scene'), { subtree: true, childList: true });
+});
+
+/** Wires tenureMonths into EmploymentEligible, then drops a new rule on an empty spot and names it. */
+async function wireAndPlace(page) {
+  await node(page, 'fact:tenureMonths').hover();
+  await drag(page, await centre(node(page, 'fact:tenureMonths').locator('[data-port="out"]')), await centre(ruleNode(page, 'EmploymentEligible')));
+  await expect(readWire(page, 'tenureMonths', 'EmploymentEligible')).toHaveCount(1);
+  await dragTile(page, 'rule', await emptySpot(page));
+  await page.keyboard.type('LoyaltyTopUp');
+  await page.keyboard.press('Enter');
+  await expect(ruleNode(page, 'LoyaltyTopUp')).toHaveCount(1);
+  await atRest(page);
+}
+
+test('a new wire carries one spark along it and a placed rule sends out one ripple, and each is gone when it ends', async ({ app: page }) => {
+  await atRest(page);
+  await watchEffects(page);
+  await wireAndPlace(page);
+  await expect.poll(() => page.locator('.wire-spark, .graph-ripple').count()).toBe(0);
+  expect(await page.evaluate(() => window.effects)).toEqual(['wire-spark', 'graph-ripple']);
 });

@@ -124,7 +124,7 @@ const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** One-shot impulses, in canvas units per second, and how far a landing node's shock reaches. */
-const impulse = { snap: 260, shock: 320, shockReach: 320 };
+const impulse = { snap: 340, shock: 380, shockReach: 340 };
 
 /** The first draw: every node starts this share of its distance from the middle further out, at most `spreadMost` units. */
 const arrival = { spread: 0.08, spreadMost: 36 };
@@ -818,11 +818,13 @@ class Canvas {
     this.#wake();
   }
 
-  /** A wire that has just joined two nodes tugs them toward each other, and is lit for a moment. */
+  /** A wire that has just joined two nodes tugs them toward each other, is lit for a moment, and carries a spark from its source to its target. */
   #snap(edge: Edge) {
     this.#freshen(edgeKey(edge));
     const rule = this.#rect(ruleKey(edge.rule)), fact = this.#rect(factKey(edge.fact));
     if (!rule || !fact || !this.#lively()) return;
+    // The wire is drawn by the render this model change is part of; the spark follows it on the next frame.
+    requestAnimationFrame(() => this.#spark(edgeKey(edge)));
     const dx = fact.x + fact.width / 2 - rule.x - rule.width / 2, dy = fact.y + fact.height / 2 - rule.y - rule.height / 2;
     const length = Math.max(1, Math.hypot(dx, dy));
     const velocity = { x: dx / length * impulse.snap, y: dy / length * impulse.snap };
@@ -831,12 +833,38 @@ class Canvas {
     this.#wake();
   }
 
-  /** A node that has just been placed pops in and pushes the nodes around it outward for a moment. */
+  /**
+   * One spark along wire `key`, from its source to its target: a dot that
+   * follows the wire's path once (graph.css) and removes itself. Where the
+   * browser cannot move an element along a path there is no spark.
+   */
+  #spark(key: string) {
+    const d = this.#wires.get(key)?.querySelector('.wire-line')?.getAttribute('d');
+    if (!d || !CSS.supports('offset-path', 'path("M0 0")')) return;
+    const spark = svg('g', { class: 'wire-spark' });
+    spark.append(svg('circle', { class: 'spark-halo', r: 9 }), svg('circle', { r: 3 }));
+    spark.style.setProperty('offset-path', `path("${d}")`);
+    spark.addEventListener('animationend', () => spark.remove());
+    this.#topSvg.append(spark);
+  }
+
+  /** A node that has just been placed pops in, sends one ripple outward, and pushes the nodes around it away for a moment. */
   #land(key: string) {
     this.#freshen(key);
     const rect = this.#rect(key);
     if (!rect || !this.#lively()) return;
     const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    const ripple = h('div', { class: 'graph-ripple', 'aria-hidden': 'true' });
+    const reach = { width: rect.width + 48, height: rect.height + 48 };
+    // `translate`, not `transform`: the ripple's keyframes animate `scale`, which applies after `translate` and before `transform`.
+    ripple.style.cssText = `width:${round(reach.width)}px;height:${round(reach.height)}px;translate:${round(centre.x - reach.width / 2)}px ${round(centre.y - reach.height / 2)}px`;
+    ripple.addEventListener('animationend', () => ripple.remove());
+    this.#nodeLayer.before(ripple);
+    // The pop is added to the node's own transform, which places it and keeps moving it while the pop plays.
+    requestAnimationFrame(() => this.#nodes.get(key)?.animate(
+      [{ transform: 'scale(0.8)' }, { transform: 'scale(1.06)', offset: 0.6 }, { transform: 'scale(1)' }],
+      { duration: 320, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', composite: 'add' },
+    ));
     for (const [other, box] of this.#rects()) {
       if (other === key) continue;
       const dx = box.x + box.width / 2 - centre.x, dy = box.y + box.height / 2 - centre.y;
