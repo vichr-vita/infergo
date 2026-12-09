@@ -54,8 +54,8 @@ with the ruleset and would run a command for anyone who clicks Edit in a clone.
 
 | Part | What it does |
 | --- | --- |
-| Canvas | Fills the window. Every rule and every fact is a node, and wires run from left to right. Drag empty canvas or scroll to pan. Pinch, or Ctrl with the wheel, zooms at the pointer. Zoomed out, rule names stay the same size on screen and fact names hide. Zoomed out further, every node is a plain shape. |
-| Rule node | A card with a function icon, or the count of its problems, and the name in bold. Its Edit button shows on the card's top edge on hover, focus, and selection. |
+| Canvas | Fills the window. Every rule and every fact is a node, and wires run from left to right. Drag empty canvas or scroll to pan. Pinch, or Ctrl with the wheel, zooms at the pointer. Zoomed out, rule names stay the same size on screen. A fact shows its name while you point at it or at a rule wired to it, and its port still pulls wires. Zoomed out further, every node is a plain shape. |
+| Rule node | A card with a function icon and the name in bold. A badge on its top-left corner counts its problems. Its Edit button shows on the card's top edge on hover, focus, and selection. |
 | Fact node | A pill. Its icon tells the kind: an arrow into a box for an input, a dot in a circle for a derived fact, a flag in the accent colour for a requested output. A fact nothing produces has a dashed red border and an alert icon. |
 | Toolbar | At the left: the Rule tile, the Input tile, and Organize. Zoom out, zoom in, and Fit sit at the bottom left. |
 | Top bar | The package and file names, Find, the problems button, the evaluator mark, Undo, Redo, History, and the keys dialog. A crossed-out signal icon shows while the server cannot be reached. |
@@ -104,14 +104,17 @@ Drag a node's body to move it, or press Alt with an arrow key. Dragging near
 the edge of the canvas pans it. Moving a rule also moves the results stacked
 under it that only it produces; drag a result on its own to take it out of the
 stack. Organize in the toolbar lays the whole graph out again, left to right,
-with each rule's results stacked under it, and shows a toast with Undo that
-puts every node back. A rule whose results nothing reads goes one step after
+with each rule's results stacked under it. It keeps the zoom, and the selected
+node, or else the node nearest the middle, stays where it is on screen. Its
+toast has Undo, which puts every node and the view back.
+A rule whose results nothing reads goes one step after
 the facts it reads, unless it produces a requested output: those end the flow
 together at the right.
 
-The page opens on the whole graph when every rule name can be read that way.
-A larger graph opens at its left end. The page remembers where you last
-panned and zoomed for each ruleset and opens there next time.
+The page opens on the whole graph when every name can be read that way. A
+larger graph opens at actual size at its left end, where the flow starts, and
+the minimap shows the rest. Fit shows the whole graph. The page remembers where
+you last panned and zoomed for each ruleset and opens there next time.
 
 Positions are saved in `infergo.layout.json` in the directory you run the
 command from. It holds each node's top-left corner keyed by kind and name, such

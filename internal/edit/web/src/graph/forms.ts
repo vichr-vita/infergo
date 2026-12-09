@@ -1,9 +1,11 @@
 // The canvas's inline forms, one open at a time in the unscaled overlay so
-// they stay readable at any zoom: the placeholder of a new rule, input, or
-// result where it was dropped, the rename field over a node, and the
-// question before a delete that takes more than the node. Enter submits, Esc cancels, leaving the
-// form cancels it, and a problem shows beside the field. index.ts sends the
-// creating operation, so it can remember where the new node goes.
+// they are the same size on screen at any zoom and never change the view: the
+// placeholder of a new rule, input, or result where it was dropped, the
+// rename field over a node, and the question before a delete that takes more
+// than the node, beside it. Enter submits, Esc cancels, leaving the form
+// cancels it, and a problem shows beside the field. index.ts sends the
+// creating operation, so it can remember where the new node goes, and says
+// where each form sits on screen (kept inside the visible canvas).
 import { addRuleOp, factKey, ruleKey, suggestedResult, type Graph } from '../derive';
 import { h } from '../dom';
 import { icon } from '../icons';
@@ -46,24 +48,21 @@ export function placeholderOp(kind: PlaceholderKind, graph: Graph, name: string,
   return { op: { op: 'add_produce', rule: context.rule ?? '', fact: name, type }, key: factKey(name) };
 }
 
-type Open = { element: HTMLElement; at: Point; close(returnFocus: boolean): void };
+/** Where a form goes: the top-left corner, in overlay pixels, of a form of `size`. Called again whenever the view moves. */
+export type Place = (size: { width: number; height: number }) => Point;
+
+type Open = { element: HTMLElement; place: Place; size?: { width: number; height: number }; close(returnFocus: boolean): void };
 
 export class Forms {
   readonly layer: HTMLElement;
   #store: Store;
-  #toScreen: (point: Point) => Point;
   #returnFocus: () => void;
   #open?: Open;
 
-  /**
-   * `toScreen` turns a canvas point into overlay pixels, so a form follows its
-   * spot when the view pans. `returnFocus` puts focus back on the canvas when a
-   * form that had it closes without creating anything.
-   */
-  constructor(layer: HTMLElement, store: Store, toScreen: (point: Point) => Point, returnFocus: () => void) {
+  /** `returnFocus` puts focus back on the canvas when a form that had it closes without creating anything. */
+  constructor(layer: HTMLElement, store: Store, returnFocus: () => void) {
     this.layer = layer;
     this.#store = store;
-    this.#toScreen = toScreen;
     this.#returnFocus = returnFocus;
   }
 
@@ -73,19 +72,20 @@ export class Forms {
     this.#open?.close(returnFocus);
   }
 
-  /** Moves the open form to its spot after the view moved. */
+  /** Moves the open form to its spot after the view moved. Its size is measured once, when it opens. */
   reposition() {
     const open = this.#open;
     if (!open) return;
-    const at = this.#toScreen(open.at);
+    open.size ??= { width: open.element.offsetWidth, height: open.element.offsetHeight };
+    const at = open.place(open.size);
     open.element.style.transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)`;
   }
 
-  #mount(element: HTMLElement, at: Point, focus: HTMLElement, closed?: () => void) {
+  #mount(element: HTMLElement, place: Place, focus: HTMLElement, closed?: () => void) {
     this.close(false);
     let open = true;
     const entry: Open = {
-      element, at,
+      element, place,
       close: returnFocus => {
         if (!open) return;
         open = false;
@@ -115,11 +115,11 @@ export class Forms {
   }
 
   /**
-   * A placeholder node at `at` (canvas units) holding the name field, and the
-   * type field for a fact. `read` is the fact a new rule will read (a wire
-   * dropped on empty canvas); `rule` is the rule a new result belongs to.
+   * A placeholder node at `place` holding the name field, and the type field
+   * for a fact. `read` is the fact a new rule will read (a wire dropped on
+   * empty canvas); `rule` is the rule a new result belongs to.
    */
-  placeholder(kind: PlaceholderKind, at: Point, context: { read?: Fact; rule?: string }, create: Create, closed?: () => void) {
+  placeholder(kind: PlaceholderKind, place: Place, context: { read?: Fact; rule?: string }, create: Create, closed?: () => void) {
     const store = this.#store;
     const id = uniqueId('graph-new');
     const label = kind === 'rule' ? 'New rule name' : kind === 'input' ? 'New input name' : `New result of ${context.rule}`;
@@ -180,11 +180,11 @@ export class Forms {
       if (refusal) { show(refusal); name.focus(); return; }
       if (this.#open?.element === form) this.close(false);
     });
-    this.#mount(form, at, name, closed);
+    this.#mount(form, place, name, closed);
   }
 
-  /** The rename field over a node whose top-left is `at`, at least `width` screen pixels wide. Enter applies rename_rule or rename_fact. */
-  rename(kind: 'rule' | 'fact', current: string, at: Point, width: number, renamed: (name: string) => void) {
+  /** The rename field over a node, at `place`, at least `width` screen pixels wide. Enter applies rename_rule or rename_fact. */
+  rename(kind: 'rule' | 'fact', current: string, place: Place, width: number, renamed: (name: string) => void) {
     const store = this.#store;
     const id = uniqueId('graph-rename');
     const input = h('input', {
@@ -216,14 +216,14 @@ export class Forms {
       show(outcome.kind === 'refused' ? outcome.refusal.message : outcome.error);
       input.focus({ preventScroll: true });
     });
-    this.#mount(form, at, input);
+    this.#mount(form, place, input);
   }
 
   /**
-   * Asks `question` before sending the delete `op`, in a popover below the
-   * node at `at`. It is the inspector's inlineConfirm, so focus starts on Keep.
+   * Asks `question` before sending the delete `op`, in a popover at `place`,
+   * beside the node. It is the inspector's inlineConfirm, so focus starts on Keep.
    */
-  confirmDelete(question: string, op: Op, at: Point, announce: (text: string) => void, deleted: () => void) {
+  confirmDelete(question: string, op: Op, place: Place, announce: (text: string) => void, deleted: () => void) {
     const popover = h('div', { class: 'popover graph-confirm', role: 'alertdialog', 'aria-label': question });
     const confirm = inlineConfirm({
       question,
@@ -238,6 +238,6 @@ export class Forms {
       closed: how => { this.close(); if (how === 'applied') deleted(); },
     });
     popover.append(confirm.element);
-    this.#mount(popover, at, confirm.keep);
+    this.#mount(popover, place, confirm.keep);
   }
 }

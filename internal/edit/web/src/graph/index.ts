@@ -29,15 +29,15 @@ import type { Region, Shell } from '../region';
 import { matchesQuery, validTargets, type State, type Store } from '../store';
 import { applyAndSettle } from '../widgets/actions';
 import { matchCount, orderMatches, stepMatch } from './find';
-import { Forms, type PlaceholderKind } from './forms';
+import { Forms, type Place, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
-import { neighbour, stepTarget, type Direction } from './keys';
+import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, boundsOf, dockedResults, freeSpot, metrics, nameLines, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, wirePath,
+  arrowPath, boundsOf, dockedResults, freeSpot, isLong, metrics, nameLines, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, trunks, wireEnds, wirePath,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { Parts, round, setAttributes, svg } from './paint';
-import { revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
+import { besideBox, clampBox, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 
 declare global {
   interface Window {
@@ -95,11 +95,11 @@ function canvasMeasure(): Measure {
   };
 }
 
-/** A wire longer than this, in canvas units across, spans more than about two steps and draws faint at rest. */
-const longWire = 480;
+/** How long a hovered node's names and wires stay shown after the pointer leaves it for empty canvas, so crossing a gap between a rule and its facts never flickers. */
+const hoverLinger = 250;
 
-/** The zoom a naming form opens at when the canvas is zoomed out further: Actual size. */
-const formZoom = 1;
+/** Room kept under a naming form, inside the visible canvas, for the problem line it may show. */
+const formProblemRoom = 32;
 
 /** Where the last pan and zoom of a ruleset are remembered in localStorage. */
 const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${state.model.files.map(file => file.path).join(',')}`;
@@ -187,7 +187,7 @@ function factLabel(info: FactInfo, counts?: { errors: number; warnings: number }
   return `${info.name}, ${info.type}, ${info.requested ? 'requested output, ' : ''}${origin}. Read by ${plural(info.readers.length, 'rule')}.${problems ? ` ${problems}.` : ''}`;
 }
 
-/** A fact's tooltip: its type and what kind of fact it is, which the pill shows only as an icon; also its name when `named`, while names are hidden. */
+/** A fact's tooltip: its type and what kind of fact it is, which the pill shows only as an icon; also its name when `named`, in the shapes tier where no name shows. */
 function factTip(info: FactInfo, missing: boolean, named: boolean): string {
   const kind = missing ? 'no producer' : info.input ? 'input' : info.requested ? 'requested output' : 'derived';
   return `${named ? `${info.name} · ` : ''}${info.type} · ${kind}`;
@@ -197,6 +197,9 @@ const keyName = (key: string) => key.slice(key.indexOf(':') + 1);
 
 /** A toolbar tile being dragged: a click past no threshold, else a ghost that follows the pointer. */
 type TileDrag = { kind: 'rule' | 'input'; pointerId: number; start: Point; last: Point; moved: boolean; ghost?: HTMLElement; button: HTMLElement };
+
+/** Where a naming form sits: its top-left at canvas point `at` on screen, moved back by `offset` screen pixels. */
+type Anchor = { at: Point; offset: Point };
 
 class Canvas {
   #root: HTMLElement;
@@ -250,7 +253,23 @@ class Canvas {
   /** The node with the one tab stop (roving focus). */
   #current?: string;
   #hovered?: string;
+  /** Clears `#hovered` a moment after the pointer left every node. */
+  #hoverTimer?: ReturnType<typeof setTimeout>;
+  /** The rule whose facts stay named while the pointer moves on to one of them. */
+  #hoverRule?: string;
   #focused?: string;
+  /** The fact under a wire pulled from a rule's port. */
+  #pullOver?: string;
+  /** Fact keys whose name plate shows in the overview tier, those whose plate sits after their out port, and the rules whose wiring shows: see #namedFacts. */
+  #named = new Set<string>();
+  #after = new Set<string>();
+  #showing = new Set<string>();
+  /** Results docked under or over their rule, from the last full wire drawing. */
+  #docked = new Set<string>();
+  /** The node focus was on and what it was wired to, kept while a model change may delete it. */
+  #leaving?: { key: string; rect: Rect; wired: string[] };
+  /** Unique ids for the clip paths of long wires. */
+  #clipIds = 0;
   /** A node to focus and select once a model that has it is drawn. */
   #focusWhenDrawn?: string;
   /** The current Find match, marked with data-find-current. */
@@ -278,7 +297,7 @@ class Canvas {
     this.#view = new View(this.#viewport, transform => this.#applyTransform(transform), fitted => {
       this.#zoom.querySelector('[data-action="fit"]')?.setAttribute('aria-pressed', String(fitted));
     });
-    this.#forms = new Forms(this.#overlay, store, point => this.#toScreen(point), () => this.#focusCurrent());
+    this.#forms = new Forms(this.#overlay, store, () => this.#focusCurrent());
     this.#listen();
     store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight], () => this.#render());
     store.watch(s => [s.query, s.graph], () => this.#syncFind(), { immediate: false });
@@ -363,8 +382,9 @@ class Canvas {
 
   /**
    * The zoom tier: `.overview` or `.far` on the viewport, and in overview the
-   * one custom property, --zoom, that keeps rule labels at screen size. Tips
-   * name the node while names are hidden, so a tier change redraws nodes.
+   * one custom property, --zoom, that keeps labels, plates, and ports at
+   * screen size. Tips name the node in the shapes tier, where no name shows,
+   * so a tier change redraws nodes.
    */
   #drawTier(k: number) {
     const tier = tierOf(k);
@@ -516,8 +536,13 @@ class Canvas {
     });
   }
 
-  /** Moves nodes to `target` positions in one 200 ms transition (none under reduced motion), then calls `done`. A newer call cancels this one before `done`. */
-  #animateTo(target: ReadonlyMap<string, Point>, done?: () => void) {
+  /**
+   * Moves nodes to `target` positions in one 200 ms transition (none under
+   * reduced motion), then calls `done`. `frame` runs after each step with the
+   * eased progress, from 0 to 1, so the view can move in step. A newer call
+   * cancels this one before `done`.
+   */
+  #animateTo(target: ReadonlyMap<string, Point>, done?: () => void, frame?: (ease: number) => void) {
     if (this.#animation !== undefined) cancelAnimationFrame(this.#animation);
     const from = new Map(this.#positions);
     const finish = () => {
@@ -525,6 +550,7 @@ class Canvas {
       for (const [key, at] of target) if (this.#positions.has(key)) this.#positions.set(key, at);
       this.#drawPositions();
       this.#view.setBounds(this.#bounds());
+      frame?.(1);
       done?.();
     };
     if (reducedMotion()) { finish(); return; }
@@ -539,26 +565,42 @@ class Canvas {
         this.#positions.set(key, { x: was.x + (to.x - was.x) * ease, y: was.y + (to.y - was.y) * ease });
       }
       this.#drawPositions();
+      frame?.(ease);
       if (t < 1) this.#animation = requestAnimationFrame(step);
       else finish();
     };
     this.#animation = requestAnimationFrame(step);
   }
 
+  /**
+   * Lays everything out again at the same zoom. The selected node, else the
+   * node nearest the middle of the view, stays where it is on screen while
+   * the others move around it; with no node in view, the first view follows.
+   * Its Undo puts back the positions and the view from before.
+   */
   #organize() {
     const state = this.#store.state;
     const before = new Map(this.#positions);
+    const viewBefore = this.#view.transform;
     const after = this.#organized(state.graph);
+    const { rule, fact } = state.selection;
+    const keeper = placeKeeper(this.#rects(), viewBefore, this.#uncovered(), rule ? ruleKey(rule) : fact ? factKey(fact) : undefined);
+    const from = keeper && before.get(keeper);
     // Saved once, when the final positions are on screen.
     this.#animateTo(after, () => {
       this.#save();
-      this.#view.open([...this.#rects().values()], true);
-    });
+      if (!from) this.#view.open([...this.#rects().values()], true);
+    }, from ? () => this.#view.set(keepPlace(viewBefore, from, this.#positions.get(keeper!) ?? from)) : undefined);
     this.#store.notify({
       kind: 'info', message: 'Organized',
       action: {
         label: 'Undo',
-        run: () => this.#animateTo(before, () => { this.#save(); this.#view.open([...this.#rects().values()], true); }),
+        run: () => {
+          const viewNow = this.#view.transform;
+          const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+          this.#animateTo(before, () => this.#save(), ease =>
+            this.#view.set({ x: mix(viewNow.x, viewBefore.x, ease), y: mix(viewNow.y, viewBefore.y, ease), k: mix(viewNow.k, viewBefore.k, ease) }));
+        },
       },
     });
   }
@@ -586,6 +628,11 @@ class Canvas {
   #render() {
     if (!this.#ready) return;
     const state = this.#store.state;
+    if (state.graph !== this.#graph) {
+      // Measured before the new sizes replace the old: the focused node may be one the new model deletes.
+      const current = this.#current, rect = current ? this.#rect(current) : undefined;
+      this.#leaving = current && rect && this.#graph ? { key: current, rect, wired: wiredTo(this.#graph, current) } : undefined;
+    }
     this.#measureAll(state);
     if (state.graph !== this.#graph) this.#settle(state.graph);
     const focusedInside = this.#nodeLayer.contains(document.activeElement);
@@ -620,17 +667,95 @@ class Canvas {
     else this.#view.open([...this.#rects().values()]);
   }
 
-  // The roving focus must name a node that still exists.
+  // The roving focus must name a node that still exists. When the node it
+  // named was deleted: the selected node, else its nearest neighbour along a
+  // wire that is left, else the nearest node.
   #settleCurrent(state: State) {
     if (this.#current && this.#positions.has(this.#current)) return;
     const { rule, fact } = state.selection;
     const selected = rule ? ruleKey(rule) : fact ? factKey(fact) : undefined;
-    this.#current = selected && this.#positions.has(selected) ? selected : nodeKeys(state.graph)[0];
+    const leaving = this.#leaving?.key === this.#current ? this.#leaving : undefined;
+    this.#current = selected && this.#positions.has(selected) ? selected
+      : leaving ? nearestRemaining(leaving.rect, leaving.wired, this.#rects()) ?? nodeKeys(state.graph)[0]
+      : nodeKeys(state.graph)[0];
   }
 
   /** The node whose wires are lit: hovered, else focused, else the fact lit elsewhere. */
   #litKey(state: State): string | undefined {
     return this.#hovered ?? this.#focused ?? (state.highlight ? factKey(state.highlight) : undefined);
+  }
+
+  /**
+   * What the overview tier names: the facts whose plate shows (a fact
+   * hovered, focused, selected, held, under a pulled wire, or matching Find,
+   * and the facts a hovered, focused, or selected rule reads and produces),
+   * and those rules, which paint above the plates. A plate ends at the fact's
+   * out port, over the pill, except for a result of such a rule, or a docked
+   * result, which starts just after it: each extends away from the rule. The
+   * rule hovered last keeps its facts named, on the same sides, while the
+   * pointer moves on to one of them. While a wire is pulled only the fact it
+   * carries and the fact under it are named, so the targets stay clear.
+   */
+  #namedFacts(state: State): { named: Set<string>; after: Set<string>; showing: Set<string> } {
+    const named = new Set<string>(), showing = new Set<string>(), reads = new Set<string>(), results = new Set<string>();
+    const show = (key: string | undefined, withWired: boolean) => {
+      if (!key) return;
+      if (key.startsWith('fact:')) { named.add(key); return; }
+      if (!withWired) return;
+      const rule = state.graph.rules.get(keyName(key));
+      if (!rule) return;
+      showing.add(key);
+      for (const fact of rule.reads) { named.add(factKey(fact.name)); reads.add(factKey(fact.name)); }
+      for (const fact of rule.produces) { named.add(factKey(fact.name)); results.add(factKey(fact.name)); }
+    };
+    const pulling = !!state.held || !!this.#pull?.moved;
+    show(this.#hovered, !pulling);
+    show(this.#hoverRule, !pulling);
+    show(this.#focused, !pulling);
+    const { rule, fact } = state.selection;
+    show(rule ? ruleKey(rule) : fact ? factKey(fact) : undefined, !pulling);
+    show(heldKey(state), false);
+    show(this.#pullOver, false);
+    show(this.#findCurrent, false);
+    if (state.query) for (const info of state.graph.facts.values()) if (matchesQuery(state, info.name)) named.add(factKey(info.name));
+    const after = new Set([...named].filter(key => !reads.has(key) && (results.has(key) || this.#docked.has(key))));
+    return { named, after, showing };
+  }
+
+  /** Puts `named` on the facts and `showing` on the rules #namedFacts returns, touching only the nodes that change. */
+  #drawNames(state: State) {
+    const { named, after, showing } = this.#namedFacts(state);
+    const toggle = (before: Set<string>, after: Set<string>, name: string) => {
+      for (const key of before) if (!after.has(key)) this.#nodes.get(key)?.classList.remove(name);
+      for (const key of after) if (!before.has(key)) this.#nodes.get(key)?.classList.add(name);
+    };
+    toggle(this.#named, named, 'named');
+    toggle(this.#after, after, 'plate-after');
+    toggle(this.#showing, showing, 'showing');
+    this.#named = named;
+    this.#after = after;
+    this.#showing = showing;
+  }
+
+  /** The pointer is over node `key`, or over no node. Leaving every node lingers a moment before it counts. */
+  #hover(key: string | undefined) {
+    clearTimeout(this.#hoverTimer);
+    if (!key && this.#hovered) {
+      this.#hoverTimer = setTimeout(() => this.#setHovered(undefined), hoverLinger);
+      return;
+    }
+    this.#setHovered(key);
+  }
+
+  #setHovered(key: string | undefined) {
+    if (key === this.#hovered) return;
+    this.#hovered = key;
+    // The rule's facts stay named while the pointer moves on to one of them, and only then.
+    if (key?.startsWith('rule:')) this.#hoverRule = key;
+    else if (!key || !this.#hoverRule || !wiredTo(this.#store.state.graph, this.#hoverRule).includes(key)) this.#hoverRule = undefined;
+    const state = this.#store.state;
+    this.#drawWireStates(state);
+    this.#drawNames(state);
   }
 
   #drawNodes(state: State) {
@@ -654,9 +779,10 @@ class Canvas {
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         findings.pruned.has(rule.id) && 'pruned',
         this.#isMoving(key) && 'moving',
+        this.#showing.has(key) && 'showing',
       ].filter(Boolean).join(' ');
-      // While names are scaled down or hidden, the tooltip names the rule.
-      const named = this.#tier !== 'detail';
+      // While names are hidden, the tooltip names the rule.
+      const named = this.#tier === 'shapes';
       setAttributes(element, {
         'data-node': key, 'data-rule': rule.id, 'data-drop-rule': rule.id, role: 'group', 'aria-roledescription': 'rule',
         'aria-label': ruleLabel(graph, rule.id, counts),
@@ -687,27 +813,32 @@ class Canvas {
         lit && 'lit',
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         this.#isMoving(key) && 'moving',
+        this.#named.has(key) && 'named',
+        this.#after.has(key) && 'plate-after',
       ].filter(Boolean).join(' ');
       setAttributes(element, {
         'data-node': key, 'data-fact': info.name, 'data-kind': kind, role: 'group', 'aria-roledescription': 'fact',
-        'aria-label': factLabel(info, counts), 'data-tip': factTip(info, missing, this.#tier !== 'detail'), 'aria-keyshortcuts': 'W F2 Delete',
+        'aria-label': factLabel(info, counts), 'data-tip': factTip(info, missing, this.#tier === 'shapes'), 'aria-keyshortcuts': 'W F2 Delete',
         'aria-current': selection.fact === info.name ? 'true' : undefined,
       });
       setText(element.querySelector('.node-name')!, info.name);
+      setText(element.querySelector('.node-label')!, info.name);
       this.#drawBadge(element, counts);
       this.#place(element, key);
     }
     this.#nodes.end();
+    this.#drawNames(state);
   }
 
-  // A rule card: the icon tile (which shows the problem count instead of the
-  // icon when there is one), the name, the overview label, the Edit button
-  // on the card's top edge near its right end, and the ports.
+  // A rule card: the icon tile, the name, the overview label, the problem
+  // count as a badge on the top-left corner, the Edit button on the top edge
+  // near the right end, and the ports.
   #buildRule(node: HTMLDivElement) {
     const edit = h('button', { type: 'button', class: 'btn btn-outline btn-icon btn-sm node-edit', 'data-action': 'edit', 'data-tip': 'Edit', 'data-tip-side': 'above', tabindex: -1 }, icon('square-pen'));
     node.replaceChildren(
-      h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14), h('span', { class: 'node-count' })),
+      h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14)),
       h('span', { class: 'node-name' }),
+      h('span', { class: 'badge node-count', hidden: true, 'aria-hidden': 'true' }),
       h('span', { class: 'node-label', 'aria-hidden': 'true' }),
       edit,
       h('span', { class: 'port port-in', 'data-port': 'in', 'aria-hidden': 'true' }),
@@ -722,17 +853,20 @@ class Canvas {
     node.replaceChildren(
       h('span', { class: 'node-icon', 'aria-hidden': 'true' }, icon(glyph, 14)),
       h('span', { class: 'node-name' }),
+      h('span', { class: 'node-label', 'aria-hidden': 'true' }),
       h('span', { class: 'badge node-badge', hidden: true, 'aria-hidden': 'true' }),
       ...ports,
     );
   }
 
-  /** A rule's problem count, in its icon tile. */
+  /** A rule's problem count, a badge on the card's top-left corner that takes no width. */
   #drawCount(element: HTMLElement, counts: { errors: number; warnings: number } | undefined) {
-    const tile = element.querySelector<HTMLElement>('.node-tile')!;
+    const badge = element.querySelector<HTMLElement>('.node-count')!;
     const total = counts ? counts.errors + counts.warnings : 0;
-    tile.className = `node-tile${total ? ` has-count ${counts?.errors ? 'badge-error' : 'badge-warning'}` : ''}`;
-    setText(tile.querySelector('.node-count')!, total ? String(total) : '');
+    badge.hidden = !total;
+    const className = `badge node-count ${counts?.errors ? 'badge-error' : 'badge-warning'}`;
+    if (badge.className !== className) badge.className = className;
+    setText(badge, total ? String(total) : '');
   }
 
   /** The overview label: the name in at most two lines, broken at a camel-case hump, each line on its own plate. */
@@ -740,7 +874,7 @@ class Canvas {
     if (label.dataset.name === name) return;
     label.dataset.name = name;
     const lines = nameLines(name);
-    label.replaceChildren(h('span', { class: 'node-label-text' }, lines[0], ...(lines[1] ? [h('wbr'), lines[1]] : [])));
+    label.replaceChildren(h('span', { class: 'node-label-text' }, lines[1] ? `${lines[0]}\u200b${lines[1]}` : lines[0]));
   }
 
   #drawBadge(element: HTMLElement, counts: { errors: number; warnings: number } | undefined) {
@@ -771,8 +905,61 @@ class Canvas {
     this.#drawMinimap(state);
   }
 
+  /**
+   * Every wire's path, then its state. A forward wire bends around the nodes
+   * and the elbow trunks it does not connect when it can do so cleanly. A long
+   * wire also draws a copy clipped to discs around its two ends, which is all
+   * that shows at full strength while it rests.
+   */
   #drawWires(state: State) {
-    const { selection, held, graph } = state;
+    const { graph } = state;
+    const rects = this.#rects();
+    const trunkOf = trunks(graph, rects);
+    // The unit a node belongs to: a docked result belongs to its rule, whose trunk is the wire's own.
+    const unitOf = new Map<string, string>();
+    for (const rule of graph.rules.keys()) for (const result of dockedResults(graph, rule, rects)) unitOf.set(result, ruleKey(rule));
+    this.#docked = new Set(unitOf.keys());
+    this.#wires.begin();
+    for (const edge of graph.edges) {
+      const key = edgeKey(edge);
+      const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
+      const [from, to] = edge.kind === 'produce' ? [rule, fact] : [fact, rule];
+      const source = rects.get(from), target = rects.get(to);
+      if (!source || !target) continue;
+      const group = this.#wires.part(key, '', g => {
+        const id = `wire-ends-${++this.#clipIds}`;
+        g.replaceChildren(
+          svg('path', { class: 'wire-hit' }), svg('path', { class: 'wire-line' }),
+          svg('clipPath', { id, clipPathUnits: 'userSpaceOnUse' }, undefined),
+          svg('path', { class: 'wire-ends', 'clip-path': `url(#${id})` }), svg('path', { class: 'wire-arrow' }));
+        g.children[2]!.append(svg('circle'), svg('circle'));
+      });
+      const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
+      const obstacles = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
+      for (const [unit, trunk] of trunkOf) if (!own.has(unit)) obstacles.push(trunk);
+      const d = wirePath(source, target, edge.kind === 'produce', obstacles);
+      const [hit, line, clip, ends, head] = group.children;
+      setAttributes(hit!, { d });
+      setAttributes(line!, { d });
+      setAttributes(head!, { d: arrowPath(target) });
+      const long = isLong(source, target);
+      group.classList.toggle('long', long);
+      setAttributes(ends!, { d: long ? d : false });
+      if (long) {
+        const { start, tip, radius } = wireEnds(d, target);
+        const [first, last] = clip!.children;
+        setAttributes(first!, { cx: round(start.x), cy: round(start.y), r: radius });
+        setAttributes(last!, { cx: round(tip.x), cy: round(tip.y), r: radius });
+      }
+      setAttributes(group, { 'data-edge': key });
+    }
+    this.#wires.end();
+    this.#drawWireStates(state);
+  }
+
+  /** Each wire's state classes only: lit, selected, dimmed, in error. Hover and focus changes redraw just these. */
+  #drawWireStates(state: State) {
+    const { selection, held } = state;
     const lit = this.#litKey(state);
     const selectedKey = selection.rule ? ruleKey(selection.rule) : selection.fact ? factKey(selection.fact) : undefined;
     const selectedEdge = selection.edge ? edgeKey(selection.edge) : undefined;
@@ -784,37 +971,24 @@ class Canvas {
         cycle.add(edgeKey({ kind: 'read', rule: wire.to, fact: wire.fact }));
       }
     }
-    const rects = this.#rects();
-    this.#wires.begin();
-    for (const edge of graph.edges) {
+    for (const edge of state.graph.edges) {
       const key = edgeKey(edge);
+      const group = this.#wires.get(key);
+      if (!group) continue;
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
-      const [from, to] = edge.kind === 'produce' ? [rule, fact] : [fact, rule];
-      const source = rects.get(from), target = rects.get(to);
-      if (!source || !target) continue;
-      const group = this.#wires.part(key, '', g => g.replaceChildren(
-        svg('path', { class: 'wire-hit' }), svg('path', { class: 'wire-line' }), svg('path', { class: 'wire-arrow' })));
-      // A forward wire bends around the nodes it does not connect.
-      const obstacles = [...rects].flatMap(([node, rect]) => node === from || node === to ? [] : [rect]);
-      const d = wirePath(source, target, edge.kind === 'produce', obstacles);
-      const [hit, line, head] = group.children;
-      setAttributes(hit!, { d });
-      setAttributes(line!, { d });
-      setAttributes(head!, { d: arrowPath(target) });
-      const touches = (node?: string) => !!node && (node === from || node === to);
-      const dim = held ? !cycle.has(key) && !(heldKey(state) === from) : !!state.query && !matchesQuery(state, edge.rule) && !matchesQuery(state, edge.fact);
-      group.setAttribute('class', ['wire',
+      const touches = (node?: string) => !!node && (node === rule || node === fact);
+      const dim = held ? !cycle.has(key) && heldKey(state) !== (edge.kind === 'produce' ? rule : fact) : !!state.query && !matchesQuery(state, edge.rule) && !matchesQuery(state, edge.fact);
+      const className = ['wire',
+        group.classList.contains('long') && 'long',
         this.#findings.errorEdges.has(key) && 'error',
         cycle.has(key) && 'cycle',
         selectedEdge === key && 'selected',
         touches(selectedKey) && 'near',
         touches(lit) && 'lit',
         dim && 'dim',
-        Math.abs(target.x - (source.x + source.width)) > longWire && 'long',
-      ].filter(Boolean).join(' '));
-      setAttributes(group, { 'data-edge': key });
+      ].filter(Boolean).join(' ');
+      if (group.getAttribute('class') !== className) group.setAttribute('class', className);
     }
-    this.#wires.end();
   }
 
   // The wire being pulled: from the held fact's out port to the aimed rule, or
@@ -972,23 +1146,21 @@ class Canvas {
       store.select(edge ? { edge } : {});
     });
 
-    // Wires of the hovered or focused node light up.
-    nodes.addEventListener('pointerover', event => {
-      const key = (event.target as Element).closest<HTMLElement>('[data-node]')?.dataset.node;
-      if (key !== this.#hovered) { this.#hovered = key; this.#drawWires(store.state); }
-    });
-    nodes.addEventListener('pointerleave', () => { if (this.#hovered) { this.#hovered = undefined; this.#drawWires(store.state); } });
+    // Wires of the hovered or focused node light up, and in the overview tier the facts it is wired to show their names.
+    nodes.addEventListener('pointerover', event => this.#hover((event.target as Element).closest<HTMLElement>('[data-node]')?.dataset.node));
+    nodes.addEventListener('pointerleave', () => this.#hover(undefined));
     nodes.addEventListener('focusin', event => {
       const key = (event.target as HTMLElement).dataset?.node;
       if (!key) return;
       this.#current = key;
       this.#focused = key;
       this.#syncTabStops();
-      this.#drawWires(store.state);
+      this.#drawWireStates(store.state);
+      this.#drawNames(store.state);
     });
     nodes.addEventListener('focusout', () => {
       this.#focused = undefined;
-      queueMicrotask(() => this.#drawWires(store.state));
+      queueMicrotask(() => { this.#drawWireStates(store.state); this.#drawNames(store.state); });
     });
 
     // A fact pulled out of its port and released on empty canvas starts a rule that reads it.
@@ -997,7 +1169,8 @@ class Canvas {
       if (detail.zone !== 'canvas' || this.#overChrome(detail.clientX, detail.clientY)) return;
       const info = store.state.graph.facts.get(detail.fact);
       const at = this.#view.toGraph({ x: detail.clientX, y: detail.clientY });
-      this.#openPlaceholder('rule', { x: at.x, y: at.y - grab.rule.y }, info ? { read: { name: info.name, type: info.type } } : {});
+      this.#openPlaceholder('rule', { x: at.x, y: at.y - grab.rule.y }, info ? { read: { name: info.name, type: info.type } } : {},
+        { at, offset: { x: 0, y: grab.rule.y } });
     });
 
     // While a fact is pulled: the pending wire follows the pointer, and a drag
@@ -1101,12 +1274,13 @@ class Canvas {
     const pull = this.#pull;
     if (pull && event.pointerId === pull.pointerId) {
       if (!pull.moved && Math.hypot(client.x - pull.start.x, client.y - pull.start.y) < moveThreshold) return;
-      pull.moved = true;
+      if (!pull.moved) { pull.moved = true; this.#drawNames(this.#store.state); }
       event.preventDefault();
       pull.last = client;
       pull.point = this.#view.toGraph(client);
       this.#viewport.classList.add('pulling');
       this.#drawPending(this.#store.state);
+      this.#aimPull(client);
       this.#view.edgePan(() => this.#pull?.last, () => {
         if (this.#pull) this.#pull.point = this.#view.toGraph(this.#pull.last);
         this.#drawPending(this.#store.state);
@@ -1156,6 +1330,7 @@ class Canvas {
       this.#pull = undefined;
       this.#viewport.classList.remove('pulling');
       this.#drawPending(this.#store.state);
+      this.#aimPull(undefined);
       if (pull.moved) this.#releasePull(pull.rule, { x: event.clientX, y: event.clientY });
       return;
     }
@@ -1163,14 +1338,28 @@ class Canvas {
     if (tile && event.pointerId === tile.pointerId) {
       this.#tile = undefined;
       tile.ghost?.remove();
-      document.documentElement.classList.remove('graph-dragging');
+      document.documentElement.classList.remove('graph-dragging', 'graph-no-drop');
       if (!tile.moved) { this.#createAtCentre(tile.kind); return; }
       const client = { x: event.clientX, y: event.clientY };
-      if (this.#overChrome(client.x, client.y) && !document.elementFromPoint(client.x, client.y)?.closest('[data-node]')) return;
+      if (!this.#canDropTile(client)) return;
       const at = this.#view.toGraph(client);
       const offset = tile.kind === 'rule' ? grab.rule : grab.fact;
-      this.#openPlaceholder(tile.kind, { x: at.x - offset.x, y: at.y - offset.y }, {});
+      // The node goes where the ghost was, its grab point under the pointer; the form opens over the ghost's spot.
+      this.#openPlaceholder(tile.kind, { x: at.x - offset.x, y: at.y - offset.y }, {}, { at, offset });
     }
+  }
+
+  /** Whether a toolbar tile released at `client` lands on the canvas: not over a floating control or outside it. */
+  #canDropTile(client: Point): boolean {
+    return !this.#overChrome(client.x, client.y) || !!document.elementFromPoint(client.x, client.y)?.closest('[data-node]');
+  }
+
+  /** Names the fact under a wire pulled from a rule's port; with no point, the pull is over and the usual names return. */
+  #aimPull(client: Point | undefined) {
+    const over = client ? document.elementFromPoint(client.x, client.y)?.closest<HTMLElement>('.node-fact')?.dataset.node : undefined;
+    if (client && over === this.#pullOver) return;
+    this.#pullOver = over;
+    this.#drawNames(this.#store.state);
   }
 
   // A rule's wire released: on empty canvas it becomes a new result there; on
@@ -1209,11 +1398,12 @@ class Canvas {
       this.#pull = undefined;
       this.#viewport.classList.remove('pulling');
       this.#drawPending(this.#store.state);
+      this.#aimPull(undefined);
     }
     if (this.#tile) {
       this.#tile.ghost?.remove();
       this.#tile = undefined;
-      document.documentElement.classList.remove('graph-dragging');
+      document.documentElement.classList.remove('graph-dragging', 'graph-no-drop');
     }
   }
 
@@ -1234,23 +1424,27 @@ class Canvas {
     this.#tile = { kind, pointerId: event.pointerId, start: client, last: client, moved: false, button };
   }
 
-  /** The ghost under the pointer while a tile is dragged: the node it will become, at canvas zoom. */
+  /**
+   * The ghost under the pointer while a tile is dragged: the naming form it
+   * opens on release, the same size on screen at any zoom, with the kind's
+   * icon in the card or pill shape and the name field's placeholder.
+   */
   #ghost(kind: 'rule' | 'input'): HTMLElement {
-    if (kind === 'rule') {
-      return h('div', { class: 'node node-rule graph-ghost', 'aria-hidden': 'true' },
-        h('span', { class: 'node-tile' }, icon('square-function', 14)), h('span', { class: 'node-name' }, 'NewRule'));
-    }
-    return h('div', { class: 'node node-fact kind-input graph-ghost', 'aria-hidden': 'true' },
-      h('span', { class: 'node-icon' }, icon('log-in', 14)), h('span', { class: 'node-name' }, 'newInput'));
+    const [shape, lead, name] = kind === 'rule'
+      ? ['rule', h('span', { class: 'node-tile' }, icon('square-function', 14)), 'RuleName']
+      : ['fact', h('span', { class: 'node-icon' }, icon('log-in', 14)), 'factName'];
+    return h('div', { class: `placeholder placeholder-${shape} graph-ghost`, 'aria-hidden': 'true' }, lead, h('span', { class: 'graph-ghost-name' }, name));
   }
 
+  /** Puts the ghost under the pointer, held at the grab point, and shows whether a release there would drop. */
   #moveGhost(tile: TileDrag) {
     if (!tile.ghost) return;
     const local = this.#view.local(tile.last);
-    const k = this.#view.transform.k;
     const offset = tile.kind === 'rule' ? grab.rule : grab.fact;
-    tile.ghost.style.transform = `translate(${Math.round(local.x - offset.x * k)}px, ${Math.round(local.y - offset.y * k)}px) scale(${round(k * 1000) / 1000})`;
-    tile.ghost.classList.toggle('outside', this.#overChrome(tile.last.x, tile.last.y) && !document.elementFromPoint(tile.last.x, tile.last.y)?.closest('[data-node]'));
+    tile.ghost.style.transform = `translate(${Math.round(local.x - offset.x)}px, ${Math.round(local.y - offset.y)}px)`;
+    const refused = !this.#canDropTile(tile.last);
+    tile.ghost.classList.toggle('refused', refused);
+    document.documentElement.classList.toggle('graph-no-drop', refused);
   }
 
   /** N, I, or a click on a tile: a placeholder at the centre of the view, clear of other nodes. */
@@ -1263,25 +1457,32 @@ class Canvas {
     this.#openPlaceholder(kind, at, {});
   }
 
-  #openPlaceholder(kind: PlaceholderKind, at: Point, context: { read?: Fact; rule?: string }) {
+  /**
+   * Opens the naming form of a node that will appear with its top-left at
+   * `at` (canvas units). The form is drawn at screen size with its top-left
+   * at `anchor` (by default the node's top-left), kept inside the visible
+   * canvas. The view never moves.
+   */
+  #openPlaceholder(kind: PlaceholderKind, at: Point, context: { read?: Fact; rule?: string }, anchor: Anchor = { at, offset: { x: 0, y: 0 } }) {
     const point = { x: Math.round(at.x), y: Math.round(at.y) };
-    this.#readableAround(point);
-    this.#forms.placeholder(kind, point, context, (op, key) => this.#create(op, key, point));
+    this.#forms.placeholder(kind, this.#placeAt(anchor), context, (op, key) => this.#create(op, key, point));
   }
 
-  /**
-   * A naming form draws at screen size, so below the detail tier the canvas
-   * first zooms to Actual size about `point` (canvas units), keeping it where
-   * it is on screen, and the node the form becomes appears at the size of the
-   * form. Nothing moves at the detail tier.
-   */
-  #readableAround(point: Point) {
-    if (tierOf(this.#view.transform.k) === 'detail') return;
-    const at = this.#toScreen(point);
-    const box = this.#viewport.getBoundingClientRect();
-    this.#view.zoomTo(formZoom, { x: box.left + this.#viewport.clientLeft + at.x, y: box.top + this.#viewport.clientTop + at.y });
-    // The form must fit: keep its corner at least a form's size inside the canvas.
-    this.#view.reveal({ x: point.x, y: point.y, width: placeholderSize.fact.width, height: placeholderSize.rule.height }, 48);
+  /** A form's place: its top-left at `anchor` on screen, inside the part of the canvas the inspector leaves free. */
+  #placeAt(anchor: Anchor): Place {
+    return size => {
+      const at = this.#toScreen(anchor.at);
+      return clampBox({ x: at.x - anchor.offset.x, y: at.y - anchor.offset.y }, size, this.#uncovered(), 12, formProblemRoom);
+    };
+  }
+
+  /** The screen rect of node `key` now, in overlay pixels. */
+  #screenRect(key: string): Rect | undefined {
+    const rect = this.#rect(key);
+    if (!rect) return undefined;
+    const at = this.#toScreen(rect);
+    const k = this.#view.transform.k;
+    return { x: at.x, y: at.y, width: rect.width * k, height: rect.height * k };
   }
 
   /** Sends an operation that creates node `key`, which appears at `at`, selected and focused. */
@@ -1463,19 +1664,28 @@ class Canvas {
     }
     const note = deleteNote(state.graph, removal);
     if (!note) { void applyAndSettle(this.#store, op); return; }
-    const rect = this.#rect(key);
-    if (!rect) return;
-    this.#forms.confirmDelete(`${question} ${note}`, op, { x: rect.x, y: rect.y + rect.height + 6 / this.#view.transform.k },
-      text => this.#shell.announce(text), () => this.#shell.announce(`Deleted ${name}.`));
+    if (!this.#rect(key)) return;
+    const place: Place = size => {
+      const node = this.#screenRect(key);
+      return node ? besideBox(node, size, this.#uncovered()) : { x: 12, y: 12 };
+    };
+    // Once deleted, focus goes to the node #settleCurrent chose: a neighbour along a wire, else the nearest node.
+    this.#forms.confirmDelete(`${question} ${note}`, op, place, text => this.#shell.announce(text), () => {
+      this.#shell.announce(`Deleted ${name}.`);
+      this.#focusCurrent();
+    });
   }
 
+  /** The rename field over node `key`, at screen size, its left edge on the node's and centred on it. The view never moves. */
   #rename(key: string) {
-    let rect = this.#rect(key);
+    const rect = this.#rect(key);
     if (!rect) return;
-    this.#readableAround({ x: rect.x, y: rect.y });
-    rect = this.#rect(key)!;
     const kind = key.startsWith('rule:') ? 'rule' : 'fact';
-    this.#forms.rename(kind, keyName(key), { x: rect.x, y: rect.y }, rect.width * this.#view.transform.k, renamed => {
+    const place: Place = size => {
+      const node = this.#screenRect(key) ?? rect;
+      return clampBox({ x: node.x, y: node.y + node.height / 2 - size.height / 2 }, size, this.#uncovered(), 12, formProblemRoom);
+    };
+    this.#forms.rename(kind, keyName(key), place, rect.width * this.#view.transform.k, renamed => {
       this.#focusWhenDrawn = kind === 'rule' ? ruleKey(renamed) : factKey(renamed);
       this.#render();
     });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { edgePan, edgePanning, edgeSpeed, firstView, fitTransform, revealShift, showsAny, tierOf, zoomTiers } from './view';
+import { besideBox, clampBox, edgePan, edgePanning, edgeSpeed, firstView, fitTransform, keepPlace, placeKeeper, revealShift, showsAny, tierOf, zoomTiers } from './view';
 
 const size = { width: 700, height: 600 };
 const node = { x: 100, y: 100, width: 280, height: 150 };
@@ -64,19 +64,19 @@ test('fit centres the whole graph in the room the controls leave, never past Act
   assert.deepEqual(inset, { x: 80 + (604 - 200) / 2, y: 250, k: 1 });
 });
 
-test('the first view fits when rule names stay readable, else starts at the left end at the overview floor', () => {
+test('the first view fits when Fit is in the detail tier, else opens at Actual size at the left end', () => {
   const insets = { top: 24, right: 24, bottom: 24, left: 88 };
   const small = [{ x: 0, y: 0, width: 1000, height: 600 }];
   assert.deepEqual(firstView(small, 1440, 856, insets), fitTransform(small[0]!, 1440, 856, insets));
-  // Fits at the overview floor or more: still Fit, where rule names draw at screen size.
-  const medium = [{ x: 0, y: 0, width: 3200, height: 400 }];
-  assert.equal(firstView(medium, 1440, 856, insets).k, (1440 - 88 - 24) / 3200);
-  assert.ok(zoomTiers.overview <= (1440 - 88 - 24) / 3200);
-  const wide = [{ x: -50, y: 10, width: 6000, height: 800 }];
+  // Fit at 0.83: still detail, so Fit.
+  const medium = [{ x: 0, y: 0, width: 1600, height: 400 }];
+  assert.equal(firstView(medium, 1440, 856, insets).k, (1440 - 88 - 24) / 1600);
+  // Fit at 0.42, the overview tier: Actual size instead, the left end at the inset, centred on the graph's height.
+  const wide = [{ x: -50, y: 10, width: 3200, height: 700 }];
   const view = firstView(wide, 1440, 856, insets);
-  assert.equal(view.k, zoomTiers.overview);
-  // The left end of the drawing sits at the inset, to the whole pixel.
-  assert.ok(Math.abs(view.x + wide[0]!.x * view.k - 88) <= 0.5);
+  assert.equal(view.k, 1);
+  assert.equal(view.x + wide[0]!.x, 88);
+  assert.ok(Math.abs(view.y + (10 + 350) - (24 + (856 - 48) / 2)) <= 0.5);
 });
 
 test('the first view centres on the nodes at the left end, never on the empty middle an outlier makes', () => {
@@ -90,12 +90,44 @@ test('the first view centres on the nodes at the left end, never on the empty mi
   assert.ok(showsAny(view, { width: 1440, height: 856 }, row));
 });
 
-test('the zoom tier: detail from 0.6, overview from 0.35, plain shapes below', () => {
+test('the zoom tier: detail from 0.8, where 12 px names are 9.6 px on screen, overview from 0.35, plain shapes below', () => {
   assert.equal(tierOf(1), 'detail');
-  assert.equal(tierOf(0.6), 'detail');
-  assert.equal(tierOf(0.59), 'overview');
+  assert.equal(tierOf(0.8), 'detail');
+  assert.ok(12 * zoomTiers.detail >= 9.5);
+  assert.equal(tierOf(0.79), 'overview');
   assert.equal(tierOf(0.35), 'overview');
   assert.equal(tierOf(0.34), 'shapes');
+});
+
+test('Organize keeps the selected node, else the node nearest the middle, where it was on screen', () => {
+  const size = { width: 1000, height: 600 };
+  const rects = new Map([
+    ['rule:A', { x: 0, y: 0, width: 160, height: 36 }],
+    ['rule:B', { x: 400, y: 250, width: 160, height: 36 }],
+    ['rule:C', { x: 5000, y: 0, width: 160, height: 36 }],
+  ]);
+  const transform = { x: 20, y: 30, k: 1 };
+  assert.equal(placeKeeper(rects, transform, size), 'rule:B');
+  // The selected node wins even out of view.
+  assert.equal(placeKeeper(rects, transform, size, 'rule:C'), 'rule:C');
+  assert.equal(placeKeeper(rects, { x: 0, y: -9000, k: 1 }, size), undefined);
+  // B moves from (400, 250) to (100, 700): the view pans so it is where it was, at the same zoom.
+  const kept = keepPlace({ x: 20, y: 30, k: 0.5 }, { x: 400, y: 250 }, { x: 100, y: 700 });
+  assert.deepEqual(kept, { x: 170, y: -195, k: 0.5 });
+  assert.equal(400 * 0.5 + 20, 100 * kept.k + kept.x);
+});
+
+test('a form stays inside the visible canvas, and the delete question opens beside its node', () => {
+  const area = { width: 800, height: 500 };
+  assert.deepEqual(clampBox({ x: 100, y: 100 }, { width: 200, height: 36 }, area), { x: 100, y: 100 });
+  // Near the right and bottom edges, with room kept for the problem line under it.
+  assert.deepEqual(clampBox({ x: 700, y: 480 }, { width: 200, height: 36 }, area, 12, 30), { x: 588, y: 422 });
+  assert.deepEqual(clampBox({ x: -40, y: -10 }, { width: 200, height: 36 }, area), { x: 12, y: 12 });
+  const node = { x: 100, y: 200, width: 120, height: 30 };
+  // Right of the node, centred on it.
+  assert.deepEqual(besideBox(node, { width: 240, height: 80 }, area), { x: 228, y: 175 });
+  // No room on the right: left of it.
+  assert.deepEqual(besideBox({ ...node, x: 600 }, { width: 240, height: 80 }, area), { x: 352, y: 175 });
 });
 
 test('a remembered view is used only while it still shows a node', () => {

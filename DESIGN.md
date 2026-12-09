@@ -159,10 +159,11 @@ A rule and a fact must be told apart at a glance and at any zoom.
 | Shape | Card, `--radius` (8 px) | Pill, `--radius-full` |
 | Height | 36 px | 26 px |
 | Surface | `--card`, 1 px `--border`, `--shadow-xs` | `--muted`, 1 px `--border`, no shadow |
-| Lead | A 20 px tile, `--radius-sm`, `--accent` fill, with the `square-function` icon. With findings the tile shows their count instead, in the `.badge-error` or `.badge-warning` colours | A 14 px icon, no tile: `log-in` for an input, `circle-dot` for a derived fact, `flag` for a requested output |
+| Lead | A 20 px tile, `--radius-sm`, `--accent` fill, with the `square-function` icon, findings or not | A 14 px icon, no tile: `log-in` for an input, `circle-dot` for a derived fact, `flag` for a requested output |
 | Name | Mono, 12 px, weight 600 | Mono, 12 px, weight 400 |
 | Second text | None | None. The type is in the tooltip and the inspector |
 | Trailing | Nothing. The Edit button (`.btn-outline.btn-icon.btn-sm`, `square-pen`) sits on the card's top edge near its right end, half above the card and clear of the name, on hover, focus, and selection (on touch, selection) | Problem badge when it has findings |
+| Findings | A `.badge` with the count on the card's top-left corner, half above it, in the `.badge-error` or `.badge-warning` colours over the card's surface. It takes no width and stays clear of the Edit button | The problem badge after the name |
 | Width | Fits the whole name, 120 to 320 px, and never changes when a finding appears or the pointer arrives. Only a longer name gets an ellipsis | Fits the whole name, 72 to 320 px, plus the badge while there is one. Only a longer name gets an ellipsis |
 
 Fact kinds:
@@ -179,49 +180,65 @@ Node states:
 | --- | --- |
 | Hover | Border `--input`. Ports appear. |
 | Selected | Border `--primary` and a 2 px ring of `--primary` at 24%. |
-| Keyboard focus | The focus ring, offset 2 px. |
+| Keyboard focus | The focus ring, offset 2 px. The canvas itself shows an inset ring only while it holds the tab stop, when it has no node. |
 | Being moved | `--shadow-md`, cursor `grabbing`. The results docked under a moved rule move with it and look the same. |
 | Valid drop target while a wire is pulled | Border `--primary`, dashed. |
 | Aimed drop target | Border `--primary`, solid, fill `--primary` at 8%. |
 | Refused drop target | Border `--warning`, and a tooltip with the reason. |
 | Out of play while a wire is pulled, or filtered out by Find | 40% opaque. |
 | Current Find match | A 2 px dashed `--primary` outline, offset 3 px. |
-| Has errors | Border `--error`, the count in the icon tile in `.badge-error` colours (a fact: `.badge-error`). |
-| Has warnings only | The count in `.badge-warning` colours, in the tile or the badge. |
+| Has errors | Border `--error`, the count badge in `.badge-error` colours. |
+| Has warnings only | The count badge in `.badge-warning` colours; the border stays. |
 | Rule no output needs | Dashed border, name in `--muted-foreground`. |
 | Placeholder for a new item | Dashed `--primary` border, holds the name field. |
 
 ### Zoom tiers
 
-Nothing moves between tiers; only what a node draws changes.
+Nothing moves between tiers; only what a node draws changes. Each tier starts
+where its text can be read.
 
-- **Detail**, at zoom 0.6 and above: everything above.
-- **Overview**, from 0.35 to 0.6: each rule name is drawn at 11 px on
-  screen whatever the zoom, whole, weight 600, on at most two lines broken at
-  a camel-case hump, each line on a `--card` plate so it reads over the
-  results under it. Borders stay 1 px on screen, rules in `--input`. Fact
-  names hide; facts are bare pills: derived ones filled with
-  `--muted-foreground` at 22%, inputs hollow with an `--edge` border,
-  requested outputs `--primary` at 40% with their border. Ports, the Edit
-  button, and counts hide; a rule with findings keeps an 8 px dot on its
+- **Detail**, at zoom 0.8 and above: everything above. At 0.8 a 12 px name is
+  9.6 px on screen, the smallest a name may be.
+- **Overview**, from 0.35 to 0.8, is a working view at a smaller scale. Each
+  rule name is drawn at 11 px on screen whatever the zoom, whole, weight 600,
+  on at most two lines broken at a camel-case hump, in the card grown to hold
+  it: the card's surface, border, and state from its top-left corner, at least
+  the card's size. It covers the left part of the result stacked under it,
+  which shows to its right, where its wire leaves. Borders stay 1 px on screen,
+  rules in `--input`. Facts are bare pills: derived ones filled with
+  `--muted-foreground` at 22%, inputs hollow with an `--edge` border, requested
+  outputs `--primary` at 40% with their border. Ports work as in detail, at
+  their detail size on screen. A fact shows its name on a plate at once, with
+  no tooltip delay, while it is hovered, focused, selected, held, under a
+  pulled wire, or a Find match, and while a rule it is wired to is hovered,
+  focused, or selected; that rule's wires go to full strength and it paints
+  above the plates. The plate is a pill at 11 px on screen, `--card` with an
+  `--input` border and `--shadow-xs`, above the other nodes. It ends at the
+  fact's out port, covering the pill; the plate of a result of that rule, or of
+  a stacked result, starts just after the port instead, so a rule's reads and
+  results are named away from it. The rule hovered last keeps its facts named
+  while the pointer moves on to one of them, and leaving every node keeps the
+  names for 250 ms, so nothing flickers between a rule and its facts. The Edit
+  button and counts hide; a rule with findings keeps an 8 px dot on its
   top-right corner, `--error` or `--warning`, and errors keep the red border.
-  Tooltips add the node's name, and a fact's type.
 - **Shapes**, below 0.35: names would collide, so nodes become plain
   shapes. The name, icon, badge, and Edit button hide, and the fill carries
   the kind. Rules are `--foreground` at 30% over `--card`, facts
   `--muted-foreground` at 30%, requested outputs `--primary` at 40%, and the
-  selected node is solid `--primary`.
+  selected node is solid `--primary`. Tooltips add the node's name.
 
-A naming form (new rule, new input, new result, rename) is drawn at screen
-size. Opened below the detail tier, the canvas first zooms to Actual size
-about the form's spot, so the node the form becomes appears at the form's
-size.
+A naming form (new rule, new input, new result, rename) and the delete
+question are drawn at screen size at any zoom and never move the view. A new
+node's form opens where it was dropped, a rename over its node, each kept
+inside the part of the canvas the inspector leaves free, and the node appears
+where it was dropped.
 
 ### Ports and wires
 
 - A port is an 8 px circle on the middle of a node's left edge (in) or right
-  edge (out), `--background` fill, 1.5 px `--edge` border. Ports show on hover,
-  focus, and selection, and always on touch. The out port of a fact and of a
+  edge (out), `--background` fill, 1.5 px `--edge` border, the same size on
+  screen in the overview tier. Ports show on hover, focus, and selection, and
+  always on touch. The out port of a fact and of a
   rule is the wire handle. It grows to 12 px and turns `--primary` under the
   pointer, with cursor `crosshair`. Its hit area is 20 px.
 - A wire is a 1.5 px solid curve in `--edge` from the source's right edge to
@@ -232,11 +249,18 @@ size.
   a branch in a tree view: down the trunk 6 units in from the rule's left
   edge, then right into the result's in port.
 - A forward wire whose curve would pass through a node it does not connect
-  bends above or below that node instead: up or down to a level lane 10 units
-  clear of it, along the lane, and back into the port.
-- A wire spanning more than 480 units across (about two steps) is at 40%
-  strength at rest, and at full strength while either end is hovered,
-  focused, or selected.
+  bends above or below that node instead, up or down to a level lane 16 units
+  clear of it, along the lane, and back into the port, but only when the bend
+  is clean: at least 12 units from every node it does not connect and from
+  every other rule's elbow trunk along its whole length, so it never runs along
+  a card's edge or a trunk, and at most 1.35 times as long as the plain curve.
+  Otherwise the plain curve stays and runs under the nodes.
+- A wire spanning more than 480 units across (about two steps) rests as its
+  two ends: its first and last 32 units and the arrowhead at full strength,
+  the run between at 15%, so it says where it leaves and arrives without a line
+  across the graph. It is whole while either end is hovered, focused,
+  selected, or lit, while it is selected, and always when it is on a cycle or
+  in error. It can be clicked anywhere along its run.
 - A wire into a result that sits below, above, or left of its rule but is not
   docked leaves the rule's bottom (or top) edge at the trunk, runs through the
   gap between the two (16 units below or above both when the result sits
@@ -262,6 +286,12 @@ Organize.
 - The **Rule** tile shows a miniature rule card, and the **Input** tile a
   miniature fact pill, each over a 10 px label. A tile is 48 px wide, has
   cursor `grab`, and fills with `--accent` on hover.
+- Dragging a tile carries a ghost of the naming form it opens, at screen size
+  at any zoom: the kind's icon and the name field's placeholder in the card or
+  pill shape with a dashed `--primary` border. Over the toolbar or off the
+  canvas it cannot drop: the border turns `--muted-foreground`, it fades to
+  50%, and the cursor is `no-drop`. Released on the canvas, the form opens
+  exactly where the ghost was.
 - **Organize** is a `.btn-icon.btn-ghost` with the `workflow` icon and the
   tooltip "Organize". It lays the graph out left to right. A rule and the
   facts it produces are one unit: the card, with its results stacked under it,
@@ -287,11 +317,18 @@ shape; dragging a result moves only that result.
 
 ### The view
 
-The first view, and the view after Organize, is Fit when the whole graph fits
-at the overview tier or closer, so every rule name can be read. Otherwise it
-is zoom 0.35 at the graph's left end, panned to the band of that part that
-holds the most nodes. The last pan and zoom are remembered per ruleset in the
-browser and come back on reload while they still show at least one node.
+The first view is a working view. It is Fit when Fit's zoom is in the detail
+tier, so every name can be read and every port hit. Otherwise it is Actual
+size at the graph's left end, where the flow starts, centred on the graph's
+height when that fits, else on the band of that left part that holds the most
+nodes; the minimap shows the rest. Fit (the button and `0`) shows everything.
+The last pan and zoom are remembered per ruleset in the browser and come back
+on reload while they still show at least one node.
+
+Organize keeps the zoom. The selected node, or else the node nearest the middle
+of the view, stays at its spot on screen while the others move around it; with
+no node in view, the first view follows. Its Undo puts back the positions and
+the view from before.
 
 ### Minimap
 
@@ -337,7 +374,10 @@ missing producer) follow in a Problems section, as in the other views.
 A delete, from the canvas or the inspector, asks first only when more than
 the node goes with it (rules left reading a fact nobody produces, or a
 requested output left without a producer), with focus on Keep, and otherwise
-deletes at once, because Undo brings it back.
+deletes at once, because Undo brings it back. On the canvas the question opens
+beside the node, right of it or else left, never over it. After a delete,
+focus moves to the nearest node the deleted one was wired to, else the
+nearest node.
 
 ## Do not
 

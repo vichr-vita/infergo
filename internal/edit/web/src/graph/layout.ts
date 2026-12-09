@@ -27,7 +27,7 @@ export type Measure = (text: string, font: Font) => number;
 export const metrics = {
   rule: {
     height: 36, minWidth: 120, maxWidth: 320,
-    /** Border, left padding, the 20 px icon tile (which shows the problem count when there is one), and the gap after it. */
+    /** Border, left padding, the 20 px icon tile, and the gap after it. */
     lead: 1 + 8 + 20 + 8,
     /** Right padding and border. The Edit button sits on the card's top edge, so it takes no room. */
     trail: 12 + 1,
@@ -41,8 +41,6 @@ export const metrics = {
   },
   /** A problem badge: at least 18 px, 4 px padding each side, and the gap before it (the node's flex gap). */
   badge: { minWidth: 18, pad: 8, gap: 6 },
-  /** A rule's icon tile: 20 px, and 3 px padding each side when it holds a count of three digits. */
-  tile: { width: 20, pad: 6 },
   slack: 1,
 };
 
@@ -59,17 +57,15 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
 
 /**
  * The size of a node: fixed height, width fitted to its whole name between the
- * bounds, rounded up to whole pixels. A rule's problem count takes the place
- * of its icon tile and its Edit button sits on the card's top edge, so a
- * finding appearing or the pointer arriving never changes its width (only a
- * count above 99 widens the tile). A fact makes room for a badge only while it
- * has one.
+ * bounds, rounded up to whole pixels. A rule's problem count is a badge on its
+ * corner and its Edit button sits on the card's top edge, so a finding
+ * appearing or the pointer arriving never changes its width. A fact makes room
+ * for a badge only while it has one.
  */
 export function nodeSize(content: NodeContent, measure: Measure): Size {
   if (content.kind === 'rule') {
     const { height, minWidth, maxWidth, lead, trail } = metrics.rule;
-    const tile = content.problems > 99 ? Math.max(metrics.tile.width, measure(String(content.problems), 'badge') + metrics.tile.pad) : metrics.tile.width;
-    const width = lead - metrics.tile.width + tile + measure(content.name, 'rule') + trail + metrics.slack;
+    const width = lead + measure(content.name, 'rule') + trail + metrics.slack;
     return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
   }
   const { height, minWidth, maxWidth, lead, trail } = metrics.fact;
@@ -619,13 +615,16 @@ function sCurve(start: Point, end: Point): [Point, Point, Point] {
   return [{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end];
 }
 
-/** Points along a curve, for testing it against obstacles. */
-function samples(curve: Curve, perSegment = 24): Point[] {
+/** Points along a curve at most about `step` units apart, for testing it against obstacles and measuring it. */
+function trace(curve: Curve, step = 4): Point[] {
   const points = [curve.start];
   let from = curve.start;
   for (const [a, b, end] of curve.segments) {
-    for (let step = 1; step <= perSegment; step++) {
-      const t = step / perSegment, u = 1 - t;
+    // The control polygon is never shorter than the curve, so this keeps the samples close enough.
+    const reach = Math.hypot(a.x - from.x, a.y - from.y) + Math.hypot(b.x - a.x, b.y - a.y) + Math.hypot(end.x - b.x, end.y - b.y);
+    const count = Math.max(8, Math.ceil(reach / step));
+    for (let index = 1; index <= count; index++) {
+      const t = index / count, u = 1 - t;
       points.push({
         x: u * u * u * from.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t * t * t * end.x,
         y: u * u * u * from.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * end.y,
@@ -636,33 +635,40 @@ function samples(curve: Curve, perSegment = 24): Point[] {
   return points;
 }
 
-/** The obstacles a curve passes through, by index. */
-function hitsOf(curve: Curve, obstacles: readonly Rect[]): number[] {
-  const points = samples(curve);
-  const hits: number[] = [];
-  obstacles.forEach((rect, index) => {
-    if (points.some(p => p.x > rect.x && p.x < rect.x + rect.width && p.y > rect.y && p.y < rect.y + rect.height)) hits.push(index);
-  });
-  return hits;
+/** How many of `obstacles` the points pass through, or come within `margin` of. */
+function hitCount(points: readonly Point[], obstacles: readonly Rect[], margin = 0): number {
+  return obstacles.filter(rect => points.some(p =>
+    p.x > rect.x - margin && p.x < rect.x + rect.width + margin && p.y > rect.y - margin && p.y < rect.y + rect.height + margin)).length;
 }
 
-/** Room a detour keeps from the nodes it passes, and the run it takes to change height before them. */
-export const avoidSpacing = { clearance: 10, run: 40 };
+const lengthOf = (points: readonly Point[]) => points.reduce((sum, p, index) => index ? sum + Math.hypot(p.x - points[index - 1]!.x, p.y - points[index - 1]!.y) : 0, 0);
+
+/**
+ * How a forward wire avoids the nodes in its way. `lane` is how far its lane
+ * runs from them, `margin` the room a detour must keep from every node it does
+ * not connect (and from every elbow trunk), `run` the stretch it takes to
+ * change height, and `stretch` how much longer than the plain curve it may be.
+ */
+export const avoidSpacing = { lane: 16, margin: 12, run: 40, stretch: 1.35 };
 
 /**
  * A forward wire from `start` to `end`. Usually the plain S-curve. When that
- * passes through one of `obstacles` (nodes it does not connect), the wire
- * bends above or below them instead: a curve up or down to a level lane
- * clear of the nodes, the lane past them, and a curve back down or up into the
- * port. It keeps whichever of the three crosses the fewest nodes, the plain
- * curve on a tie, then the one that travels least far up or down.
+ * passes through one of `obstacles` (nodes it does not connect, and the elbow
+ * trunks of other rules), the wire may bend above or below them instead: a
+ * curve up or down to a level lane clear of them, the lane past them, and a
+ * curve back into the port. A detour is taken only when it is clean: at least
+ * `avoidSpacing.margin` from every obstacle along its whole length, so it
+ * never runs along a card's edge or another rule's trunk, and no more than
+ * `avoidSpacing.stretch` times as long as the plain curve. Of the clean ones
+ * the one that travels least far up or down wins. Otherwise the plain curve
+ * stays and runs under the nodes.
  */
 export function forwardCurve(start: Point, end: Point, obstacles: readonly Rect[]): Curve {
   const plain: Curve = { start, segments: [sCurve(start, end)] };
-  const hit = hitsOf(plain, obstacles);
-  if (!hit.length) return plain;
-  const { clearance, run } = avoidSpacing;
-  const blocking = hit.map(index => obstacles[index]!);
+  const plainPoints = trace(plain);
+  const blocking = obstacles.filter(rect => hitCount(plainPoints, [rect]) > 0);
+  if (!blocking.length) return plain;
+  const { lane: clearance, margin, run, stretch } = avoidSpacing;
   const left = Math.max(start.x + run / 2, Math.min(...blocking.map(rect => rect.x)) - clearance);
   const right = Math.min(end.x - run / 2, Math.max(...blocking.map(rect => rect.x + rect.width)) + clearance);
   if (right <= left) return plain;
@@ -681,11 +687,34 @@ export function forwardCurve(start: Point, end: Point, obstacles: readonly Rect[
     const into = { x: Math.max(start.x + run / 2, left - run), y: lane }, out = { x: Math.min(end.x - run / 2, right + run), y: lane };
     return { start, segments: [sCurve(start, into), [{ x: into.x + (out.x - into.x) / 3, y: lane }, { x: out.x - (out.x - into.x) / 3, y: lane }, out], sCurve(out, end)] };
   };
+  const longest = lengthOf(plainPoints) * stretch;
   const travel = (lane: number) => Math.abs(start.y - lane) + Math.abs(end.y - lane);
-  const options = [{ curve: plain, hits: hit.length, travel: 0 }];
-  for (const lane of [above, below]) options.push({ curve: around(lane), hits: hitsOf(around(lane), obstacles).length, travel: travel(lane) });
-  options.sort((a, b) => a.hits - b.hits || a.travel - b.travel);
-  return options[0]!.curve;
+  const clean = [above, below]
+    .map(lane => ({ lane, curve: around(lane) }))
+    .filter(({ curve }) => {
+      const points = trace(curve);
+      return lengthOf(points) <= longest && !hitCount(points, obstacles, margin);
+    })
+    .sort((a, b) => travel(a.lane) - travel(b.lane));
+  return clean[0]?.curve ?? plain;
+}
+
+/**
+ * The elbow trunks of the rules with results docked under or over them, by
+ * rule key: a thin rect where the trunk runs, from the rule's edge to the
+ * middle of its farthest docked result. A detoured wire keeps clear of them.
+ */
+export function trunks(graph: Graph, rects: ReadonlyMap<string, Rect>): Map<string, Rect> {
+  const found = new Map<string, Rect>();
+  for (const id of graph.rules.keys()) {
+    const rule = rects.get(ruleKey(id));
+    const docked = dockedResults(graph, id, rects).map(key => rects.get(key)!);
+    if (!rule || !docked.length) continue;
+    const middles = docked.map(rect => rect.y + rect.height / 2);
+    const top = Math.min(rule.y + rule.height, ...middles), bottom = Math.max(rule.y, ...middles);
+    found.set(ruleKey(id), { x: rule.x + elbow.trunk - 1, y: top, width: 2, height: bottom - top });
+  }
+  return found;
 }
 
 /** The elbow of a stacked result: its trunk this far right of the rule's left edge, and its corner radius. */
@@ -756,6 +785,30 @@ export function pullPath(start: Point, end: Point, snapped: boolean): string {
   const bend = Math.max(16, Math.min(96, Math.hypot(end.x - start.x, end.y - start.y) / 3));
   const into = snapped ? { x: end.x - bend, y: end.y } : end;
   return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(into.x)},${r(into.y)} ${r(end.x)},${r(end.y)}`;
+}
+
+/**
+ * A wire spanning more than `span` canvas units across (about two steps) is
+ * long: at rest it shows only its first and last `end` units at full
+ * strength, so it says where it leaves and arrives without a line across the
+ * graph.
+ */
+export const longWire = { span: 480, end: 32 };
+
+export function isLong(from: Rect, to: Rect): boolean {
+  return Math.abs(to.x - (from.x + from.width)) > longWire.span;
+}
+
+/**
+ * The two discs that hold a long wire's ends: one around where the path `d`
+ * starts, one around the arrow's tip on `to`'s in port, each `longWire.end`
+ * in radius. Clipped to them, the wire shows its first and last stretch, the
+ * arrowhead included.
+ */
+export function wireEnds(d: string, to: Rect): { start: Point; tip: Point; radius: number } {
+  const match = /^M(-?[\d.]+),(-?[\d.]+)/.exec(d);
+  const start = match ? { x: Number(match[1]), y: Number(match[2]) } : { x: to.x, y: to.y + to.height / 2 };
+  return { start, tip: { x: to.x, y: to.y + to.height / 2 }, radius: longWire.end };
 }
 
 /** The arrowhead: its length along the wire and its half-width. */

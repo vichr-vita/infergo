@@ -92,11 +92,26 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 - The minimap (`src/graph/minimap.ts`) sits at the canvas's bottom right
   while part of the graph is out of view and the canvas is at least 720 px
   wide. It is `aria-hidden` and takes no focus. A press or drag in it pans.
-- The zoom tiers are `zoomTiers` in `src/graph/view.ts`. From 0.35 to 0.6
-  the canvas puts `.overview` on `.graph-viewport` and sets `--zoom` there
-  (only when the zoom changes), which keeps each rule's `.node-label` at
-  11 px on screen; fact names hide. Below 0.35 it puts `.far` there, and
+- The zoom tiers are `zoomTiers` in `src/graph/view.ts`: detail from 0.8,
+  where a 12 px name is 9.6 px on screen. From 0.35 to 0.8 the canvas puts
+  `.overview` on `.graph-viewport` and sets `--zoom` there (only when the zoom
+  changes), which keeps each rule's `.node-label` (the card grown to hold its
+  name), each fact's name plate, and the ports at their screen size. A fact's
+  plate shows while it has `.named`, and ends at its out port unless it also
+  has `.plate-after`; a rule whose facts are named has `.showing`. The canvas
+  toggles those classes on the nodes that change (`#drawNames`), never
+  restyling every node on a pointer move. Below 0.35 it puts `.far` there, and
   nodes become plain shapes: text and icons hide and the fill shows the kind.
+  The overview and shapes rules are scoped to `.graph-nodes`, so the forms
+  and the drag ghost in the overlay look the same at any zoom.
+- Naming forms, the delete question, and the toolbar drag ghost live in the
+  unscaled `.graph-overlay` and never move the view. `Forms` (in
+  `src/graph/forms.ts`) asks a `Place` function for each form's top-left on
+  every view change; `clampBox` and `besideBox` in `view.ts` keep it inside the
+  part of the canvas the inspector leaves free.
+- Organize keeps the zoom: `placeKeeper` picks the selected node, else the one
+  nearest the middle of the view, and `keepPlace` pans so it stays put on
+  screen while the nodes move. Its Undo glides back to the view from before.
 - Organize stacks each rule's results under it. Its gaps are `spacing` in
   `src/graph/layout.ts`: results indented 16 canvas units and 6 apart, 40 from
   a fact to its reader, 16 between stacked units, and 12 of clearance between
@@ -109,7 +124,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 - The last pan and zoom are kept in `localStorage` under
   `infergo.view:<package>:<files>`, read inside `try`, and used on load only
   while they still show a node; otherwise the canvas opens on its first view
-  (`firstView` in `src/graph/view.ts`).
+  (`firstView` in `src/graph/view.ts`): Fit when Fit is in the detail tier,
+  else Actual size at the graph's left end.
 
 ## Regions
 
@@ -236,6 +252,10 @@ Browser tests rely on these. Keep them stable.
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
 | `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output`; `edit`, `rename`, and `delete` sit in `.inspector-actions` at the top of the rule and fact views |
 | `#toast` | `data-kind` is the notice kind (`receipt`, `refusal`, `error`, `info`, or `opened` after Edit); `[data-action="toast-action"]` is its button |
+| `[data-node].named` | in the overview tier, a fact whose name plate shows; `.plate-after` puts the plate after its out port; a rule whose facts are named has `.showing` |
+| `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
+| `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
+| `.graph-overlay > .graph-confirm` | the delete question, beside its node |
 | `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, and `tier()`, the zoom tier: `detail`, `overview`, or `shapes` |
 
 ## Focus rule

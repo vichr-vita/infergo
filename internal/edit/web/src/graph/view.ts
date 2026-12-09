@@ -39,12 +39,14 @@ export function fitTransform(bounds: Rect, width: number, height: number, insets
 }
 
 /**
- * How much a node shows at a zoom. At `detail` and above, everything. From
- * `overview` up to `detail`, rule names at a constant 11 px on screen and facts
- * as bare shapes. Below `overview`, every node is a plain shape: on the bonus
- * ruleset, two-line rule labels start to collide at about 0.32.
+ * How much a node shows at a zoom. Detail starts where node names (12 px mono)
+ * are at least 9.6 px on screen, the smallest a name reads at: 12 × 0.8. From
+ * `overview` up to `detail`, rule names draw at a constant 11 px on screen and
+ * facts are bare shapes that show their name on demand. Below `overview`,
+ * every node is a plain shape: on the bonus ruleset, two-line rule labels
+ * start to collide at about 0.32.
  */
-export const zoomTiers = { detail: 0.6, overview: 0.35 };
+export const zoomTiers = { detail: 0.8, overview: 0.35 };
 
 export type Tier = 'detail' | 'overview' | 'shapes';
 
@@ -54,23 +56,28 @@ export function tierOf(k: number): Tier {
 }
 
 /**
- * The first view of a graph made of `rects`, also shown after Organize and
- * its Undo: Fit (never above Actual size) when the whole graph fits at a zoom
- * where rule names can be read (the overview tier). Otherwise that zoom at
- * the graph's left end, where inputs start, panned down to the band of that
- * left part that holds the most nodes, so an outlying node never leaves the
- * view on empty canvas.
+ * The first view of a graph made of `rects`: Fit (never above Actual size)
+ * when Fit's zoom is in the detail tier, so every name can be read and every
+ * port hit. Otherwise Actual size at the graph's left end, where the flow
+ * starts, centred vertically on the graph when it is short enough, else on
+ * the band of that left part that holds the most nodes, so an outlying node
+ * never leaves the view on empty canvas. The minimap shows the rest.
  */
 export function firstView(rects: readonly Rect[], width: number, height: number, insets: Insets = noInsets): Transform {
   const bounds = boundsOf(rects) ?? { x: 0, y: 0, width: 1, height: 1 };
   const fit = fitTransform(bounds, width, height, insets);
-  if (fit.k >= zoomTiers.overview - 1e-6) return fit;
-  const k = zoomTiers.overview;
+  if (fit.k >= zoomTiers.detail - 1e-6) return fit;
+  const k = 1;
   const room = { width: width - insets.left - insets.right, height: height - insets.top - insets.bottom };
-  const window = { left: bounds.x, right: bounds.x + room.width / k };
-  const seen = rects.filter(rect => rect.x < window.right && rect.x + rect.width > window.left);
-  const band = densestBand(seen, room.height / k);
-  return { x: Math.round(insets.left - bounds.x * k), y: Math.round(insets.top + room.height / 2 - (band.top + band.bottom) / 2 * k), k };
+  let middle: number;
+  if (bounds.height * k <= room.height) middle = bounds.y + bounds.height / 2;
+  else {
+    const window = { left: bounds.x, right: bounds.x + room.width / k };
+    const seen = rects.filter(rect => rect.x < window.right && rect.x + rect.width > window.left);
+    const band = densestBand(seen, room.height / k);
+    middle = (band.top + band.bottom) / 2;
+  }
+  return { x: Math.round(insets.left - bounds.x * k), y: Math.round(insets.top + room.height / 2 - middle * k), k };
 }
 
 /** The vertical span `length` tall that holds the most of `rects` whole, tightened to the rects it holds. */
@@ -82,6 +89,55 @@ function densestBand(rects: readonly Rect[], length: number): { top: number; bot
     best = { count: inside.length, top: start.y, bottom: Math.max(...inside.map(rect => rect.y + rect.height)) };
   }
   return best.count < 0 ? { top: 0, bottom: 0 } : best;
+}
+
+/**
+ * The node Organize keeps in place on screen: `selected` when it is drawn,
+ * else the node whose centre is nearest the middle of the view among those at
+ * least partly in it. Undefined when no node is in view.
+ */
+export function placeKeeper(rects: ReadonlyMap<string, Rect>, transform: Transform, size: Size, selected?: string): string | undefined {
+  if (selected && rects.has(selected)) return selected;
+  const { x, y, k } = transform;
+  const middle = { x: (size.width / 2 - x) / k, y: (size.height / 2 - y) / k };
+  let best: { key: string; distance: number } | undefined;
+  for (const [key, rect] of rects) {
+    if (!showsAny(transform, size, [rect])) continue;
+    const distance = Math.hypot(rect.x + rect.width / 2 - middle.x, rect.y + rect.height / 2 - middle.y);
+    if (!best || distance < best.distance) best = { key, distance };
+  }
+  return best?.key;
+}
+
+/** The pan, at the same zoom, that puts canvas point `after` where `before` is on screen under `transform`. */
+export function keepPlace(transform: Transform, before: Point, after: Point): Transform {
+  const { x, y, k } = transform;
+  return { x: x + (before.x - after.x) * k, y: y + (before.y - after.y) * k, k };
+}
+
+/**
+ * Where a box of `size` goes so it stays inside `area` (screen pixels from the
+ * canvas's top-left) with `margin` to spare, starting from `at`, its wanted
+ * top-left. `below` is extra room kept under it, for a problem line. A box
+ * larger than the area keeps its top-left inside.
+ */
+export function clampBox(at: Point, size: Size, area: Size, margin = 12, below = 0): Point {
+  const clamp = (value: number, length: number, room: number, extra: number) =>
+    Math.max(margin, Math.min(value, room - margin - length - extra));
+  return { x: clamp(at.x, size.width, area.width, 0), y: clamp(at.y, size.height, area.height, below) };
+}
+
+/**
+ * Where a popover of `size` opens beside `node` (both screen pixels): right
+ * of it, `gap` away and centred on it; left of it when the right has no room;
+ * then kept inside `area`. Never over the node unless the area is too narrow
+ * for either side.
+ */
+export function besideBox(node: Rect, size: Size, area: Size, gap = 8, margin = 12): Point {
+  const top = node.y + node.height / 2 - size.height / 2;
+  const right = node.x + node.width + gap, left = node.x - gap - size.width;
+  const x = right + size.width <= area.width - margin ? right : left >= margin ? left : right;
+  return clampBox({ x, y: top }, size, area, margin);
 }
 
 /** Whether a viewport of `size` under `transform` shows at least part of one of `rects`. */
@@ -289,7 +345,7 @@ export class View {
 
   zoomBy(factor: number, anchor?: Point) { this.zoomTo(this.#transform.k * factor, anchor); }
 
-  /** Fits the whole graph. `glide` moves there over 150 ms, as after Organize. */
+  /** Fits the whole graph. `glide` moves there over 150 ms. */
   fit(glide = false) {
     const { width, height } = this.size;
     if (!width || !height) return;
@@ -298,7 +354,7 @@ export class View {
     else this.set(target, true);
   }
 
-  /** The first view of `rects`, also shown after Organize: see firstView. `glide` moves there over 150 ms. */
+  /** The first view of `rects`: see firstView. `glide` moves there over 150 ms. */
   open(rects: readonly Rect[], glide = false) {
     const { width, height } = this.size;
     if (!width || !height) return;

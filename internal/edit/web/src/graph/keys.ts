@@ -78,3 +78,23 @@ export function stepTarget(rects: ReadonlyMap<string, Rect>, targets: readonly s
   if (forward) return ordered.find(id => readingOrder(rects, ruleKey(id), fromKey) > 0) ?? ordered[0];
   return [...ordered].reverse().find(id => readingOrder(rects, ruleKey(id), fromKey) < 0) ?? ordered[ordered.length - 1];
 }
+
+/** Every node wired to `key`, on either side. */
+export function wiredTo(graph: Graph, key: string): string[] {
+  return [...wired(graph, key, 'left'), ...wired(graph, key, 'right')];
+}
+
+/**
+ * Where focus goes when the node at `gone` was deleted: the nearest of the
+ * nodes it was `wired` to that are still in `rects`, else the nearest node.
+ * Undefined when nothing is left.
+ */
+export function nearestRemaining(gone: Rect, wired: readonly string[], rects: ReadonlyMap<string, Rect>): string | undefined {
+  const origin = centre(gone);
+  const distance = (key: string) => {
+    const point = centre(rects.get(key)!);
+    return Math.hypot(point.x - origin.x, point.y - origin.y);
+  };
+  const nearest = (keys: string[]) => keys.sort((a, b) => distance(a) - distance(b))[0];
+  return nearest(wired.filter(key => rects.has(key))) ?? nearest([...rects.keys()]);
+}
