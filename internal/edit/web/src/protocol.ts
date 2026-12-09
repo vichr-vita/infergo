@@ -55,10 +55,10 @@ export type Contract = { type: string; file: string; editable: boolean; fields: 
 
 /**
  * One rule function as the parse sees it. `source` is the doc comment and the
- * declaration as on disk without a trailing newline, and `sourceHash` hashes
- * those bytes. `requirement` is the doc comment as one paragraph. `line` is the
- * line of the func keyword. `reads` and `produces` leave out a leading
- * context.Context and a trailing error result.
+ * declaration as on disk without a trailing newline. `requirement` is the doc
+ * comment as one paragraph. `line` is the line of the func keyword. `reads`
+ * and `produces` leave out a leading context.Context and a trailing error
+ * result.
  */
 export type Rule = {
   id: string; // function name
@@ -66,7 +66,6 @@ export type Rule = {
   line: number;
   requirement: string;
   source: string;
-  sourceHash: string;
   reads: Fact[]; // ordinary parameters, in order
   produces: Fact[]; // named ordinary results, in order
   usesContext: boolean;

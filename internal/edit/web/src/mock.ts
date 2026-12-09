@@ -240,7 +240,7 @@ export function applyOp(current: Model, op: Op): Outcome {
       const lines = source.split('\n').length;
       shiftLines(model, file, start, lines + 1);
       const created: Rule = {
-        id: op.name, file, line: start + 1, requirement: `${op.name} TODO: state the requirement.`, source, sourceHash: hash(source),
+        id: op.name, file, line: start + 1, requirement: `${op.name} TODO: state the requirement.`, source,
         reads: op.reads, produces: op.produces, usesContext: false, returnsError: true, stub: true,
       };
       model.rules.splice(anchor ? model.rules.indexOf(anchor) + 1 : model.rules.length, 0, created);
@@ -521,14 +521,13 @@ export function wrapComment(text: string): string[] {
   return lines;
 }
 
-// Updates a rule from new source: parse fields, hash, requirement, line shifts.
+// Updates a rule from new source: parse fields, requirement, line shifts.
 function setSource(model: Model, rule: Rule, source: string) {
   const delta = source.split('\n').length - rule.source.split('\n').length;
   const docDelta = source.split('\n').findIndex(line => !line.startsWith('//')) - rule.source.split('\n').findIndex(line => !line.startsWith('//'));
   if (delta) shiftLines(model, rule.file, blockStart(rule) + rule.source.split('\n').length, delta);
   rule.line += docDelta;
   rule.source = source;
-  rule.sourceHash = hash(source);
   rule.requirement = requirementOf(source);
   const decl = parseDecl(source);
   if (typeof decl === 'string') return;
@@ -578,13 +577,6 @@ function countUses(source: string, name: string): number {
   const decl = parseDecl(source);
   const text = typeof decl === 'string' ? source : decl.body;
   return (text.match(new RegExp(`\\b${name}\\b`, 'g')) ?? []).length + 1;
-}
-
-// Not cryptographic: the mock only needs a value that changes with the text.
-function hash(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 /** Added and removed line counts per file, from a line-level longest common subsequence. */

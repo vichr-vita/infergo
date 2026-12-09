@@ -99,7 +99,7 @@ const (
 )
 
 // Hash returns the lowercase hex SHA-256 of the exact bytes. It is the hash
-// used for SourceFile.Hash and Rule.SourceHash.
+// used for SourceFile.Hash.
 func Hash(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -171,9 +171,8 @@ func (c Contract) MarshalJSON() ([]byte, error) {
 }
 
 // Rule is one rule function as the parse sees it. Source is the doc comment
-// and the declaration exactly as on disk, without a trailing newline, and
-// SourceHash is the hash of those bytes. Requirement is the doc comment as one
-// paragraph: markers stripped, lines joined by single spaces, including the
+// and the declaration exactly as on disk, without a trailing newline.
+// Requirement is the doc comment as one paragraph: markers stripped, lines joined by single spaces, including the
 // leading rule name. Line is the line of the func keyword. Reads and Produces
 // leave out a leading context.Context parameter and a trailing error result.
 // Stub marks a rule created by add_rule that still has its placeholder body.
@@ -184,7 +183,6 @@ type Rule struct {
 	Line         int    `json:"line"`
 	Requirement  string `json:"requirement"`
 	Source       string `json:"source"`
-	SourceHash   string `json:"sourceHash"`
 	Reads        []Fact `json:"reads"`
 	Produces     []Fact `json:"produces"`
 	UsesContext  bool   `json:"usesContext"`
