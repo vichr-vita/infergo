@@ -178,6 +178,7 @@ Node states:
 | Aimed drop target | Border `--primary`, solid, fill `--primary` at 8%. |
 | Refused drop target | Border `--warning`, and a tooltip with the reason. |
 | Out of play while a wire is pulled, or filtered out by Find | 40% opaque. |
+| Current Find match | A 2 px dashed `--primary` outline, offset 3 px. |
 | Has errors | Border `--error`, `.badge-error` with the count. |
 | Has warnings only | `.badge-warning` with the count. |
 | Rule no output needs | Dashed border, name in `--muted-foreground`. |
@@ -245,7 +246,8 @@ keyboard path.
 44 px, `--card`, 1 px bottom border. Left: the package name (14 px, 600) and
 the file names (12 px mono, muted, hidden under 720 px). Right, as ghost icon
 buttons with tooltips: Find, the problems badge, the evaluator dot, Undo, Redo,
-History, Keys. Find opens a field in place. Under 480 px the file names and the
+History, Keys. Find opens a field in place with the match count at its
+right end (`3/7`, or `0`). Under 480 px the file names and the
 evaluator dot hide, and nothing wraps to a second row.
 
 ### Inspector
@@ -253,7 +255,10 @@ evaluator dot hide, and nothing wraps to a second row.
 A 280 px `--card` panel at the right edge of the canvas with a 1 px left
 border, shown while a rule, fact, or wire is selected. Under 720 px it is a
 sheet at the bottom of the window, at most 50% of the height. It has a header
-(kind icon, name, close button) and short sections separated by 1 px borders.
+(kind icon, name, close button), then the action row: Edit as a `.btn-outline`
+with the `code` icon, then Rename (`pencil`) and Delete (`trash`) as icon
+buttons, the same in the rule and the fact view. Short sections follow,
+separated by 1 px borders.
 Section headings are 11 px, weight 500, `--muted-foreground`.
 
 ### Deleting

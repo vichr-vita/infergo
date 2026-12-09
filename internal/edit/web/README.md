@@ -72,7 +72,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 (`#graph-root`) and the inspector (`#inspector`). Nothing else is permanent.
 
 - The canvas fills the window below the top bar and shrinks when the
-  inspector is docked at the right.
+  inspector is docked at the right. While the inspector is a sheet,
+  `main.ts` sets `--canvas-cover-bottom` (and `--canvas-cover-right` for a
+  panel beside the canvas) on `#app`, and the canvas reveals a selected node,
+  a focused node, and a Find match in the part left free.
 - The inspector is 280 px wide and shows while a rule, fact, or edge is
   selected. Under 720 px it is a sheet at the bottom, at most half the height,
   over the canvas.
@@ -128,7 +131,8 @@ handles a key calls `event.preventDefault()` and wins.
 | --- | --- |
 | `Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y` | Shell: undo and redo, except in text fields, which keep their own text undo |
 | `Ctrl+F`, `/` | Shell: opens Find |
-| `Esc` | Shell: puts a held fact down. The inspector: closes itself. Popovers, pickers, and forms: close |
+| `Enter`, `Shift+Enter`, `Esc` in Find | Shell: next match, previous match, close on the current match |
+| `Esc` | Shell: puts a held fact down. The canvas: puts a held fact down and focuses it. The inspector: closes itself. Popovers, pickers, and forms: close |
 | `?` | Shell: the keys dialog |
 | `F2`, `A` | Inspector, when focus is in it: rename, add a read |
 | `N`, `I`, `W`, arrows, `Enter`, `Delete`, `+`, `-`, `0` | Canvas |
@@ -153,6 +157,9 @@ Bubbling `CustomEvent`s on `document`:
 | --- | --- | --- | --- |
 | `infergo:add-read` | `{ rule }` | canvas (`A`) | inspector: selects the rule and opens Add read |
 | `infergo:drop` | `ZoneDrop` | pointer wiring (`drag.ts`) | the zone's region |
+| `infergo:find-step` | `{ delta: 1 \| -1 }` | shell (`Enter`, `Shift+Enter` in Find) | canvas: marks and reveals the next or previous match |
+| `infergo:find-count` | `{ count }` | canvas | shell: the text of `#find-count` |
+| `infergo:find-close` | none, cancelable | shell (`Esc` in Find) | canvas: focuses the current match and cancels the event, else the shell focuses the Find button |
 
 ## Widgets
 
@@ -171,9 +178,12 @@ Bubbling `CustomEvent`s on `document`:
 **Tooltips.** Give any element, HTML or SVG, `data-tip="Text"` and optionally
 `data-tip-kbd="Ctrl Z"` (keys split on spaces). Its tooltip shows after a
 400 ms rest under a mouse or pen, and at once on keyboard focus. It hides on
-leave, press, Esc, scroll, wheel, and blur, never shows while a fact is
-dragged, and stays inside the viewport. It never takes focus or pointer
-events and is `aria-hidden`, so the control needs its own `aria-label`. Changing `data-tip` while it shows updates it.
+leave, press, Esc, scroll, wheel, and blur. It never shows while a fact is
+held in any way (`carrying()` in `drag.ts`), and after a press it shows
+nothing until the released pointer enters another element. It stays inside
+the viewport, never takes focus or pointer events, and is `aria-hidden`, so
+the control needs its own `aria-label`. Changing `data-tip` while it shows
+updates it.
 Never use `title`.
 
 **Toast.** One at a time, bottom centre. A receipt shows its label with Undo
@@ -196,6 +206,8 @@ Browser tests rely on these. Keep them stable.
 | --- | --- |
 | `#app`, `#topbar`, `#package` | the app, the top bar, the package name |
 | `[data-action="find"]`, `#find` | the Find button and its field |
+| `#find-count` | the Find count: `3/7` for the third of seven matches, `0` for none, empty with no query |
+| `[data-node][data-find-current]` | the current Find match on the canvas |
 | `#undo`, `#redo` | Undo and Redo |
 | `[data-action="problems"]` | the problems button; `data-errors` and `data-warnings` carry the counts |
 | `#problems-popover`, `#history-popover` | the popovers |
@@ -203,7 +215,7 @@ Browser tests rely on these. Keep them stable.
 | `#evaluator` | `data-state` is `current`, `updated`, `kept`, or `checking` |
 | `#connection` | shown while the connection is lost |
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
-| `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output` |
+| `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output`; `edit`, `rename`, and `delete` sit in `.inspector-actions` at the top of the rule and fact views |
 | `#toast` | `data-kind` is the notice kind; `[data-action="toast-action"]` is its button |
 | `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, and `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right |
 
