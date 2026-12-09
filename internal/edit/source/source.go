@@ -101,8 +101,6 @@ func (e *edit) apply(op protocol.Op) (string, error) {
 		return e.removeInput(op)
 	case protocol.OpSetRequested:
 		return e.setRequested(op)
-	case protocol.OpReplaceSource:
-		return e.replaceSource(op)
 	}
 	return "", fmt.Errorf("operation %q is not handled by Apply", op.Op)
 }

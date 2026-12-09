@@ -98,14 +98,11 @@ func (fe *fileEdit) splice() ([]byte, error) {
 }
 
 // edit is one operation in progress: the replacements for each file it
-// touches, and how the result is finished.
+// touches.
 type edit struct {
 	rs    *ruleset
 	files map[string]*fileEdit
 	order []string
-	// raw writes the spliced bytes without formatting, for replace_source
-	// without Format.
-	raw bool
 }
 
 // newEdit starts an operation on the parsed ruleset.
@@ -138,10 +135,8 @@ func (e *edit) finish(label string) (Result, error) {
 			problem, _ := firstProblem(p, err)
 			return Result{}, refuse(protocol.ReasonSyntaxError, "The edit would leave %s unparseable at line %d, column %d: %s.", p, problem.Line, problem.Column, problem.Message)
 		}
-		if !e.raw {
-			if out, err = format.Source(out); err != nil {
-				return Result{}, fmt.Errorf("format %s: %w", p, err)
-			}
+		if out, err = format.Source(out); err != nil {
+			return Result{}, fmt.Errorf("format %s: %w", p, err)
 		}
 		changes, err := fe.changes(out)
 		if err != nil {

@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +13,8 @@ import (
 // other rewrite. It knows package names only for the standard library, from
 // standardPackages, so it never loads anything from disk: it adds only
 // standard imports, and removes only imports whose name it is sure of, which
-// are standard or explicitly named ones.
+// are standard or explicitly named ones. Operations add an import themselves
+// when they need one, and fixImports drops those an edit left unused.
 
 // addImport adds an import of importPath to the file. It joins the first
 // parenthesized import declaration, placed among its standard imports so
@@ -117,11 +117,9 @@ func qualifiers(node ast.Node) map[string]bool {
 	return used
 }
 
-// fixImports updates the file's imports to match the qualifiers its bytes use
-// once fe's other replacements are applied. With all set it adds missing
-// standard imports and removes every import it is sure is unused, as goimports
-// does. Otherwise it only removes imports that the replacements stopped using.
-func (e *edit) fixImports(fe *fileEdit, all bool) error {
+// fixImports removes the imports that fe's other replacements stopped using.
+// It touches only imports it is sure of: standard packages and named imports.
+func (e *edit) fixImports(fe *fileEdit) error {
 	f := fe.file
 	spliced, err := fe.splice()
 	if err != nil {
@@ -133,7 +131,6 @@ func (e *edit) fixImports(fe *fileEdit, all bool) error {
 		return nil
 	}
 	usedBefore, usedAfter := qualifiers(f.syntax), qualifiers(after)
-	imported := make(map[string]bool)
 	var remove []*ast.ImportSpec
 	for _, spec := range f.syntax.Imports {
 		p, err := strconv.Unquote(spec.Path.Value)
@@ -147,46 +144,17 @@ func (e *edit) fixImports(fe *fileEdit, all bool) error {
 		if !sure {
 			name = assumedName(p)
 		}
-		imported[name] = true
 		if !sure || name == "_" || name == "." || p == "C" || usedAfter[name] {
 			continue
 		}
-		if all || usedBefore[name] {
+		if usedBefore[name] {
 			remove = append(remove, spec)
 		}
 	}
 	if len(remove) > 0 {
 		fe.removeImports(remove)
 	}
-	if !all {
-		return nil
-	}
-	declared := e.rs.packageNames(f)
-	for _, name := range slices.Sorted(maps.Keys(usedAfter)) {
-		if imported[name] || declared[name] {
-			continue
-		}
-		if p, ok := standardPath(name); ok {
-			fe.addImport(p)
-		}
-	}
 	return nil
-}
-
-// standardPath returns the one standard package with the given name. A name
-// two packages share, such as rand, is not resolved.
-func standardPath(name string) (string, bool) {
-	found := ""
-	for p, n := range standardPackages {
-		if n != name {
-			continue
-		}
-		if found != "" {
-			return "", false
-		}
-		found = p
-	}
-	return found, found != ""
 }
 
 // packageNames returns the package-level names declared in the ruleset

@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"bytes"
-	"cmp"
 	"slices"
 	"time"
 
@@ -38,50 +37,17 @@ func (e entry) paths() string {
 	return joinNames(names)
 }
 
-// journal is the undo history. Entries before cursor are applied. mergeKey and
-// mergeTime describe the newest entry while further keystrokes of the same
-// rule may still join it.
+// journal is the undo history. Entries before cursor are applied.
 type journal struct {
-	entries   []entry
-	cursor    int
-	nextID    int
-	mergeKey  string
-	mergeTime time.Time
+	entries []entry
+	cursor  int
+	nextID  int
 }
 
-// mergeKey returns the key under which consecutive entries of op merge, or ""
-// for an operation that always gets its own entry. Only typing in the code
-// pane merges, one entry per rule.
-func mergeKey(op protocol.Op) string {
-	if op.Op != protocol.OpReplaceSource {
-		return ""
-	}
-	return op.Op + "\x00" + op.Rule
-}
-
-// record adds an entry for changes and returns its receipt. An entry with the
-// same non-empty key as the newest entry, within mergeWindow of its last
-// change and with nothing in between, merges into it instead. A new entry
+// record adds an entry for changes and returns its receipt. A new entry
 // discards the undone entries after the cursor. An outside edit marks every
 // older entry that touched one of its files as no longer undoable.
-func (j *journal) record(changes []fileChange, label, source, note string, now time.Time, key string) protocol.Receipt {
-	defer func() { j.mergeKey, j.mergeTime = key, now }()
-	if key != "" && key == j.mergeKey && j.cursor == len(j.entries) && j.cursor > 0 && now.Sub(j.mergeTime) < mergeWindow {
-		last := &j.entries[j.cursor-1]
-		for _, change := range changes {
-			i := slices.IndexFunc(last.files, func(c fileChange) bool { return c.path == change.path })
-			if i < 0 {
-				last.files = append(last.files, change)
-				continue
-			}
-			last.files[i].after, last.files[i].afterExists = change.after, change.afterExists
-		}
-		slices.SortFunc(last.files, func(a, b fileChange) int { return cmp.Compare(a.path, b.path) })
-		last.receipt.Label = label
-		last.receipt.Time = now.UTC().Format(time.RFC3339)
-		last.receipt.Files = receiptFiles(last.files)
-		return last.receipt
-	}
+func (j *journal) record(changes []fileChange, label, source, note string, now time.Time) protocol.Receipt {
 	j.entries = j.entries[:j.cursor]
 	if source == protocol.SourceDisk {
 		blocked := false

@@ -178,7 +178,6 @@ func TestOpEncoding(t *testing.T) {
 		{"add_rule always sends reads and produces", Op{Op: OpAddRule, Name: "Top", Produces: []Fact{{"topCents", "uint64"}}}, `{"op":"add_rule","name":"Top","reads":[],"produces":[{"name":"topCents","type":"uint64"}]}`},
 		{"requested false is kept", Op{Op: OpSetRequested, Fact: "a", Requested: new(bool)}, `{"op":"set_requested","fact":"a","requested":false}`},
 		{"requested true", Op{Op: OpSetRequested, Fact: "a", Requested: &yes}, `{"op":"set_requested","fact":"a","requested":true}`},
-		{"replace_source format", Op{Op: OpReplaceSource, Rule: "R", Text: "x", Base: "h", Format: true}, `{"op":"replace_source","rule":"R","text":"x","base":"h","format":true}`},
 		{"remove_read omits the rest", Op{Op: OpRemoveRead, Rule: "R", Fact: "f"}, `{"op":"remove_read","rule":"R","fact":"f"}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -230,7 +229,6 @@ func TestOpValidate(t *testing.T) {
 		{Op: OpAddInput, Fact: "f", Type: "int"},
 		{Op: OpRemoveInput, Fact: "f"},
 		{Op: OpSetRequested, Fact: "f", Requested: &yes},
-		{Op: OpReplaceSource, Rule: "R", Text: "func R() {}", Base: "abc"},
 	}
 	for _, op := range valid {
 		if err := op.Validate(); err != nil {
@@ -249,7 +247,6 @@ func TestOpValidate(t *testing.T) {
 		{"add_rule without produces", Op{Op: OpAddRule, Name: "R"}, "produces"},
 		{"add_rule with untyped read", Op{Op: OpAddRule, Name: "R", Reads: []Fact{{Name: "a"}}, Produces: []Fact{{"f", "int"}}}, "without a name or type"},
 		{"set_requested without flag", Op{Op: OpSetRequested, Fact: "f"}, "requested"},
-		{"replace_source without base", Op{Op: OpReplaceSource, Rule: "R", Text: "x"}, "base"},
 	}
 	for _, tt := range invalid {
 		err := tt.op.Validate()
@@ -259,9 +256,9 @@ func TestOpValidate(t *testing.T) {
 	}
 	// Every operation name has a case above, so a new one cannot go untested.
 	names := []string{OpAddRead, OpRemoveRead, OpAddRule, OpDeleteRule, OpRenameRule, OpRenameFact, OpSetRequirement,
-		OpAddProduce, OpRemoveProduce, OpSetType, OpAddInput, OpRemoveInput, OpSetRequested, OpReplaceSource}
-	if len(names) != 14 || len(required) != 14 {
-		t.Errorf("want 14 operations, got %d names and %d requirement lists", len(names), len(required))
+		OpAddProduce, OpRemoveProduce, OpSetType, OpAddInput, OpRemoveInput, OpSetRequested}
+	if len(names) != 13 || len(required) != 13 {
+		t.Errorf("want 13 operations, got %d names and %d requirement lists", len(names), len(required))
 	}
 	for _, op := range valid {
 		if !slices.Contains(names, op.Op) {

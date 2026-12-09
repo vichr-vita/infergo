@@ -30,8 +30,8 @@ import (
 	"github.com/vichr-vita/infergo/internal/generate"
 )
 
-// maxBodyBytes bounds a request body. The largest is a replace_source with one
-// declaration's text.
+// maxBodyBytes bounds a request body. Operations are short; the largest body is
+// a saved layout, one position per node.
 const maxBodyBytes = 1 << 20
 
 // shutdownGrace is how long Run lets requests finish after its context ends.

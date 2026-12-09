@@ -163,9 +163,7 @@ type rule struct {
 	model    protocol.Rule
 	file     *parsedFile
 	decl     *ast.FuncDecl
-	index    int // in file.syntax.Decls
-	start    int // byte range of the doc comment and declaration
-	end      int
+	index    int    // in file.syntax.Decls
 	context  string // local name of the context package in this file
 	problems []string
 	// unnamedResults is set when the result list has unnamed results other than
@@ -231,8 +229,8 @@ func load(files Files, config Config) *ruleset {
 // results are set aside, and unnamed or blank names are not facts.
 func newRule(f *parsedFile, index int, fn *ast.FuncDecl) *rule {
 	r := &rule{file: f, decl: fn, index: index, context: f.importName("context")}
-	r.start, r.end = f.declExtent(fn, "")
-	source := f.src[r.start:r.end]
+	start, end := f.declExtent(fn, "")
+	source := f.src[start:end]
 	r.model = protocol.Rule{
 		ID:          fn.Name.Name,
 		File:        f.path,
