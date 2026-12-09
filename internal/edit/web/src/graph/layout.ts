@@ -150,6 +150,13 @@ export type Tuning = {
  * number of times a wire passes through a node it does not connect, with
  * forward wires bending around nodes (`forwardCurve`).
  *
+ * Rule names are now measured in 12 px sans at weight 600 (Liberation Sans
+ * here), which is narrower, so rule cards shrank. The kept layout still
+ * measures 3,133 x 786 with Fit at 0.42, because the results stacked under a
+ * rule set the width of most units. Counted on the drawn paths in the page,
+ * wires pass under 5 nodes they do not connect, on 2 wires (6 on 3 with mono
+ * rule names); the column below counted with the earlier method.
+ *
  *   layout                                                  box           Fit    through
  *   one node per column, packed, DR (until results stacked)  6,179 x 609   0.22   14
  *   stacked, dagre only, 56 gap, 38 + 34 units of trail      3,945 x 746

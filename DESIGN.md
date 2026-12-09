@@ -62,8 +62,8 @@ canvas about as well as `#a1a1aa` does on the light one.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--font-sans` | `-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif` | All interface text. |
-| `--font-mono` | `ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace` | Identifiers: rule names, fact names, types, file paths. |
+| `--font-sans` | `-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif` | All interface text, and rule names at weight 600 wherever they appear: the canvas, the inspector title, chips, and the rule's name fields. |
+| `--font-mono` | `ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace` | Code: fact names, types, file paths. |
 | `--text-base` | 14 px / 20 px | Inspector body, dialog text. |
 | `--text-sm` | 13 px / 18 px | Control labels, toasts. |
 | `--text-xs` | 12 px / 16 px | Node names, popover rows, tooltips. |
@@ -118,7 +118,7 @@ only for `:focus-visible`.
 `.field` is `--control` tall with `--radius`, an `--input` border, a `--popover`
 fill, and 13 px text. Focus swaps the border for `--ring` and adds the ring. An
 invalid field (`aria-invalid="true"`) uses `--error` for both. Placeholders are
-`--muted-foreground`. Identifier fields add `.mono`.
+`--muted-foreground`. Fact name and type fields add `.mono`; a rule name field adds `.rule-name` (sans, 600).
 
 ### Small parts
 
@@ -165,7 +165,7 @@ A rule and a fact must be told apart at a glance and at any zoom.
 | Height | 36 px | 26 px |
 | Surface | `--card`, 1 px `--border`, `--shadow-xs` | `--muted`, 1 px `--border`, no shadow |
 | Lead | A 20 px tile, `--radius-sm`, `--accent` fill, with the `square-function` icon, findings or not | A 14 px icon, no tile: `log-in` for an input, `circle-dot` for a derived fact, `flag` for a requested output |
-| Name | Mono, 12 px, weight 600 | Mono, 12 px, weight 400 |
+| Name | Sans, 12 px, weight 600 | Mono, 12 px, weight 400 |
 | Second text | None | None. The type is in the tooltip and the inspector |
 | Trailing | Nothing. The Edit button (`.btn-outline.btn-icon.btn-sm`, `square-pen`) sits on the card's top edge near its right end, half above the card and clear of the name, on hover, focus, and selection (on touch, selection) | Problem badge when it has findings |
 | Findings | A `.badge` with the count on the card's top-left corner, half above it, in the `.badge-error` or `.badge-warning` colours over the card's surface. It takes no width and stays clear of the Edit button | The problem badge after the name |

@@ -136,7 +136,7 @@
 .chip-glyph > svg { width: 12px; height: 12px; }
 .chip-glyph[data-glyph="flag"] { color: var(--primary); }
 .chip-name { min-width: 0; overflow: hidden; font-size: var(--text-xs); line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
-.chip-rule .chip-name { font-weight: 600; }
+.chip-rule .chip-name { font-family: var(--font-sans); font-weight: 600; }
 .chip-remove {
   appearance: none;
   position: relative;

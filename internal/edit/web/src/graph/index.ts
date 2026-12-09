@@ -72,16 +72,17 @@ const grab = { rule: { x: 26, y: 18 }, fact: { x: 18, y: 13 } };
 const placeholderSize = { rule: { width: 200, height: metrics.rule.height }, fact: { width: 220, height: metrics.fact.height } };
 
 /**
- * Canvas text measurement in the fonts graph.css draws node text in: names in
- * --font-mono at 12 px, badge counts in --font-sans at 11 px. Cached: each
- * text is measured once per font load.
+ * Canvas text measurement in the fonts graph.css draws node text in: rule
+ * names in --font-sans at 12 px and weight 600, fact names in --font-mono at
+ * 12 px, badge counts in --font-sans at 11 px. Cached: each text is measured
+ * once per font load.
  */
 function canvasMeasure(): Measure {
   const context = document.createElement('canvas').getContext('2d');
   const style = getComputedStyle(document.documentElement);
   const mono = style.getPropertyValue('--font-mono').trim() || 'monospace';
   const sans = style.getPropertyValue('--font-sans').trim() || 'sans-serif';
-  const fonts = { rule: `600 12px ${mono}`, fact: `400 12px ${mono}`, badge: `500 11px ${sans}` };
+  const fonts = { rule: `600 12px ${sans}`, fact: `400 12px ${mono}`, badge: `500 11px ${sans}` };
   const cache = new Map<string, number>();
   return (text, font) => {
     const key = `${font}\u0000${text}`;

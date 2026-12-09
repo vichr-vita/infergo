@@ -84,7 +84,8 @@
   background: var(--card);
   box-shadow: var(--shadow-xs);
 }
-.node-rule .node-name { font-weight: 600; }
+/* Rule names are set in the interface font, fact names and types in mono: one more difference between the two. */
+.node-rule .node-name { font-family: var(--font-sans); font-weight: 600; }
 .node-tile {
   flex: none;
   display: inline-flex;
@@ -193,7 +194,7 @@
   border-radius: calc(var(--radius-sm) / var(--zoom, 1));
   background: inherit;
   color: var(--foreground);
-  font: 600 calc(var(--text-2xs) / var(--zoom, 1))/1.2 var(--font-mono);
+  font: 600 calc(var(--text-2xs) / var(--zoom, 1))/1.2 var(--font-sans);
   white-space: normal;
   overflow-wrap: normal;
 }
@@ -295,7 +296,7 @@
 .graph-ghost.placeholder-rule { width: 200px; }
 .graph-ghost.placeholder-fact { width: 160px; padding-right: 12px; }
 .graph-ghost-name { color: var(--muted-foreground); }
-.graph-ghost.placeholder-rule .graph-ghost-name { font-weight: 600; }
+.graph-ghost.placeholder-rule .graph-ghost-name { font-family: var(--font-sans); font-weight: 600; }
 .graph-ghost.refused { border-color: var(--muted-foreground); box-shadow: var(--shadow-xs); opacity: 0.5; }
 .graph-ghost.refused :is(.node-tile, .node-icon) { color: var(--muted-foreground); }
 
@@ -333,7 +334,7 @@
   color: var(--foreground);
   font: 400 var(--text-xs)/20px var(--font-mono);
 }
-.placeholder-rule .placeholder-field { font-weight: 600; }
+.placeholder-rule .placeholder-field { font-family: var(--font-sans); font-weight: 600; }
 .placeholder-field::placeholder { color: var(--muted-foreground); font-weight: 400; }
 .placeholder-fact .placeholder-field { width: 120px; }
 .placeholder-fact .placeholder-type { flex: none; width: 72px; padding: 0 8px; border-left: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--text-2xs); }
