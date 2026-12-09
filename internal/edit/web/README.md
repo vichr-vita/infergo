@@ -201,11 +201,18 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   or a rule with the results docked under it, and the canvas draws every node
   and wire at anchor plus offset (`#shown`, `#shownRects`). Positions that are
   saved, navigated, fitted, or shown in the minimap are always anchors. A
-  dragged node is pinned to the pointer; wired bodies follow it part of the
-  way, bodies in its way step aside, and a forward wire never folds. Organize,
-  Undo, and the first draw set the anchors and glide the offsets to zero. A
-  new wire and a placed node give one kick each (`#snap`, `#land`), with a
-  spark along the wire and a ripple under the node.
+  dragged node is pinned to the pointer; bodies up to three wires away follow
+  it part of the way, bodies in its way step aside, no wire pulls one body
+  onto another, and a forward wire never folds. A node let go on top of
+  another takes the nearest free spot and slides there (`#clearDrop`).
+  Organize, Undo, and the first draw set the anchors and glide the offsets to
+  zero, all in step. A new wire and a placed node give one kick each (`#snap`,
+  `#land`), with a spark along the wire and a ripple under the node. In Light
+  mode the simulation is `calm`: a weaker pull, no overshoot, half the kick.
+- Offsets are drawn in steps of half a screen pixel (`#shown`), and a frame
+  redraws only the nodes that took a step and the wires at their ports. That
+  is what keeps a drag at the cost it had before the springs; do not place
+  every displaced node on every frame.
 - The canvas requests frames only while the simulation is awake (`#wake`,
   `#tick`). It sleeps when every offset and speed is under the thresholds in
   `motion`, also while a node is held still, and then sets the offsets to
