@@ -27,10 +27,10 @@ export type Measure = (text: string, font: Font) => number;
 export const metrics = {
   rule: {
     height: 36, minWidth: 120, maxWidth: 320,
-    /** Border, left padding, the 20 px icon tile, and the gap after it. */
+    /** Border, left padding, the 20 px icon tile (which shows the problem count when there is one), and the gap after it. */
     lead: 1 + 8 + 20 + 8,
-    /** Gap, the 24 px Edit button, right padding, and border. */
-    trail: 8 + 24 + 5 + 1,
+    /** Right padding and border. The Edit button overlays the end of the card, so it takes no room. */
+    trail: 12 + 1,
   },
   fact: {
     height: 26, minWidth: 72, maxWidth: 320,
@@ -40,7 +40,9 @@ export const metrics = {
     trail: 12 + 1,
   },
   /** A problem badge: at least 18 px, 4 px padding each side, and the gap before it (the node's flex gap). */
-  badge: { minWidth: 18, pad: 8, gap: { rule: 8, fact: 6 } },
+  badge: { minWidth: 18, pad: 8, gap: 6 },
+  /** A rule's icon tile: 20 px, and 3 px padding each side when it holds a count of three digits. */
+  tile: { width: 20, pad: 6 },
   slack: 1,
 };
 
@@ -57,34 +59,54 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
 
 /**
  * The size of a node: fixed height, width fitted to its whole name between the
- * bounds, rounded up to whole pixels. A rule always keeps room for a badge of
- * up to two digits beside its Edit button, so a finding appearing or the
- * pointer arriving never changes its width. A fact makes room for a badge only
- * while it has one.
+ * bounds, rounded up to whole pixels. A rule's problem count takes the place
+ * of its icon tile and its Edit button overlays the end of the card, so a
+ * finding appearing or the pointer arriving never changes its width (only a
+ * count above 99 widens the tile). A fact makes room for a badge only while it
+ * has one.
  */
 export function nodeSize(content: NodeContent, measure: Measure): Size {
   if (content.kind === 'rule') {
     const { height, minWidth, maxWidth, lead, trail } = metrics.rule;
-    const badge = badgeWidth(content.problems > 99 ? String(content.problems) : '99', measure) + metrics.badge.gap.rule;
-    const width = lead + measure(content.name, 'rule') + badge + trail + metrics.slack;
+    const tile = content.problems > 99 ? Math.max(metrics.tile.width, measure(String(content.problems), 'badge') + metrics.tile.pad) : metrics.tile.width;
+    const width = lead - metrics.tile.width + tile + measure(content.name, 'rule') + trail + metrics.slack;
     return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
   }
   const { height, minWidth, maxWidth, lead, trail } = metrics.fact;
-  const badge = content.problems ? badgeWidth(String(content.problems), measure) + metrics.badge.gap.fact : 0;
+  const badge = content.problems ? badgeWidth(String(content.problems), measure) + metrics.badge.gap : 0;
   const width = lead + measure(content.name, 'fact') + badge + trail + metrics.slack;
   return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
 }
 
+/**
+ * The rule name split in two at the camel-case hump that balances the halves
+ * best, for the two-line label of the overview tier. One part when there is no
+ * hump.
+ */
+export function nameLines(name: string): [string] | [string, string] {
+  let best: [string, string] | undefined;
+  for (let index = 1; index < name.length; index++) {
+    const before = name[index - 1]!, at = name[index]!, after = name[index + 1] ?? '';
+    const hump = /[A-Z]/.test(at) && (/[a-z0-9]/.test(before) || (/[A-Z]/.test(before) && /[a-z]/.test(after)));
+    if (!hump && !(before === '_' && at !== '_')) continue;
+    const halves: [string, string] = [name.slice(0, index), name.slice(index)];
+    if (!best || Math.max(...halves.map(part => part.length)) < Math.max(...best.map(part => part.length))) best = halves;
+  }
+  return best ?? [name];
+}
+
 /** Spacing of Organize and of placing a new node beside its neighbours, in canvas units. */
 export const spacing = {
-  /** Gap between a rule and a fact it produces: the two read as one step. */
+  /** Gap between a rule and a fact it produces that is not stacked under it (a second producer's result). */
   produce: 24,
   /** Gap between a fact and a rule that reads it: where one step hands over to the next. */
-  read: 56,
-  /** Vertical gap between nodes stacked in one column. */
+  read: 40,
+  /** Vertical gap between units stacked in one column. */
   node: 16,
   /** Clear space kept around a placed node, and between nodes Organize packs side by side. */
   clearance: 12,
+  /** A rule's results stack under it: indented this far from the rule's left edge, `gap` apart. */
+  stack: { indent: 16, gap: 6 },
 };
 
 /** The rect of a node at a position. */
@@ -120,68 +142,122 @@ function wiresOf(graph: Graph): Wire[] {
 export type Tuning = {
   ranker: 'network-simplex' | 'tight-tree' | 'longest-path';
   align?: 'UL' | 'UR' | 'DL' | 'DR';
-  /** Weight of a rule-to-result wire; higher keeps a result in the column right after its rule and level with it. */
+  /** Weight of a wire from a rule to a fact stacked under another producer. */
   produceWeight: number;
 };
 
 /*
  * Organize, measured on the bonus ruleset (26 rules, 40 facts, 66 nodes) with
- * names at 7.2 units per character, as Chromium draws 12 px monospace. Wire is
- * the summed straight distance from each wire's start to its end. Fit is the
- * zoom that shows everything on a 1440 x 900 window.
+ * names at 7.2 units per character, as Chromium draws 12 px monospace. Fit is
+ * the zoom that shows everything on a 1440 x 900 window. Through is the
+ * number of times a wire passes through a node it does not connect, with
+ * forward wires bending around nodes (`forwardCurve`).
  *
- *   layout                                           box           wire     Fit
- *   before: dagre ranks, one 48 gap, typed pills     6,727 x 479   16,028   0.20
- *   packed, network-simplex, no align, node gap 20   6,172 x 537   22,829   0.22
- *   packed, longest-path, no align                   6,172 x 495   19,770   0.22
- *   packed, network-simplex, UL                      6,172 x 452   22,249   0.22
- *   packed, network-simplex, UR                      6,172 x 614   21,033   0.22
- *   packed, network-simplex, DL                      6,172 x 748   25,735   0.22
- *   packed, network-simplex, DR                      6,172 x 657   19,298   0.22
- *   packed, network-simplex, DR, node gap 16 (kept)  6,179 x 609   16,211   0.22
- *   (tight-tree ranks this graph as network-simplex does; a produce weight of
- *   1 or 8 changes nothing here, but 8 keeps results level with their rules
- *   when a reader pulls the other way.)
+ *   layout                                                  box           Fit    through
+ *   one node per column, packed, DR (until results stacked)  6,179 x 609   0.22   14
+ *   stacked, dagre only, 56 gap, 38 + 34 units of trail      3,945 x 746
+ *   stacked, slim cards, 40 gap, packed, network-simplex     3,149 x 746   0.42   1
+ *   stacked, slim cards, 40 gap, packed, network-simplex, DR 3,149 x 995   0.42   8
+ *   stacked, slim cards, 40 gap, packed, longest-path, UL    3,129 x 710   0.42   10
+ *   stacked, slim cards, 40 gap, packed, longest-path (kept) 3,133 x 786   0.42   4
  *
- * The width is the floor for a strictly left-to-right drawing: the chain from
- * role through RoleRate, BaseBonus, ... to paymentReference is 27 nodes that
- * must sit end to end, about 5,140 units of nodes plus 13 produce gaps and 13
- * read gaps. Packing removes everything beyond that chain; only a narrower
- * node or a drawing that wraps the chain could go further.
+ * A result no longer takes a column of its own: a rule and the facts it
+ * produces are one unit, the rule card with its results stacked under it, so
+ * the chain from role to paymentReference is 13 units long instead of 27
+ * nodes. Dagre ranks units and the facts nothing produces; packing then
+ * removes the room dagre leaves when a column holds one wide unit, which here
+ * is little. Longest-path keeps the main chain on one band and its wires are
+ * the shortest (11,950 units summed along the drawn paths, against 13,700 for
+ * network-simplex, whose chain wanders diagonally), at three more crossings.
  */
-export const tuning: Tuning = { ranker: 'network-simplex', align: 'DR', produceWeight: 8 };
+export const tuning: Tuning = { ranker: 'longest-path', produceWeight: 8 };
 
 /**
- * Lays out every node left to right. Dagre ranks and orders the nodes (each
- * rule one column after what it reads, each result one column after its
- * rule) and sets their vertical positions. Then the columns are packed: a
- * node starts right after the nodes before it that it is wired to (24 units
- * after its producer, 56 after a fact it reads) or that share its height band,
- * not after the widest node of the column before. Last, a fact nothing
- * produces (an input) moves right until it sits just before its first reader.
- * Returns top-left corners in whole canvas units, with the top-left of the
- * drawing at (0, 0). Throws when dagre returns geometry that cannot be drawn.
+ * What Organize moves as one piece: a rule with the results stacked under it
+ * (each fact under its first producer), or a fact nothing produces. `members`
+ * lists node keys top to bottom.
+ */
+type Unit = { key: string; members: string[] };
+
+/** The units of a graph, and the unit each node key belongs to. */
+function unitsOf(graph: Graph): { units: Unit[]; unitOf: Map<string, string> } {
+  const units: Unit[] = [];
+  const unitOf = new Map<string, string>();
+  for (const rule of graph.rules.values()) {
+    const key = ruleKey(rule.id);
+    const members = [key];
+    for (const fact of rule.produces) {
+      const info = graph.facts.get(fact.name);
+      const fk = factKey(fact.name);
+      if (info?.producers[0] === rule.id && !unitOf.has(fk) && !members.includes(fk)) members.push(fk);
+    }
+    for (const member of members) unitOf.set(member, key);
+    units.push({ key, members });
+  }
+  for (const info of graph.facts.values()) {
+    const key = factKey(info.name);
+    if (unitOf.has(key)) continue;
+    unitOf.set(key, key);
+    units.push({ key, members: [key] });
+  }
+  return { units, unitOf };
+}
+
+/** Offsets of a unit's members from its top-left corner, and the unit's size. */
+function stackOf(members: readonly string[], sizeOf: (key: string) => Size): { offsets: Map<string, Point>; size: Size } {
+  const offsets = new Map<string, Point>();
+  const [head, ...results] = members;
+  const first = sizeOf(head!);
+  offsets.set(head!, { x: 0, y: 0 });
+  let width = first.width, y = first.height;
+  for (const key of results) {
+    const size = sizeOf(key);
+    y += spacing.stack.gap;
+    offsets.set(key, { x: spacing.stack.indent, y });
+    width = Math.max(width, spacing.stack.indent + size.width);
+    y += size.height;
+  }
+  return { offsets, size: { width, height: y } };
+}
+
+/**
+ * Lays out every node left to right. A rule and its results are one unit,
+ * the results stacked under the rule (see `stackOf`). Dagre ranks and orders
+ * the units (each one column after what it reads) and sets their vertical
+ * positions. Then the columns are packed: a unit starts right after the units
+ * before it that it is wired to (40 units after a fact it reads) or that share
+ * its height band, not after the widest unit of the column before. Last, a
+ * fact nothing produces (an input) moves right until it sits just before its
+ * first reader. Returns top-left corners in whole canvas units, with the
+ * top-left of the drawing at (0, 0). Throws when dagre returns geometry that
+ * cannot be drawn.
  */
 export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, settings: Tuning = tuning): Map<string, Point> {
-  const keys = nodeKeys(graph);
   const sizeOf = (key: string) => sizes.get(key) ?? { width: 120, height: 30 };
-  const wires = wiresOf(graph);
+  const { units, unitOf } = unitsOf(graph);
+  const stacks = new Map(units.map(unit => [unit.key, stackOf(unit.members, sizeOf)]));
+  // Wires between units. A rule's own results and a rule reading its own result (a cycle) join nothing.
+  const wires: Wire[] = [];
+  for (const wire of wiresOf(graph)) {
+    const from = unitOf.get(wire.from), to = unitOf.get(wire.to);
+    if (from && to && from !== to) wires.push({ from, to, produce: wire.produce });
+  }
   const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
   dagre.setGraph({ rankdir: 'LR', ranker: settings.ranker, align: settings.align, ranksep: spacing.read, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
-  for (const key of keys) dagre.setNode(key, { ...sizeOf(key) });
-  for (const wire of wires) dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.produce ? settings.produceWeight : 1 }, `${wire.from}>${wire.to}`);
+  for (const unit of units) dagre.setNode(unit.key, { ...stacks.get(unit.key)!.size });
+  wires.forEach((wire, index) => dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.produce ? settings.produceWeight : 1 }, `${index}`));
   dagreLayout(dagre);
 
   // Dagre puts every node of a rank on one vertical line, so the line is the rank.
   type Box = { key: string; rank: number; x: number; y: number; width: number; height: number };
   const boxes = new Map<string, Box>();
   const lines: number[] = [];
-  for (const key of keys) {
-    const node = dagre.node(key);
+  for (const unit of units) {
+    const node = dagre.node(unit.key);
     const x = node?.x, y = node?.y;
-    if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`Invalid node geometry: ${key}`);
-    const { width, height } = sizeOf(key);
-    boxes.set(key, { key, rank: Math.round(x), x: 0, y: y - height / 2, width, height });
+    if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`Invalid node geometry: ${unit.key}`);
+    const { width, height } = stacks.get(unit.key)!.size;
+    boxes.set(unit.key, { key: unit.key, rank: Math.round(x), x: 0, y: y - height / 2, width, height });
     lines.push(Math.round(x));
   }
   const ranks = [...new Set(lines)].sort((a, b) => a - b);
@@ -189,7 +265,6 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
 
   const before = new Map<string, Wire[]>(), after = new Map<string, Wire[]>();
   for (const wire of wires) {
-    if (!boxes.has(wire.from) || !boxes.has(wire.to)) continue;
     before.set(wire.to, [...before.get(wire.to) ?? [], wire]);
     after.set(wire.from, [...after.get(wire.from) ?? [], wire]);
   }
@@ -224,22 +299,28 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
     if (Number.isFinite(limit) && limit > box.x) box.x = limit;
   }
 
-  const placed = new Map<string, Point>();
+  const corners = new Map<string, Point>();
   const bounds = boundsOf(boxes.values()) ?? { x: 0, y: 0 };
-  for (const box of boxes.values()) placed.set(box.key, { x: Math.round(box.x - bounds.x), y: Math.round(box.y - bounds.y) });
-  return placed;
+  for (const unit of units) {
+    const box = boxes.get(unit.key)!;
+    for (const [key, offset] of stacks.get(unit.key)!.offsets) {
+      corners.set(key, { x: Math.round(box.x - bounds.x + offset.x), y: Math.round(box.y - bounds.y + offset.y) });
+    }
+  }
+  // In the graph's node order, as every other position map.
+  return new Map(nodeKeys(graph).map(key => [key, corners.get(key)!]));
 }
 
 /**
  * The nearest free spot for a node of `size` wanted at `want`: the same x, the
  * y moved down or up in small steps until it clears every rect in `others` by
- * the clearance. Rounded to whole units.
+ * the clearance. `down` searches downwards only. Rounded to whole units.
  */
-export function freeSpot(want: Point, size: Size, others: readonly Rect[]): Point {
+export function freeSpot(want: Point, size: Size, others: readonly Rect[], down = false): Point {
   const step = 8;
   for (let index = 0; index < 400; index++) {
-    // 0, +1, -1, +2, -2, ... steps
-    const offset = index === 0 ? 0 : (index % 2 ? 1 : -1) * Math.ceil(index / 2) * step;
+    // 0, +1, -1, +2, -2, ... steps, or 0, +1, +2, ... downwards
+    const offset = down ? index * step : index === 0 ? 0 : (index % 2 ? 1 : -1) * Math.ceil(index / 2) * step;
     const candidate = { x: Math.round(want.x), y: Math.round(want.y + offset) };
     if (!others.some(rect => overlaps(rectAt(candidate, size), rect, spacing.clearance))) return candidate;
   }
@@ -258,27 +339,71 @@ function neighbours(graph: Graph, key: string): { before: string[]; after: strin
 }
 
 /**
- * Where a node that just appeared goes: right of what flows into it (a result
- * right of its rule, a reader right of its fact), else left of what it flows
- * into (an input left of its reader), vertically centred on those neighbours,
- * then moved clear of every other node. Undefined when no neighbour is placed.
+ * Where a node that just appeared goes. A result goes under its rule, below
+ * the rule's other results stacked there, as Organize stacks them. Any other
+ * node goes right of what flows into it (a reader right of its fact), else
+ * left of what it flows into (an input left of its reader), vertically
+ * centred on those neighbours. Then it moves clear of every other node.
+ * Undefined when no neighbour is placed.
  */
 export function besideNeighbours(graph: Graph, key: string, size: Size, placed: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): Point | undefined {
   const { before, after } = neighbours(graph, key);
-  const rects = (keys: string[]) => keys.flatMap(other => {
+  const rectOf = (other: string) => {
     const at = placed.get(other);
-    return at ? [rectAt(at, sizes.get(other) ?? { width: 0, height: 0 })] : [];
-  });
+    return at ? rectAt(at, sizes.get(other) ?? { width: 0, height: 0 }) : undefined;
+  };
+  const rects = (keys: string[]) => keys.flatMap(other => rectOf(other) ?? []);
+  if (key.startsWith('fact:')) {
+    const producer = before.find(rule => placed.has(rule));
+    if (producer) return underRule(graph, key, size, producer, placed, sizes);
+  }
   const middle = (list: Rect[]) => list.reduce((sum, rect) => sum + rect.y + rect.height / 2, 0) / list.length - size.height / 2;
   const left = rects(before);
   const right = rects(after);
   let want: Point | undefined;
-  // A result goes just after its rule; a reader after its fact, and an input before its reader, at the wider gap.
-  const gap = key.startsWith('fact:') ? spacing.produce : spacing.read;
-  if (left.length) want = { x: Math.max(...left.map(rect => rect.x + rect.width)) + gap, y: middle(left) };
+  if (left.length) want = { x: Math.max(...left.map(rect => rect.x + rect.width)) + spacing.read, y: middle(left) };
   else if (right.length) want = { x: Math.min(...right.map(rect => rect.x)) - spacing.read - size.width, y: middle(right) };
   if (!want) return undefined;
   return freeSpot(want, size, allRects(placed, sizes));
+}
+
+/**
+ * The spot for result `key` of `rule`: indented under the rule, below the
+ * results already stacked there. The stack's own nodes need only the stack's
+ * gap; everything else keeps the usual clearance.
+ */
+function underRule(graph: Graph, key: string, size: Size, rule: string, placed: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): Point {
+  const ruleRect = rectAt(placed.get(rule)!, sizes.get(rule) ?? { width: 0, height: 0 });
+  const stack = [rule];
+  let bottom = ruleRect.y + ruleRect.height;
+  for (const fact of graph.rules.get(rule.slice(rule.indexOf(':') + 1))?.produces ?? []) {
+    const other = factKey(fact.name);
+    const at = placed.get(other);
+    if (other === key || !at) continue;
+    const rect = rectAt(at, sizes.get(other) ?? { width: 0, height: 0 });
+    if (!stacked(ruleRect, rect)) continue;
+    stack.push(other);
+    bottom = Math.max(bottom, rect.y + rect.height);
+  }
+  // A stack node shrunk by clearance - gap on each side, tested with the clearance, keeps exactly the gap.
+  const shrink = spacing.clearance - spacing.stack.gap;
+  const others = [...placed].map(([other, at]) => {
+    const rect = rectAt(at, sizes.get(other) ?? { width: 0, height: 0 });
+    return stack.includes(other) ? { x: rect.x + shrink, y: rect.y + shrink, width: rect.width - 2 * shrink, height: rect.height - 2 * shrink } : rect;
+  });
+  return freeSpot({ x: ruleRect.x + spacing.stack.indent, y: bottom + spacing.stack.gap }, size, others, true);
+}
+
+/**
+ * Whether `result` sits stacked under or over `rule`: their horizontal extents
+ * overlap, its left edge is right of the rule's elbow trunk and left of the
+ * rule's out port, and they do not overlap vertically. Such a produce wire is
+ * drawn as an elbow (see `wirePath`).
+ */
+export function stacked(rule: Rect, result: Rect): boolean {
+  const minimum = elbow.trunk + elbow.radius + arrow.length;
+  return result.x >= rule.x + minimum && result.x < rule.x + rule.width
+    && (result.y >= rule.y + rule.height || result.y + result.height <= rule.y);
 }
 
 function allRects(placed: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): Rect[] {
@@ -287,7 +412,7 @@ function allRects(placed: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string,
 
 /**
  * Places `keys` one at a time, each beside a neighbour already placed when it
- * has one (so a new rule's new result goes right of the rule), else under
+ * has one (so a new rule's new result goes under the rule), else under
  * everything at the left edge. Adds to `placed` and returns it.
  */
 export function placeAll(graph: Graph, keys: readonly string[], placed: Map<string, Point>, sizes: ReadonlyMap<string, Size>): Map<string, Point> {
@@ -365,17 +490,112 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
 /**
  * The wire between two node rects, from the middle of the source's right edge
  * to just before the middle of the target's left edge, where `arrowPath`
- * draws the head. A forward wire is a horizontal cubic Bézier. A backward one
+ * draws the head. A produce wire into a result stacked under (or over) its
+ * rule is a short elbow out of the rule's bottom (or top) edge, like a branch
+ * in a tree view. A forward wire is a horizontal cubic Bézier. A backward one
  * (target left of source) takes the rounded detour of `detour`.
  */
-export function wirePath(from: Rect, to: Rect): string {
-  const start = { x: from.x + from.width, y: from.y + from.height / 2 };
+export function wirePath(from: Rect, to: Rect, produce = false, obstacles: readonly Rect[] = []): string {
   const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
-  if (end.x >= start.x) {
-    const bend = Math.max(24, Math.min(160, (end.x - start.x) / 2));
-    return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(end.x - bend)},${r(end.y)} ${r(end.x)},${r(end.y)}`;
-  }
+  if (produce && stacked(from, to)) return rounded(elbowPoints(from, end), elbow.radius);
+  const start = { x: from.x + from.width, y: from.y + from.height / 2 };
+  if (end.x >= start.x) return curvePath(forwardCurve(start, end, obstacles));
   return rounded(detour(start, end, from, to), detourSpacing.radius);
+}
+
+/** A run of cubic Béziers: a start point, then each segment's two controls and its end. */
+type Curve = { start: Point; segments: [Point, Point, Point][] };
+
+function curvePath(curve: Curve): string {
+  let d = `M${r(curve.start.x)},${r(curve.start.y)}`;
+  for (const [a, b, end] of curve.segments) d += ` C${r(a.x)},${r(a.y)} ${r(b.x)},${r(b.y)} ${r(end.x)},${r(end.y)}`;
+  return d;
+}
+
+/** One horizontal S-curve from `start` to `end`, leaving and arriving level. */
+function sCurve(start: Point, end: Point): [Point, Point, Point] {
+  const bend = Math.max(24, Math.min(160, (end.x - start.x) / 2));
+  return [{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end];
+}
+
+/** Points along a curve, for testing it against obstacles. */
+function samples(curve: Curve, perSegment = 24): Point[] {
+  const points = [curve.start];
+  let from = curve.start;
+  for (const [a, b, end] of curve.segments) {
+    for (let step = 1; step <= perSegment; step++) {
+      const t = step / perSegment, u = 1 - t;
+      points.push({
+        x: u * u * u * from.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t * t * t * end.x,
+        y: u * u * u * from.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * end.y,
+      });
+    }
+    from = end;
+  }
+  return points;
+}
+
+/** The obstacles a curve passes through, by index. */
+function hitsOf(curve: Curve, obstacles: readonly Rect[]): number[] {
+  const points = samples(curve);
+  const hits: number[] = [];
+  obstacles.forEach((rect, index) => {
+    if (points.some(p => p.x > rect.x && p.x < rect.x + rect.width && p.y > rect.y && p.y < rect.y + rect.height)) hits.push(index);
+  });
+  return hits;
+}
+
+/** Room a detour keeps from the nodes it passes, and the run it takes to change height before them. */
+export const avoidSpacing = { clearance: 10, run: 40 };
+
+/**
+ * A forward wire from `start` to `end`. Usually the plain S-curve. When that
+ * passes through one of `obstacles` (nodes it does not connect), the wire
+ * bends above or below them instead: a curve up or down to a level lane
+ * clear of the nodes, the lane past them, and a curve back down or up into the
+ * port. It keeps whichever of the three crosses the fewest nodes, the plain
+ * curve on a tie, then the one that travels least far up or down.
+ */
+export function forwardCurve(start: Point, end: Point, obstacles: readonly Rect[]): Curve {
+  const plain: Curve = { start, segments: [sCurve(start, end)] };
+  const hit = hitsOf(plain, obstacles);
+  if (!hit.length) return plain;
+  const { clearance, run } = avoidSpacing;
+  const blocking = hit.map(index => obstacles[index]!);
+  const left = Math.max(start.x + run / 2, Math.min(...blocking.map(rect => rect.x)) - clearance);
+  const right = Math.min(end.x - run / 2, Math.max(...blocking.map(rect => rect.x + rect.width)) + clearance);
+  if (right <= left) return plain;
+  // Moves a lane past every node on its stretch, away from the wire's ends, until it is clear.
+  const settle = (lane: number, up: boolean) => {
+    for (let round = 0; round < obstacles.length; round++) {
+      const inWay = obstacles.filter(rect => rect.x < right && rect.x + rect.width > left && rect.y - clearance < lane && rect.y + rect.height + clearance > lane);
+      if (!inWay.length) return lane;
+      lane = up ? Math.min(...inWay.map(rect => rect.y)) - clearance : Math.max(...inWay.map(rect => rect.y + rect.height)) + clearance;
+    }
+    return lane;
+  };
+  const above = settle(Math.min(...blocking.map(rect => rect.y)) - clearance, true);
+  const below = settle(Math.max(...blocking.map(rect => rect.y + rect.height)) + clearance, false);
+  const around = (lane: number): Curve => {
+    const into = { x: Math.max(start.x + run / 2, left - run), y: lane }, out = { x: Math.min(end.x - run / 2, right + run), y: lane };
+    return { start, segments: [sCurve(start, into), [{ x: into.x + (out.x - into.x) / 3, y: lane }, { x: out.x - (out.x - into.x) / 3, y: lane }, out], sCurve(out, end)] };
+  };
+  const travel = (lane: number) => Math.abs(start.y - lane) + Math.abs(end.y - lane);
+  const options = [{ curve: plain, hits: hit.length, travel: 0 }];
+  for (const lane of [above, below]) options.push({ curve: around(lane), hits: hitsOf(around(lane), obstacles).length, travel: travel(lane) });
+  options.sort((a, b) => a.hits - b.hits || a.travel - b.travel);
+  return options[0]!.curve;
+}
+
+/** The elbow of a stacked result: its trunk this far right of the rule's left edge, and its corner radius. */
+export const elbow = { trunk: 6, radius: 2 };
+
+/** The corners of an elbow from `rule` to `end`: down (or up) the trunk from inside the rule's edge, then right into the port. */
+export function elbowPoints(rule: Rect, end: Point): Point[] {
+  const x = rule.x + elbow.trunk;
+  // The wire starts a unit inside the card, which paints over it, so no gap shows at the edge.
+  const y = end.y > rule.y + rule.height ? rule.y + rule.height - 1 : rule.y + 1;
+  return [{ x, y }, { x, y: end.y }, end];
 }
 
 /** The short leg out of and into a port, the room kept around both nodes, and the corner radius of a backward wire. */

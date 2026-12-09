@@ -8,7 +8,7 @@
 // The pure functions below decide how far the view moves; View applies them.
 // The only animation frames are a reveal (once, 150 ms) and the edge pan
 // while a drag rests near an edge. At rest nothing runs.
-import type { Rect } from './layout';
+import { boundsOf, type Rect } from './layout';
 
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
@@ -38,21 +38,61 @@ export function fitTransform(bounds: Rect, width: number, height: number, insets
   };
 }
 
-/** Below this zoom 12 px names fall under 7 px on screen: a first view that would need it shows Actual size instead. */
-export const readableZoom = 0.6;
+/**
+ * How much a node shows at a zoom. At `detail` and above, everything. From
+ * `overview` up to `detail`, rule names at a constant 11 px on screen and facts
+ * as bare shapes. Below `overview`, every node is a plain shape: on the bonus
+ * ruleset, two-line rule labels start to collide at about 0.32.
+ */
+export const zoomTiers = { detail: 0.6, overview: 0.35 };
+
+export type Tier = 'detail' | 'overview' | 'shapes';
+
+export function tierOf(k: number): Tier {
+  if (k >= zoomTiers.detail - 1e-6) return 'detail';
+  return k >= zoomTiers.overview - 1e-6 ? 'overview' : 'shapes';
+}
 
 /**
- * The first view of a graph, also shown after Organize and its Undo: Fit
- * (never above Actual size) when the whole graph fits at a readable zoom.
- * Otherwise Actual size at the graph's left end, where inputs start, with the
- * graph's vertical middle at the middle of the room the insets leave.
+ * The first view of a graph made of `rects`, also shown after Organize and
+ * its Undo: Fit (never above Actual size) when the whole graph fits at a zoom
+ * where rule names can be read (the overview tier). Otherwise that zoom at
+ * the graph's left end, where inputs start, panned down to the band of that
+ * left part that holds the most nodes, so an outlying node never leaves the
+ * view on empty canvas.
  */
-export function firstView(bounds: Rect, width: number, height: number, insets: Insets = noInsets): Transform {
+export function firstView(rects: readonly Rect[], width: number, height: number, insets: Insets = noInsets): Transform {
+  const bounds = boundsOf(rects) ?? { x: 0, y: 0, width: 1, height: 1 };
   const fit = fitTransform(bounds, width, height, insets);
-  if (fit.k >= readableZoom - 1e-6) return fit;
-  const middle = insets.top + (height - insets.top - insets.bottom) / 2;
-  // Whole pixels at Actual size keep text crisp.
-  return { x: Math.round(insets.left - bounds.x), y: Math.round(middle - (bounds.y + bounds.height / 2)), k: 1 };
+  if (fit.k >= zoomTiers.overview - 1e-6) return fit;
+  const k = zoomTiers.overview;
+  const room = { width: width - insets.left - insets.right, height: height - insets.top - insets.bottom };
+  const window = { left: bounds.x, right: bounds.x + room.width / k };
+  const seen = rects.filter(rect => rect.x < window.right && rect.x + rect.width > window.left);
+  const band = densestBand(seen, room.height / k);
+  return { x: Math.round(insets.left - bounds.x * k), y: Math.round(insets.top + room.height / 2 - (band.top + band.bottom) / 2 * k), k };
+}
+
+/** The vertical span `length` tall that holds the most of `rects` whole, tightened to the rects it holds. */
+function densestBand(rects: readonly Rect[], length: number): { top: number; bottom: number } {
+  let best = { count: -1, top: 0, bottom: 0 };
+  for (const start of rects) {
+    const inside = rects.filter(rect => rect.y >= start.y && rect.y + rect.height <= start.y + length);
+    if (inside.length <= best.count) continue;
+    best = { count: inside.length, top: start.y, bottom: Math.max(...inside.map(rect => rect.y + rect.height)) };
+  }
+  return best.count < 0 ? { top: 0, bottom: 0 } : best;
+}
+
+/** Whether a viewport of `size` under `transform` shows at least part of one of `rects`. */
+export function showsAny(transform: Transform, size: Size, rects: Iterable<Rect>): boolean {
+  const { x, y, k } = transform;
+  if (!(k > 0) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+  for (const rect of rects) {
+    const left = rect.x * k + x, top = rect.y * k + y;
+    if (left < size.width && left + rect.width * k > 0 && top < size.height && top + rect.height * k > 0) return true;
+  }
+  return false;
 }
 
 /**
@@ -258,11 +298,11 @@ export class View {
     else this.set(target, true);
   }
 
-  /** The first view, also shown after Organize: see firstView. `glide` moves there over 150 ms. */
-  open(glide = false) {
+  /** The first view of `rects`, also shown after Organize: see firstView. `glide` moves there over 150 ms. */
+  open(rects: readonly Rect[], glide = false) {
     const { width, height } = this.size;
     if (!width || !height) return;
-    const target = firstView(this.#bounds, width, height, this.#insets);
+    const target = firstView(rects, width, height, this.#insets);
     const fitted = near(target, fitTransform(this.#bounds, width, height, this.#insets));
     if (glide) this.glideTo(target, fitted);
     else this.set(target, fitted);
