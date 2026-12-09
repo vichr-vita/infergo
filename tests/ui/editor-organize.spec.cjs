@@ -1,7 +1,7 @@
 // Organize: the one button that moves nodes the user has placed. It lays the
 // graph out left to right, saves the result, and its toast offers Undo, which
 // puts every node back where it was.
-const { test, expect, bonusNodes, positions, fit, toast, moveTowardCentre, nodeBoxes } = require('./editor-fixture.cjs');
+const { test, expect, bonusNodes, positions, fit, toast, moveTowardCentre, nodeBoxes, transform } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
 
@@ -84,4 +84,26 @@ test('after Organize every producer is left of its readers and no two nodes over
     }
   }
   expect(overlaps).toEqual([]);
+});
+
+test('Organize stacks each rule\'s results under it, indented, and Fit then reads at 0.40 or more', async ({ app: page, editor }) => {
+  await page.locator('[data-action="organize"]').click();
+  await expect(toast(page)).toContainText('Organized');
+  const all = await settledAs(page, editor);
+  await fit(page);
+
+  // A fact with one producer is stacked under it: indented 16 units from the rule's left edge, wholly below the card.
+  const produced = await page.locator('[data-edge^="produce:"]').evaluateAll(edges => edges.map(edge => edge.dataset.edge.slice('produce:'.length).split('>')));
+  const producers = new Map();
+  for (const [rule, fact] of produced) producers.set(fact, [...(producers.get(fact) ?? []), rule]);
+  const boxes = await nodeBoxes(page);
+  const stacked = produced.filter(([, fact]) => producers.get(fact).length === 1);
+  expect(stacked.length).toBeGreaterThan(20);
+  for (const [rule, fact] of stacked) {
+    const at = all[`fact:${fact}`], from = all[`rule:${rule}`];
+    expect(at.x - from.x, `${fact} is indented under ${rule}`).toBeCloseTo(16, 0);
+    expect(boxes[`fact:${fact}`].y, `${fact} is below ${rule}`).toBeGreaterThanOrEqual(boxes[`rule:${rule}`].y + boxes[`rule:${rule}`].height - 0.5);
+  }
+  // The stacks are tall and narrow, so the whole bonus ruleset fits a 1440 x 900 window at a size that can be read.
+  expect((await transform(page)).k).toBeGreaterThanOrEqual(0.4);
 });

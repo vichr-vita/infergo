@@ -1,7 +1,7 @@
 // The page around the canvas: it fits every width, shows no sentences at rest,
 // explains controls with tooltips instead of title attributes, and has a keys
 // dialog and a Find field.
-const { test, expect, ruleNode, node, expectFits, inspect, fit, toast, settled } = require('./editor-fixture.cjs');
+const { test, expect, ruleNode, factNode, node, expectFits, inspect, fit, toast, settled, nodeBoxes, viewAtRest } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -154,4 +154,122 @@ test('Fit shows every node and the zoom buttons change the zoom', async ({ app: 
   await expect.poll(() => page.evaluate(() => window.infergoCanvas.transform().k)).toBeLessThanOrEqual(k + 0.001);
   await expect(node(page, 'rule:FinalBonus')).toHaveCount(1);
   await settled(page);
+});
+
+test('Find counts its matches, Enter and Shift+Enter step through them, and Esc puts focus on the current match', async ({ app: page }) => {
+  const count = page.locator('#find-count');
+  const current = page.locator('[data-node][data-find-current]');
+  const matching = (await page.locator('[data-node]').evaluateAll(nodes => nodes.map(element => element.dataset.node)))
+    .filter(key => key.slice(key.indexOf(':') + 1).toLowerCase().includes('tenure'));
+  expect(matching.length).toBeGreaterThan(2);
+  const total = matching.length;
+
+  await expect(count).toHaveText('');
+  await page.locator('#graph-root').focus();
+  await page.keyboard.press('/');
+  await page.keyboard.type('tenure');
+  await expect(count).toHaveText(new RegExp(`^1/${total}$`));
+  await expect(current).toHaveCount(1);
+  const first = await current.getAttribute('data-node');
+  expect(matching).toContain(first);
+
+  // Enter steps forward through every match once and wraps; each step moves the mark.
+  const seen = [first];
+  for (let step = 2; step <= total; step++) {
+    await page.keyboard.press('Enter');
+    await expect(count).toHaveText(`${step}/${total}`);
+    await expect(current).toHaveCount(1);
+    seen.push(await current.getAttribute('data-node'));
+  }
+  expect([...seen].sort()).toEqual([...matching].sort());
+  await page.keyboard.press('Enter');
+  await expect(count).toHaveText(`1/${total}`);
+  await expect(current).toHaveAttribute('data-node', first);
+
+  // Shift+Enter steps back, wrapping to the last match.
+  await page.keyboard.press('Shift+Enter');
+  await expect(count).toHaveText(`${total}/${total}`);
+  await expect(current).toHaveAttribute('data-node', seen.at(-1));
+  await page.keyboard.press('Shift+Enter');
+  await expect(count).toHaveText(`${total - 1}/${total}`);
+  const target = await current.getAttribute('data-node');
+
+  // Esc closes Find and leaves focus on the node it was on, so the keyboard carries on from there.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#find')).toBeHidden();
+  await expect(node(page, target)).toBeFocused();
+  await expect(current).toHaveCount(0);
+
+  // No match: the count says so, and nothing is marked.
+  await page.keyboard.press('/');
+  await page.keyboard.type('nothing matches this');
+  await expect(count).toHaveText('0');
+  await expect(current).toHaveCount(0);
+});
+
+test.describe('a node selected under a bottom sheet', () => {
+  test.use({ viewport: { width: 600, height: 800 } });
+
+  test('is brought fully above the sheet', async ({ app: page }) => {
+    // Zoomed in, so the graph reaches the bottom of the canvas, take the lowest rule in view: the sheet will open over it.
+    await page.locator('[data-action="zoom-in"]').click();
+    await page.locator('[data-action="zoom-in"]').click();
+    await viewAtRest(page);
+    const lowest = await page.evaluate(() => {
+      const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
+      const inside = [...document.querySelectorAll('[data-node^="rule:"]')]
+        .map(element => ({ key: element.dataset.node, box: element.getBoundingClientRect() }))
+        .filter(({ box }) => box.left >= view.left && box.right <= view.right && box.bottom <= view.bottom && box.top >= view.top);
+      return inside.sort((a, b) => b.box.bottom - a.box.bottom)[0]?.key;
+    });
+    expect(lowest).toBeDefined();
+    const before = (await nodeBoxes(page))[lowest];
+    await node(page, lowest).focus();
+    await page.keyboard.press(' ');
+    await expect(page.locator('#inspector')).toHaveAttribute('data-kind', 'rule');
+    const sheet = await page.locator('#inspector').boundingBox();
+    expect(sheet.y + sheet.height).toBeGreaterThan(780);
+    expect(before.y + before.height, 'the sheet covers the node until the canvas moves it').toBeGreaterThan(sheet.y + 10);
+
+    // The canvas glides the node clear of the sheet, and keeps it inside the canvas.
+    const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+    await expect.poll(async () => {
+      const box = (await nodeBoxes(page))[lowest];
+      return box.y + box.height <= sheet.y + 0.5 && box.y >= view.y - 0.5 && box.x >= view.x - 0.5 && box.x + box.width <= view.x + view.width + 0.5;
+    }).toBe(true);
+  });
+});
+
+test('no tooltip shows after a press or while a fact is held, and one needs the pointer to enter an element after a release', async ({ app: page }) => {
+  const tip = page.locator('.tooltip');
+  const zoomIn = page.locator('[data-action="zoom-in"]');
+  const organize = page.locator('[data-action="organize"]');
+  // The tooltip needs a rest of 400 ms; a tooltip that must not appear is given longer than that.
+  const rest = () => page.waitForTimeout(600);
+
+  await zoomIn.hover();
+  await expect(tip).toBeVisible();
+  await page.mouse.down();
+  await expect(tip).toBeHidden();
+  await page.mouse.up();
+  await rest();
+  await expect(tip).toBeHidden();
+  // Entering another element shows its tooltip again.
+  await organize.hover();
+  await expect(tip).toContainText('Organize');
+
+  // A held fact: the tooltips of controls stay away until it is put down.
+  await page.mouse.move(700, 500);
+  await expect(tip).toBeHidden();
+  await factNode(page, 'financeRequired').focus();
+  await page.keyboard.press('w');
+  await expect(page.locator('#announcer')).toContainText('Holding financeRequired');
+  await organize.hover();
+  await rest();
+  await expect(tip).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(factNode(page, 'financeRequired')).toBeFocused();
+  await page.mouse.move(700, 500);
+  await organize.hover();
+  await expect(tip).toContainText('Organize');
 });

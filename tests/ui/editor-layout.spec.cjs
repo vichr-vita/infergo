@@ -3,7 +3,7 @@
 // reload and a restart, and nothing but Organize moves a node the user has
 // placed. Moving never touches a Go file or the history.
 const {
-  test, expect, bonusNodes, node, ruleNode, factNode, positions, transform, fit, toast, moveTowardCentre, settled, ready,
+  test, expect, bonusNodes, bonusRules, node, ruleNode, factNode, positions, transform, fit, toast, moveTowardCentre, settled, ready, viewAtRest, tier,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -140,4 +140,72 @@ test('moving a node creates no history entry', async ({ app: page, editor }) => 
   await expect(page.locator('#history-popover')).toBeVisible();
   await expect(page.locator('#history-popover .history-list > li:not(.history-cursor)')).toHaveCount(0);
   await expect(page.locator('#undo')).toBeDisabled();
+});
+
+test('at Fit every rule name is whole and at least 10.5 px tall on screen, in the overview tier', async ({ app: page }) => {
+  await fit(page);
+  expect(await tier(page)).toBe('overview');
+  const labels = await page.locator('[data-node^="rule:"]').evaluateAll(nodes => {
+    const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
+    return nodes.map(element => {
+      const text = element.querySelector('.node-label-text');
+      const box = text.getBoundingClientRect();
+      return {
+        name: element.dataset.rule, shown: text.textContent, height: box.height,
+        // The name is wider than its slim card on screen, and it may overhang it. It must not be cut off at the canvas's edge.
+        inside: box.left >= view.left - 0.5 && box.right <= view.right + 0.5 && box.top >= view.top - 0.5 && box.bottom <= view.bottom + 0.5,
+      };
+    });
+  });
+  expect(labels).toHaveLength(bonusRules);
+  for (const label of labels) {
+    expect(label.shown, `${label.name}'s label`).toBe(label.name);
+    expect(label.height, `${label.name}'s label height`).toBeGreaterThanOrEqual(10.5);
+    expect(label.inside, `${label.name}'s label lies inside the canvas`).toBe(true);
+  }
+});
+
+test('the view is remembered: after a reload the zoom and the pan are where they were left', async ({ app: page }) => {
+  await fit(page);
+  await page.locator('[data-action="zoom-in"]').click();
+  await page.locator('[data-action="zoom-in"]').click();
+  await page.mouse.move(700, 500);
+  await page.mouse.wheel(120, 80);
+  const left = await viewAtRest(page);
+  expect(left.k).toBeGreaterThan(0.6);
+  // The page keeps the view a moment after it stops moving: wait until storage holds this one.
+  await expect.poll(() => page.evaluate(() => {
+    const key = Object.keys(localStorage).find(name => name.startsWith('infergo.view:'));
+    return key && JSON.parse(localStorage.getItem(key));
+  })).toEqual(expect.objectContaining({ k: expect.closeTo(left.k, 3), x: expect.closeTo(left.x, 0), y: expect.closeTo(left.y, 0) }));
+
+  await page.reload();
+  await ready(page);
+  await expect.poll(async () => {
+    const now = await transform(page);
+    return Math.max(Math.abs(now.k - left.k) * 1000, Math.abs(now.x - left.x), Math.abs(now.y - left.y));
+  }).toBeLessThan(1);
+  expect(await tier(page)).toBe('detail');
+});
+
+test('a layout that puts one node far from the rest still opens on a view that shows nodes', async ({ page, editor }) => {
+  // Fit to this graph would be far below the smallest readable zoom, so the first view is that zoom at the left end.
+  await page.goto(editor.url);
+  await ready(page);
+  const nodes = Object.fromEntries(Object.entries(rounded(await positions(page))).filter(([key]) => key !== 'rule:TenureAward'));
+  nodes['rule:TenureAward'] = { x: 60000, y: 40000 };
+  editor.writeOutside('infergo.layout.json', `${JSON.stringify({ version: 1, nodes }, null, 1)}\n`);
+  await page.evaluate(() => localStorage.clear());
+
+  await page.reload();
+  await ready(page);
+  const shown = () => page.evaluate(() => {
+    const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
+    return [...document.querySelectorAll('[data-node]')].filter(element => {
+      const box = element.getBoundingClientRect();
+      return box.right > view.left && box.left < view.right && box.bottom > view.top && box.top < view.bottom;
+    }).length;
+  });
+  await expect.poll(shown).toBeGreaterThan(0);
+  expect((await viewAtRest(page)).k).toBeGreaterThanOrEqual(0.35 - 0.001);
 });
