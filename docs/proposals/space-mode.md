@@ -122,7 +122,45 @@ because it is how the canvas responds to a hand, and none of the sky.
 
 ## Measurements
 
-Filled in as the work lands.
+Measured on 2026-12-09 in headless Chromium at 1440 by 900 on a scratch copy
+of the bonus ruleset, zoomed to Fit: one rule dragged through 120 pointer
+moves, one move per frame, out along a slant and back. The figures are
+Chromium's `Performance.getMetrics` (script, style recalculation, layout, and
+all task time) per pointer move, and the page's own frame intervals. Each is
+the median of five runs. "Before" is `main` at `b663a03`.
+
+| Per pointer move | Before, Light | After, Light | Before, Space | After, Space |
+| --- | --- | --- | --- | --- |
+| Script | 12.6 ms | 13.2 ms | 12.5 ms | 11.4 ms |
+| Style | 2.0 ms | 6.1 ms | 1.9 ms | 5.7 ms |
+| Layout | 0.1 ms | 0.3 ms | 0.1 ms | 0.2 ms |
+| All tasks | 18.4 ms | 24.6 ms | 18.2 ms | 27.3 ms |
+| Frame interval, median | 16.7 ms | 16.7 ms | 16.7 ms | 16.7 ms |
+| Frame interval, 95th percentile | 16.7 ms | 16.8 ms | 16.8 ms | 16.8 ms |
+
+| After the drag | Before | After |
+| --- | --- | --- |
+| Settling after release, all tasks | 76 ms | 132 ms Light, 154 ms Space |
+| Two idle seconds, script | 0 ms | 0 ms |
+| Two idle seconds, all tasks | 0.3 ms | 0.3 ms |
+
+Script plus layout per move is where it was, which was the budget. Style
+costs about 4 ms more per move, because several nodes now move in a frame
+where one did, and the drag still holds 60 frames per second. The settle
+costs more because it is about a second of drawn frames where there was one
+redraw. Idle is unchanged: nothing runs.
+
+The first build did not meet the budget: script was 32 ms and style 31 ms per
+move, and the 95th percentile frame was 33 ms. A pull fades along the wires
+but reaches most of the graph, so every frame gave most nodes a new transform
+a fraction of a pixel from the last, and a layout read in the same frame
+recalculated their styles. Offsets are now drawn in steps of half a screen
+pixel, and a frame reroutes only the wires of nodes that took a step.
+
+The sky redraws in a median of 0.3 ms of script per pan or zoom step
+(measured before the halos and the larger star count were added). The halos
+are sprites stamped per bright star and the clouds are a CSS background, so
+neither adds a gradient to a redraw.
 
 ## Review rounds
 

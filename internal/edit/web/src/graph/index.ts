@@ -132,7 +132,7 @@ const drawnStep = 0.5;
 const arrival = { spread: 0.08, spreadMost: 36 };
 
 /** A glide starts the leftmost column at once and the rightmost this many seconds later. */
-const glideSweep = 0.14;
+const glideSweep = 0.2;
 
 /** How long a new wire and a new node keep the class their one-shot animation runs on, in milliseconds. */
 const freshFor = 700;

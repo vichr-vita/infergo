@@ -39,8 +39,8 @@ export const motion = {
   /** A wire that runs left to right at rest keeps at least this gap between its ends, or its resting gap if smaller. */
   flowGap: 8,
   /** The spring of a glide (Organize, the first draw): close to critically damped. */
-  glideStiffness: 240,
-  glideDamping: 28,
+  glideStiffness: 150,
+  glideDamping: 23,
   /** A body closer than this to its anchor and slower than this is at rest. */
   restOffset: 0.05,
   restSpeed: 2,
