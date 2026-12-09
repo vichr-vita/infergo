@@ -259,9 +259,11 @@ test('removing an input takes its field out of the Inputs struct', async ({ app:
   expect(editor.read('facts.go')).toContain('`fact:"loyaltyYears"`');
   await expect(inspectorTitle(page)).toHaveText('loyaltyYears');
 
+  // No rule reads the new input, so nothing but the field goes with it and Delete acts at once, with no question.
   await view(page).locator('[data-action="delete"]').click();
-  await view(page).locator('.inline-confirm').getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(factNode(page, 'loyaltyYears')).toHaveCount(0);
+  await expect(view(page).locator('.inline-confirm')).toHaveCount(0);
+  await expect(toast(page)).toContainText('loyaltyYears');
   expect(editor.read('facts.go')).toBe(before);
   await expect(inspector(page)).toBeHidden();
 });

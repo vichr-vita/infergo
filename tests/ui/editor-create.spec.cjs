@@ -8,7 +8,8 @@ test.describe.configure({ timeout: 60_000 });
 const stub = [
   '// LoyaltyTopUp TODO: state the requirement.',
   'func LoyaltyTopUp() (loyaltyTopUp bool, err error) {',
-  '\treturn loyaltyTopUp, errors.New("LoyaltyTopUp is not implemented")',
+  '\terr = errors.New("LoyaltyTopUp is not implemented")',
+  '\treturn',
   '}',
   '',
 ].join('\n');
