@@ -140,7 +140,7 @@ export class View {
   #bounds: Rect = { x: 0, y: 0, width: 1, height: 1 };
   #insets: Insets = noInsets;
   #transform: Transform = { x: 0, y: 0, k: 1 };
-  /** True after Fit map until the next other move, so a resize or a new graph fits again. */
+  /** True while the view shows exactly Fit, for the Fit button's pressed state. */
   #fitted = false;
   #pointers = new Map<number, Point>();
   #pan?: { start: Point; last: Point; moved: boolean; pinch?: { distance: number; midpoint: Point } };
@@ -331,7 +331,9 @@ export class View {
     viewport.addEventListener('scroll', () => {
       if (viewport.scrollLeft || viewport.scrollTop) { viewport.scrollLeft = 0; viewport.scrollTop = 0; }
     });
-    new ResizeObserver(() => { if (this.#fitted) this.fit(); else this.#report(); }).observe(viewport);
+    // A resize (the inspector opening, the window changing) leaves the view
+    // where it is, so a click that opens the inspector never moves the node.
+    new ResizeObserver(() => this.#report()).observe(viewport);
 
     viewport.addEventListener('wheel', event => {
       event.preventDefault();
