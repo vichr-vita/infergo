@@ -32,8 +32,10 @@ export const motion = {
   reach: 160,
   /** Bodies make room for the held one while their boxes are closer than this, */
   margin: 10,
-  /** giving way by this share of the overlap each step. */
+  /** giving way by this share of the overlap each step, */
   giveWay: 0.15,
+  /** and changing the side they leave by only when another keeps them this much nearer their anchor. */
+  sideHold: 16,
   /** A wire that runs left to right at rest keeps at least this gap between its ends, or its resting gap if smaller. */
   flowGap: 8,
   /** The spring of a glide (Organize, the first draw): close to critically damped. */
@@ -266,10 +268,12 @@ export class Simulation {
 
   /**
    * While a body is held, the bodies in its way part from it, and the bodies
-   * in their way part from them, outward from the held body: a body closer
+   * in their way part from them, outward from the held body. A body closer
    * than `margin` to one already settled this step, and closer than it rested,
-   * moves away along the axis on which the two overlap least, by a share of
-   * the overlap, and stops closing on it. The held body never gives way.
+   * leaves by whichever side keeps it nearest its own anchor, so a node the
+   * held one is dragged across steps aside and then slips back behind it
+   * rather than being pushed along. It moves a share of the way each step
+   * and stops closing on what it left. The held body never gives way.
    */
   #makeRoom() {
     const count = this.#bodies.length, states = this.#states;
@@ -285,16 +289,20 @@ export class Simulation {
           const overY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + motion.margin;
           if (overX <= 0 || overY <= 0) continue;
           const state = states[index]!;
-          // Away from the wall: the way its centre already lies from the wall's.
-          if (overX < overY) {
-            const side = Math.sign(b.x + b.width / 2 - a.x - a.width / 2) || 1;
-            state.x += overX * motion.giveWay * side;
-            if (state.vx * side < 0) state.vx = 0;
-          } else {
-            const side = Math.sign(b.y + b.height / 2 - a.y - a.height / 2) || 1;
-            state.y += overY * motion.giveWay * side;
-            if (state.vy * side < 0) state.vy = 0;
-          }
+          // The four ways out, as the shift each takes; the one it is already leaving by is the side its centre lies on, along the axis of least overlap.
+          const ways = [
+            { x: a.x - motion.margin - b.width - b.x, y: 0 }, { x: a.x + a.width + motion.margin - b.x, y: 0 },
+            { x: 0, y: a.y - motion.margin - b.height - b.y }, { x: 0, y: a.y + a.height + motion.margin - b.y },
+          ];
+          const current = overX < overY ? (b.x + b.width / 2 < a.x + a.width / 2 ? 0 : 1) : (b.y + b.height / 2 < a.y + a.height / 2 ? 2 : 3);
+          const far = (way: Point) => Math.hypot(state.x + way.x, state.y + way.y);
+          let best = current;
+          for (const [other, way] of ways.entries()) if (far(way) < far(ways[best]!) - (best === current ? motion.sideHold : 0)) best = other;
+          const way = ways[best]!;
+          state.x += way.x * motion.giveWay;
+          state.y += way.y * motion.giveWay;
+          if (state.vx * way.x < 0) state.vx = 0;
+          if (state.vy * way.y < 0) state.vy = 0;
           settled.add(index);
           pushed.push(index);
         }

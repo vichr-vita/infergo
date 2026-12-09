@@ -124,6 +124,24 @@ test('bodies make room for the held one and return when it has gone, and anchors
   assert.deepEqual(simulation.displaced(), []);
 });
 
+test('a body the held one is dragged across steps aside, then slips back behind it instead of being pushed along', () => {
+  const simulation = new Simulation();
+  const bodies: Body[] = [
+    { keys: ['held'], rect: { x: 0, y: 0, width: 200, height: 36 } },
+    { keys: ['inTheWay'], rect: { x: 0, y: 200, width: 200, height: 36 } },
+  ];
+  simulation.setWorld(bodies, [], 0);
+  let furthest = 0;
+  for (let y = 0; y <= 600; y += 4) {
+    simulation.drag({ x: 0, y });
+    simulation.advance(frame);
+    furthest = Math.max(furthest, Math.abs(simulation.offset('inTheWay')?.y ?? 0));
+  }
+  settle(simulation);
+  assert.ok(furthest > 10 && furthest < 60, `it moved aside, never far from its anchor: ${furthest}`);
+  assert.ok(Math.abs(simulation.offset('inTheWay')?.y ?? 0) < 0.01, 'and is back on its anchor once the held body has passed');
+});
+
 test('a body pushed by the held one pushes the next along, and all hang still while it is held', () => {
   const simulation = new Simulation();
   const bodies: Body[] = [
