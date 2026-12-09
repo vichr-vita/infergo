@@ -859,6 +859,8 @@ class Canvas {
     const k = this.#view.transform.k;
     const overview = this.#tier === 'overview' ? this.#decideOverview(k) : undefined;
     const changed = this.#setOverview(overview);
+    // Facts named for a rule's sake were given room against the looks before these; choose them again.
+    if (changed) this.#drawNames(this.#store.state);
     if (changed || this.#wiresZoom !== k) this.#drawWires(this.#store.state);
     this.#yieldMinimap();
   }

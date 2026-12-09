@@ -347,3 +347,13 @@ test('at Fit, pointing at a rule names those of its facts whose names have room,
   await expect(factNode(page, 'tenureMonths').locator('.node-name')).toBeVisible();
   await expect(factNode(page, 'tenureMonths').locator('.node-name')).toHaveText('tenureMonths');
 });
+
+test('a rule pointed at while Fit settles names its facts again once the looks are decided, over no other node', async ({ app: page }) => {
+  // The pointer reaches the rule in the same task as the Fit press, before the overview's looks for the new zoom exist.
+  await page.evaluate(() => {
+    document.querySelector('[data-action="fit"]').click();
+    document.querySelector('[data-node="rule:FinalBonus"]').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+  });
+  await expect(ruleNode(page, 'FinalBonus')).toHaveClass(/showing/);
+  expect(overlappingBoxes(await nodeBoxesAtRest(page))).toEqual([]);
+});
