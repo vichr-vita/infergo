@@ -122,10 +122,13 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 
 /* ---- Toast ------------------------------------------------------------------------ */
 
-/* While the inspector is a bottom sheet, main.ts lifts the toast above it with --toast-lift. */
+/* While the inspector is a bottom sheet, main.ts lifts the toast above it with --toast-lift; while it is a panel,
+   --toast-right centres the toast on the canvas. Where the canvas is wide enough for the minimap (180 px, 12 px from
+   the edge) and the zoom group, the toast keeps 202 px clear on both sides, so it never runs into them. */
 .toast-host {
   position: fixed;
-  right: 0;
+  right: var(--toast-right, 0px);
+  container-type: inline-size;
   bottom: calc(16px + var(--toast-lift, 0px));
   left: 0;
   z-index: 60;
@@ -139,7 +142,9 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 .toast[data-kind="receipt"] .toast-icon { color: var(--success-foreground); }
 .toast-warning .toast-icon { color: var(--warning-foreground); }
 .toast-error .toast-icon { color: var(--error-foreground); }
-.toast-message { min-width: 0; padding: 3px 0; overflow-wrap: anywhere; }
+.toast-message { min-width: 0; padding: 3px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast-note { display: inline-flex; flex: none; margin-left: -4px; color: var(--muted-foreground); }
+@container (min-width: 720px) { .toast-host .toast { max-width: min(480px, calc(100cqw - 404px)); } }
 .toast[data-kind="opened"] .toast-message { font-family: var(--font-mono); font-size: var(--text-xs); }
 .toast:has(.toast-action[hidden]) { padding-right: 12px; }
 .toast-action { flex: none; }

@@ -92,7 +92,7 @@ gesture writes this, with examples from the bonus ruleset:
 | Delete on a rule, or in its inspector | Removes the doc comment and the declaration. Asks first only when another rule reads its result or a requested output would lose its producer. |
 | Delete on an input, or Remove in its inspector | Removes that field from `Inputs`. |
 | `F2` on a fact, or Rename in its inspector | Renames the result in its producer, the parameter in every reader, each use inside those bodies, and the `fact` tag in `Inputs` or `Outputs`. The Go field name does not change. |
-| `F2` on a rule, or Rename in its inspector | Renames the function, the first word of its doc comment, and the references in the package and its tests. Callers in other packages are not updated, and the toast says so. |
+| `F2` on a rule, or Rename in its inspector | Renames the function, the first word of its doc comment, and the references in the package and its tests. Callers in other packages are not updated, and the toast's info icon says so. |
 | Click the requirement in the inspector | Rewrites the doc comment, wrapped at 80 columns. Enter saves, Shift+Enter adds a line, Esc cancels. |
 | `A` on a rule, or + beside Reads in its inspector | Opens a list of every fact; facts that cannot be wired are disabled with the reason. Choosing one adds the read. |
 | The Requested output switch | Adds or removes a field with a `fact` tag in the `Outputs` struct. |

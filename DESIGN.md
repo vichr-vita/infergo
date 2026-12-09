@@ -137,7 +137,12 @@ invalid field (`aria-invalid="true"`) uses `--error` for both. Placeholders are
   `--accent`.
 - `.toast` is a `--popover` surface with a border, `--radius-xl`,
   `--shadow-md`, 13 px text, and at most one action. Toasts appear at the
-  bottom centre, one at a time, and leave after 6 seconds or on the next one.
+  bottom centre of the canvas, one at a time, and leave after 6 seconds or on
+  the next one. A receipt shows its label only; a note that comes with it
+  sits behind a 14 px `info` icon after the label, in its tooltip. The toast
+  is at most 480 px wide and keeps 202 px clear at both sides where the
+  minimap can show, so it never runs into the minimap or the zoom group; a
+  longer label ends in an ellipsis and is whole in a tooltip.
   After Edit, a toast confirms where the code editor opened with the
   `square-arrow-out-up-right` icon and `file:line` in mono, no other words,
   and leaves after 2 seconds. Pressing Edit again restarts its timer.

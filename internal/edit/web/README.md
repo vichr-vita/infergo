@@ -219,8 +219,12 @@ the control needs its own `aria-label`. Changing `data-tip` while it shows
 updates it.
 Never use `title`.
 
-**Toast.** One at a time, bottom centre. A receipt shows its label with Undo
-(the newest applied entry) or Redo (just undone). A refusal has the warning
+**Toast.** One at a time, bottom centre of the canvas. A receipt shows its
+label with Undo (the newest applied entry) or Redo (just undone), and redraws
+when the history changes, which may arrive after the receipt. A receipt's
+`note` is behind an info icon (`.toast-note`) after the label: its tooltip,
+and the toast's accessible description. A label too long for the toast ends
+in an ellipsis and is whole in its tooltip. A refusal has the warning
 look, an error the error look, and an info notice shows its message and its
 optional action. After Edit, an `opened` notice shows only `file:line` with
 the `square-arrow-out-up-right` icon and leaves after 2 s; pressing Edit again

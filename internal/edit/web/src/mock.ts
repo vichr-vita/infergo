@@ -34,7 +34,7 @@ export interface MockApi extends Api {
 }
 
 type Entry = { receipt: Receipt; before?: Model; after?: Model };
-type Outcome = { model: Model; changes: Change[]; label: string } | { refusal: Refusal };
+type Outcome = { model: Model; changes: Change[]; label: string; note?: string } | { refusal: Refusal };
 
 const refuse = (reason: Refusal['reason'], message: string, related?: string[]): Outcome =>
   ({ refusal: { reason, message, ...(related ? { related } : {}) } });
@@ -79,8 +79,8 @@ export function mockApi(options: MockOptions = {}): MockApi {
     scheduleCheck();
   }
 
-  function record(next: Model, changes: Change[], label: string, source: Receipt['source']): Receipt {
-    const receipt: Receipt = { id: nextId++, label, source, files: receiptFiles(changes), time: new Date().toISOString() };
+  function record(next: Model, changes: Change[], label: string, source: Receipt['source'], note?: string): Receipt {
+    const receipt: Receipt = { id: nextId++, label, source, files: receiptFiles(changes), time: new Date().toISOString(), ...(note ? { note } : {}) };
     if (source === 'disk') {
       const touched = new Set(changes.map(change => change.file));
       for (const entry of entries.slice(0, cursor)) {
@@ -129,7 +129,7 @@ export function mockApi(options: MockOptions = {}): MockApi {
     apply: op => respond<ApplyReply>(() => {
       const outcome = applyOp(model, op);
       if ('refusal' in outcome) return { kind: 'refused', refusal: outcome.refusal };
-      const receipt = record(outcome.model, outcome.changes, outcome.label, 'editor');
+      const receipt = record(outcome.model, outcome.changes, outcome.label, 'editor', outcome.note);
       return { kind: 'ok', value: { revision, receipt } };
     }),
     undo: () => respond(() => step('undo')),
@@ -224,7 +224,7 @@ export function applyOp(current: Model, op: Op): Outcome {
       if (!target.reads.some(read => read.name === op.fact)) return refuse('not_found', `${target.id} does not read ${op.fact}`);
       const uses = countUses(target.source, op.fact) - 1;
       const outcome = fail(rewrite(target, decl => { decl.params = decl.params.filter(field => field.name !== op.fact); }), `Unwired ${op.fact} from ${target.id}`);
-      if ('label' in outcome && uses > 0) outcome.label += `. ${uses} ${uses === 1 ? 'use remains' : 'uses remain'} in the body`;
+      if ('label' in outcome && uses > 0) outcome.note = `${uses} ${uses === 1 ? 'use remains' : 'uses remain'} in its body`;
       return outcome;
     }
     case 'add_rule': {
@@ -268,7 +268,7 @@ export function applyOp(current: Model, op: Op): Outcome {
       changes[0] = { file: target.file, rule: op.to, before, after: target.source };
       target.id = op.to;
       target.requirement = requirementOf(target.source);
-      return done(`Renamed rule ${op.rule} to ${op.to}`);
+      return { ...done(`Renamed rule ${op.rule} to ${op.to}`), note: 'Callers in other packages are not updated' };
     }
     case 'rename_fact': {
       if (!graph.facts.has(op.fact)) return refuse('not_found', `No fact named ${op.fact}`);
