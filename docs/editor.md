@@ -119,7 +119,7 @@ come from the bonus ruleset.
 | Drag a rule's port onto empty canvas, or press + beside Results in the inspector | Opens a name and type field, then appends `name type` to the rule's result list. |
 | Drag a rule's port onto a fact that nothing produces | Appends that fact to the rule's results with the type its readers use. |
 | Select a wire and press Delete, or press Remove in its inspector | Removes that parameter or result. The body is left alone. If the body still uses the name, the compiler's error appears on the rule. |
-| Delete on a rule, or Delete in its inspector | After one confirmation, removes the doc comment and the declaration. |
+| Delete on a rule, or Delete in its inspector | Removes the doc comment and the declaration. Asks first only when another rule reads its result or a requested output would lose its producer. |
 | Delete on an input, or Remove in its inspector | Removes that field from `Inputs`. |
 | `F2` on a fact, or Rename in its inspector | Renames the result in its producer, the parameter in every reader, each use inside those bodies, and the `fact` tag in `Inputs` or `Outputs` when the fact is part of one. The Go field name does not change. |
 | `F2` on a rule, or Rename in its inspector | Renames the function and the first word of its doc comment, and the references in the package and its tests. Callers in other packages are not updated, and the toast says so. |
