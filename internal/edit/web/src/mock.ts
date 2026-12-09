@@ -4,7 +4,7 @@
 // way the server's rewriter would (single-line signatures, gofmt-like
 // spacing). It keeps a real undo journal, emits model, history, and check
 // events with believable delays, and refuses what the server refuses:
-// a cyclic add_read, a duplicate, a missing rule, a stale base, a syntax error.
+// a cyclic add_read, a duplicate, a missing rule, a source it cannot parse.
 // Never imported by boot.ts, so it is not in the shipped editor.js.
 import type { Api, Connection, EventHandlers, Result } from './api';
 import { deriveGraph, verdict, verdictMessage, wirePath, type Wire } from './derive';
@@ -168,10 +168,12 @@ export function mockApi(options: MockOptions = {}): MockApi {
       return () => { subscribers.delete(handlers); };
     },
     simulateDiskEdit(rule, source) {
-      const outcome = applyOp(model, { op: 'replace_source', rule, text: source, base: model.rules.find(r => r.id === rule)?.sourceHash ?? '' });
-      if ('refusal' in outcome) throw new Error(outcome.refusal.message);
-      const files = [...new Set(outcome.changes.map(change => change.file))].join(', ');
-      record(outcome.model, outcome.changes, `Changed ${files} in another editor`, 'disk');
+      const next = structuredClone(model);
+      const target = next.rules.find(r => r.id === rule);
+      if (!target) throw new Error(`No rule named ${rule}`);
+      const before = target.source;
+      setSource(next, target, source.replace(/\s+$/, ''));
+      record(next, [{ file: target.file, rule: target.id, before, after: target.source }], `Changed ${target.file} in another editor`, 'disk');
     },
     simulateConnection(state) {
       for (const handlers of subscribers) handlers.connection(state);
@@ -353,19 +355,6 @@ export function applyOp(current: Model, op: Op): Outcome {
       if (!model.inputs.fields.some(field => field.fact === op.fact)) return refuse('not_found', `${op.fact} is not an input`);
       return removeField(model.inputs, op.fact, changes) ?? done(`Removed input ${op.fact}`);
     }
-    case 'replace_source': {
-      const target = rule!;
-      if (op.base !== target.sourceHash) return refuse('stale_base', `${target.id} changed on disk since the pane loaded it`);
-      const decl = parseDecl(op.text);
-      if (typeof decl === 'string') return refuse('syntax_error', decl);
-      if (decl.name !== target.id && graph.rules.has(decl.name)) return refuse('exists', `A rule named ${decl.name} already exists`);
-      const before = target.source;
-      const text = op.format ? formatDecl(op.text) : op.text.replace(/\s+$/, '');
-      setSource(model, target, text);
-      target.id = decl.name;
-      changes.push({ file: target.file, rule: target.id, before, after: text });
-      return done(op.format ? `Edited and formatted the code of ${target.id}` : `Edited the code of ${target.id}`);
-    }
   }
 }
 
@@ -509,50 +498,6 @@ export function renderDecl(decl: Decl): string {
     : decl.results.length === 1 && !decl.results[0]!.name ? ` ${decl.results[0]!.type}`
       : ` (${decl.results.map(renderField).join(', ')})`;
   return [...decl.doc, `func ${decl.name}(${decl.params.map(renderField).join(', ')})${results} ${decl.body}`].join('\n');
-}
-
-/**
- * The mock's stand-in for gofmt, used by replace_source with `format`: the
- * signature on one line with `name type` fields, body lines indented with
- * tabs by brace depth, runs of blanks inside a line collapsed to one space
- * outside strings and comments, no trailing blanks, and at most one empty
- * line in a row. Real gofmt also aligns, spaces operators, and keeps grouped
- * names; this does not.
- */
-export function formatDecl(text: string): string {
-  const decl = parseDecl(text);
-  if (typeof decl === 'string') return text.replace(/\s+$/, '');
-  decl.doc = decl.doc.map(line => line.trimEnd());
-  const body: string[] = [];
-  let depth = 0;
-  for (const raw of decl.body.split('\n')) {
-    const line = collapseBlanks(raw.trim());
-    if (!line) { if (body.at(-1) !== '') body.push(''); continue; }
-    const code = line.replace(/"(\\.|[^"\\])*"|`[^`]*`|'(\\.|[^'\\])*'|\/\/.*$/g, '');
-    const leadingClose = /^[}\])]*/.exec(code)![0].length;
-    body.push('\t'.repeat(Math.max(0, depth - leadingClose)) + line);
-    depth += (code.match(/[{[(]/g) ?? []).length - (code.match(/[}\])]/g) ?? []).length;
-  }
-  decl.body = body.join('\n').replace(/^\t+/, '');
-  return renderDecl(decl);
-}
-
-// Collapses blanks between tokens, leaving strings, runes, and comments alone.
-function collapseBlanks(line: string): string {
-  let out = '';
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]!;
-    if (c === '/' && line[i + 1] === '/') return out + line.slice(i);
-    if (c === '"' || c === '\'' || c === '`') {
-      const end = c === '`' ? line.indexOf('`', i + 1) : findQuoteEnd(line, i);
-      if (end < 0) return out + line.slice(i);
-      out += line.slice(i, end + 1);
-      i = end;
-    } else if (c === ' ' || c === '\t') {
-      if (!out.endsWith(' ')) out += ' ';
-    } else out += c;
-  }
-  return out;
 }
 
 function requirementOf(source: string): string {

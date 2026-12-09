@@ -18,7 +18,7 @@ import (
 
 // commentRefusal is the refusal for an edit that would land on a comment.
 func commentRefusal(rule string) error {
-	return refuse(protocol.ReasonUnsupported, "A comment sits where this edit to %s would land. Make the change in the code pane.", rule)
+	return refuse(protocol.ReasonUnsupported, "A comment sits where this edit to %s would land. Make the change in your editor.", rule)
 }
 
 // insertField inserts "name typ" into list so that it becomes field number

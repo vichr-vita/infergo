@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fixtures } from './fixtures.check';
-import { applyOp, formatDecl, mockApi, parseDecl, wrapComment } from './mock';
+import { applyOp, mockApi, parseDecl, wrapComment } from './mock';
 import type { Check, Model, Op, Rule } from './protocol';
 
 function applied(model: Model, op: Op): Model {
@@ -71,18 +71,6 @@ test('set_requirement rewraps the doc comment at 80 columns', () => {
   assert.deepEqual(wrapComment('short'), ['// short']);
 });
 
-test('replace_source reparses the signature and refuses bad text or a stale base', () => {
-  const before = rule(fixtures.model, 'FinanceRequired');
-  const text = before.source.replace('(cappedBonusCents uint64)', '(cappedBonusCents uint64, managerApproved bool)');
-  const changed = applied(fixtures.model, { op: 'replace_source', rule: 'FinanceRequired', text, base: before.sourceHash });
-  assert.deepEqual(rule(changed, 'FinanceRequired').reads.map(fact => fact.name), ['cappedBonusCents', 'managerApproved']);
-  const broken = applyOp(fixtures.model, { op: 'replace_source', rule: 'FinanceRequired', text: before.source.slice(0, -1), base: before.sourceHash });
-  assert.ok('refusal' in broken && broken.refusal.reason === 'syntax_error');
-  assert.match(broken.refusal.message, /^line \d+:/);
-  const stale = applyOp(fixtures.model, { op: 'replace_source', rule: 'FinanceRequired', text, base: 'old' });
-  assert.ok('refusal' in stale && stale.refusal.reason === 'stale_base');
-});
-
 test('parses grouped names and a named error result', () => {
   const decl = parseDecl('// X does it.\nfunc X(ctx context.Context, a, b int) (sum int, err error) {\n\treturn a + b, nil\n}');
   assert.ok(typeof decl !== 'string');
@@ -108,17 +96,6 @@ test('the computed check is clean on the fixture and reports a hand-made cycle',
   await settled(2);
   assert.equal(checks.at(-1)!.ok, false);
   assert.ok(checks.at(-1)!.kinds.includes('cycle'));
-});
-
-test('replace_source with format reindents and respaces like gofmt, roughly', () => {
-  const original = rule(fixtures.model, 'ReviewRequired');
-  const messy = original.source
-    .replace('cappedBonusCents uint64, approvalsSatisfied bool', 'cappedBonusCents   uint64,approvalsSatisfied bool')
-    .replace('\t\treason := "approval_pending"', '      reason  :=   "approval  pending"   ');
-  assert.equal(formatDecl(messy), original.source.replace('"approval_pending"', '"approval  pending"'));
-  assert.equal(formatDecl(original.source), original.source);
-  const formatted = applied(fixtures.model, { op: 'replace_source', rule: original.id, text: messy, base: original.sourceHash, format: true });
-  assert.equal(rule(formatted, original.id).source, formatDecl(messy));
 });
 
 test('the computed check reports a removed read still used in the body as a Go error on its line', async () => {

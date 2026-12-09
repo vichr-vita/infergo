@@ -248,21 +248,6 @@ func TestApply(t *testing.T) {
 		{name: "set_requested removes", file: "facts.go", op: protocol.Op{Op: "set_requested", Fact: "d", Requested: &unrequested},
 			want:  []substitution{{"type Out struct {\n\tD int `fact:\"d\"`\n}", "type Out struct {\n}"}},
 			label: "Stopped requesting output d"},
-
-		// replace_source
-		{name: "replace_source writes as typed", op: protocol.Op{Op: "replace_source", Rule: "Single",
-			Text: "// Single reads one fact.\nfunc Single(a int) (b int) {\n\treturn  a+1\n}"},
-			want:  []substitution{{"\treturn a\n}\n\n// Lines", "\treturn  a+1\n}\n\n// Lines"}},
-			label: "Edited the code of Single"},
-		{name: "replace_source may rename", op: protocol.Op{Op: "replace_source", Rule: "Single",
-			Text: "// Renamed reads one fact.\nfunc Renamed(a int) (b int) {\n\treturn a\n}"},
-			want: []substitution{{"// Single reads one fact.\nfunc Single(", "// Renamed reads one fact.\nfunc Renamed("}}},
-		{name: "replace_source formats and fixes imports", op: protocol.Op{Op: "replace_source", Rule: "WithContext", Format: true,
-			Text: "// WithContext uses a context.\nfunc WithContext(ctx context.Context, a int) (f int, err error) {\n  return len(strings.Repeat(\"x\", a)), nil\n}"},
-			want: []substitution{{"import (\n\t\"context\"\n\t\"errors\"\n)", "import (\n\t\"context\"\n\t\"strings\"\n)"},
-				{"// WithContext uses a context and returns an error.\nfunc WithContext(ctx context.Context, a int) (f int, err error) {\n\tif a < 0 {\n\t\treturn 0, errors.New(\"negative\")\n\t}\n\treturn a, nil\n}",
-					"// WithContext uses a context.\nfunc WithContext(ctx context.Context, a int) (f int, err error) {\n\treturn len(strings.Repeat(\"x\", a)), nil\n}"}},
-			label: "Edited and formatted the code of WithContext"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -270,11 +255,7 @@ func TestApply(t *testing.T) {
 			if files == nil {
 				files = baseFiles()
 			}
-			op := test.op
-			if op.Op == protocol.OpReplaceSource {
-				op.Base = ruleHash(t, files, op.Rule)
-			}
-			result, err := Apply(files, rulesConfig, op)
+			result, err := Apply(files, rulesConfig, test.op)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -298,17 +279,9 @@ func TestApply(t *testing.T) {
 			if test.label != "" && result.Label != test.label {
 				t.Errorf("label %q, want %q", result.Label, test.label)
 			}
-			if op.Op != protocol.OpReplaceSource || op.Format {
-				checkRewrite(t, files, result)
-			}
+			checkRewrite(t, files, result)
 		})
 	}
-}
-
-// ruleHash returns the source hash of a rule as Parse reports it.
-func ruleHash(t *testing.T, files Files, id string) string {
-	t.Helper()
-	return ruleNamed(t, files, id).SourceHash
 }
 
 // checkRewrite asserts the properties every rewrite of a formatted file has:
@@ -532,7 +505,6 @@ func TestRefusals(t *testing.T) {
 		{"output already requested", nil, protocol.Op{Op: "set_requested", Fact: "d", Requested: &requested}, protocol.ReasonExists},
 		{"output nobody produces", nil, protocol.Op{Op: "set_requested", Fact: "zz", Requested: &requested}, protocol.ReasonNotFound},
 		{"contract not declared", Files{"rules.go": []byte(rulesSource)}, protocol.Op{Op: "add_input", Fact: "x", Type: "int"}, protocol.ReasonNotFound},
-		{"stale base", nil, protocol.Op{Op: "replace_source", Rule: "Single", Text: "func Single() {}", Base: "0000"}, protocol.ReasonStaleBase},
 		{"edit in a file with a syntax error", broken, protocol.Op{Op: "add_read", Rule: "Single", Fact: "c", Type: "int"}, protocol.ReasonSyntaxError},
 		{"rule past a syntax error", broken, protocol.Op{Op: "add_read", Rule: "Directive", Fact: "c", Type: "int"}, protocol.ReasonSyntaxError},
 		{"add_rule to a file with a syntax error", broken, protocol.Op{Op: "add_rule", Name: "New", Produces: []protocol.Fact{{Name: "n", Type: "int"}}}, protocol.ReasonSyntaxError},
@@ -552,21 +524,6 @@ func TestRefusals(t *testing.T) {
 				t.Fatalf("refusal must carry a message and no files: %+v", result)
 			}
 		})
-	}
-}
-
-func TestReplaceSourceSyntaxErrorNamesTheLine(t *testing.T) {
-	files := baseFiles()
-	op := protocol.Op{Op: "replace_source", Rule: "Single", Base: ruleHash(t, files, "Single"),
-		Text: "// Single reads one fact.\nfunc Single(a int) (b int) {\n\treturn a +\n}"}
-	_, err := Apply(files, rulesConfig, op)
-	refusal, ok := protocol.AsRefusal(err)
-	if !ok || refusal.Reason != protocol.ReasonSyntaxError || !strings.HasPrefix(refusal.Message, "Line 4,") {
-		t.Fatalf("got %v, want a syntax_error on line 4 of the text", err)
-	}
-	op.Text = "func Single() {}\n\nfunc Extra() {}"
-	if refusal, ok := protocol.AsRefusal(func() error { _, err := Apply(files, rulesConfig, op); return err }()); !ok || refusal.Reason != protocol.ReasonUnsupported {
-		t.Fatalf("two declarations: got %v, want unsupported", refusal)
 	}
 }
 
@@ -609,7 +566,6 @@ func TestUnsupportedRuleKeepsNonStructuralOperations(t *testing.T) {
 	for _, op := range []protocol.Op{
 		{Op: "set_requirement", Rule: "Unnamed", Text: "Unnamed is described."},
 		{Op: "delete_rule", Rule: "Unnamed"},
-		{Op: "replace_source", Rule: "Unnamed", Text: "func Unnamed(a int) int { return a + 1 }", Base: ruleNamed(t, files, "Unnamed").SourceHash},
 	} {
 		if _, err := Apply(files, rulesConfig, op); err != nil {
 			t.Errorf("%s on an unsupported rule: %v", op.Op, err)

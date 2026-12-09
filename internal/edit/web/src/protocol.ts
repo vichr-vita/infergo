@@ -66,7 +66,7 @@ export type Rule = {
   line: number;
   requirement: string;
   source: string;
-  sourceHash: string; // base for replace_source
+  sourceHash: string;
   reads: Fact[]; // ordinary parameters, in order
   produces: Fact[]; // named ordinary results, in order
   usesContext: boolean;
@@ -88,8 +88,7 @@ export type Model = {
 /**
  * One named gesture. Required arguments per operation are in the union.
  * `rename_fact` with a `rule` restricts the rename to that rule's own result,
- * which is how one of two producers of a fact gets renamed. `replace_source`
- * with `format` asks the server to gofmt the declaration and fix imports.
+ * which is how one of two producers of a fact gets renamed.
  */
 export type Op =
   | { op: 'add_read'; rule: string; fact: string; type: string }
@@ -104,15 +103,14 @@ export type Op =
   | { op: 'set_type'; rule: string; fact: string; type: string }
   | { op: 'add_input'; fact: string; type: string }
   | { op: 'remove_input'; fact: string }
-  | { op: 'set_requested'; fact: string; requested: boolean }
-  | { op: 'replace_source'; rule: string; text: string; base: string; format?: boolean };
+  | { op: 'set_requested'; fact: string; requested: boolean };
 
 /** The effect of an operation on one declaration: a diff preview and part of the apply reply. */
 export type Change = { file: string; rule?: string; before: string; after: string };
 
 /** Why the server declined an operation, an undo, or a redo. `related` names rules, such as those on a cycle. */
 export type Refusal = {
-  reason: 'cycle' | 'exists' | 'not_found' | 'shadow' | 'unsupported' | 'syntax_error' | 'stale_base' | 'conflict';
+  reason: 'cycle' | 'exists' | 'not_found' | 'shadow' | 'unsupported' | 'syntax_error' | 'conflict';
   message: string;
   related?: string[];
 };

@@ -16,7 +16,7 @@ import (
 // syntaxRefusal refuses an edit to a file that does not parse.
 func syntaxRefusal(f *parsedFile) error {
 	p := f.problem
-	return refuse(protocol.ReasonSyntaxError, "%s does not parse at line %d, column %d: %s. Fix it in the code pane or your editor first.", f.path, p.Line, p.Column, p.Message)
+	return refuse(protocol.ReasonSyntaxError, "%s does not parse at line %d, column %d: %s. Fix it in your editor first.", f.path, p.Line, p.Column, p.Message)
 }
 
 // brokenRuleFile returns the first configured rule file that does not parse.
@@ -213,7 +213,7 @@ func (e *edit) nameResult(r *rule, op protocol.Op) (string, error) {
 		value = field
 	}
 	if value == nil || len(value.Names) != 0 || r.file.text(value.Type) != op.Type {
-		return "", refuse(protocol.ReasonUnsupported, "%s Name its results in the code pane first.", r.model.Unsupported)
+		return "", refuse(protocol.ReasonUnsupported, "%s Name its results in your editor first.", r.model.Unsupported)
 	}
 	if r.declares(op.Fact) {
 		return "", refuse(protocol.ReasonExists, "%s already has a parameter named %s.", r.model.ID, op.Fact)
@@ -385,7 +385,7 @@ func (e *edit) deleteRule(op protocol.Op) (string, error) {
 	}
 	fe := e.in(r.file)
 	fe.deleteDecl(r.index, r.model.ID)
-	if err := e.fixImports(fe, false); err != nil {
+	if err := e.fixImports(fe); err != nil {
 		return "", err
 	}
 	return "Deleted rule " + r.model.ID, nil
@@ -643,40 +643,4 @@ func (rs *ruleset) factType(fact string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// replaceSource swaps the rule's declaration for op.Text when op.Base matches
-// the current declaration. With op.Format it also fixes imports and formats.
-func (e *edit) replaceSource(op protocol.Op) (string, error) {
-	r, err := e.rs.findRule(op.Rule)
-	if err != nil {
-		return "", err
-	}
-	if op.Base != r.model.SourceHash {
-		return "", refuse(protocol.ReasonStaleBase, "%s changed since the code pane loaded it.", r.model.ID)
-	}
-	// Parse the text alone first, so an error points at a line of the text.
-	const header = "package p\n"
-	text, err := parser.ParseFile(token.NewFileSet(), r.file.path, header+op.Text, parser.ParseComments)
-	if err != nil {
-		problem, _ := firstProblem(r.file.path, err)
-		return "", refuse(protocol.ReasonSyntaxError, "Line %d, column %d of %s does not parse: %s.", problem.Line-1, problem.Column, r.model.ID, problem.Message)
-	}
-	if len(text.Decls) != 1 {
-		return "", refuse(protocol.ReasonUnsupported, "The code for %s must be exactly one function declaration.", r.model.ID)
-	}
-	if _, ok := text.Decls[0].(*ast.FuncDecl); !ok {
-		return "", refuse(protocol.ReasonUnsupported, "The code for %s must be exactly one function declaration.", r.model.ID)
-	}
-	fe := e.in(r.file)
-	fe.replace(r.start, r.end, op.Text)
-	fe.touch(r.index, "", r.model.ID)
-	if !op.Format {
-		e.raw = true
-		return "Edited the code of " + r.model.ID, nil
-	}
-	if err := e.fixImports(fe, true); err != nil {
-		return "", err
-	}
-	return "Edited and formatted the code of " + r.model.ID, nil
 }

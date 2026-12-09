@@ -21,7 +21,6 @@ const (
 	OpAddInput       = "add_input"
 	OpRemoveInput    = "remove_input"
 	OpSetRequested   = "set_requested"
-	OpReplaceSource  = "replace_source"
 )
 
 // Op is one named gesture. Op names the operation, and the other fields are
@@ -40,16 +39,12 @@ const (
 //	add_input        Fact, Type
 //	remove_input     Fact
 //	set_requested    Fact, Requested
-//	replace_source   Rule, Text, Base, Format
 //
 // Rule names the rule function. Fact names a fact. For rename_fact, a Rule
 // restricts the rename to that rule's own result and the uses in its body, which
 // is how a fact with two producers gets one of them renamed. For add_rule, Name is the
 // new rule's name and After the rule it follows, or empty for the end of the
-// first rule file. Text is the new requirement or declaration source. Base is
-// the hash of the declaration the text started from. Format asks the server to
-// gofmt the declaration and fix imports, as the page does on blur and Ctrl+S.
-// Without it the server writes the text as typed if the file still parses.
+// first rule file. Text is the new requirement.
 type Op struct {
 	Op        string `json:"op"`
 	Rule      string `json:"rule,omitempty"`
@@ -58,12 +53,10 @@ type Op struct {
 	Name      string `json:"name,omitempty"`
 	To        string `json:"to,omitempty"`
 	Text      string `json:"text,omitempty"`
-	Base      string `json:"base,omitempty"`
 	After     string `json:"after,omitempty"`
 	Reads     []Fact `json:"reads,omitempty"`
 	Produces  []Fact `json:"produces,omitempty"`
 	Requested *bool  `json:"requested,omitempty"`
-	Format    bool   `json:"format,omitempty"`
 }
 
 // MarshalJSON encodes add_rule with reads and produces always present as
@@ -96,7 +89,6 @@ var required = map[string][]string{
 	OpAddInput:       {"fact", "type"},
 	OpRemoveInput:    {"fact"},
 	OpSetRequested:   {"fact", "requested"},
-	OpReplaceSource:  {"rule", "text", "base"},
 }
 
 // Validate checks that the operation name is known and that every argument it
@@ -141,8 +133,6 @@ func (o Op) has(name string) bool {
 		return o.To != ""
 	case "text":
 		return o.Text != ""
-	case "base":
-		return o.Base != ""
 	case "produces":
 		return len(o.Produces) > 0
 	case "requested":

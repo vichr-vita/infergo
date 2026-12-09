@@ -99,7 +99,7 @@ const (
 )
 
 // Hash returns the lowercase hex SHA-256 of the exact bytes. It is the hash
-// used for SourceFile.Hash, Rule.SourceHash and Op.Base.
+// used for SourceFile.Hash and Rule.SourceHash.
 func Hash(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -238,7 +238,6 @@ const (
 	ReasonShadow      = "shadow"
 	ReasonUnsupported = "unsupported"
 	ReasonSyntaxError = "syntax_error"
-	ReasonStaleBase   = "stale_base"
 	ReasonConflict    = "conflict"
 )
 

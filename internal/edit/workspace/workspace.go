@@ -38,10 +38,6 @@ var ErrClosed = errors.New("workspace is closed")
 // events, becomes one change.
 const collectWindow = 50 * time.Millisecond
 
-// mergeWindow is how long a replace_source entry stays open for the next
-// keystroke of the same rule.
-const mergeWindow = 2 * time.Second
-
 // Options configures Open. Config names the rule files and contracts, as the
 // generator takes them. Evaluator is the generated evaluator's file name in the
 // directory: the workspace never treats it as source, the watcher ignores it,
@@ -253,7 +249,7 @@ func (w *Workspace) Preview(op protocol.Op) ([]protocol.Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := w.verifyLocked(op, result); err != nil {
+	if _, err := w.verifyLocked(result); err != nil {
 		return nil, err
 	}
 	return result.Changes, nil
@@ -275,7 +271,7 @@ func (w *Workspace) Apply(op protocol.Op) (protocol.Receipt, error) {
 	if err != nil {
 		return protocol.Receipt{}, err
 	}
-	note, err := w.verifyLocked(op, result)
+	note, err := w.verifyLocked(result)
 	if err != nil {
 		return protocol.Receipt{}, err
 	}
@@ -298,7 +294,7 @@ func (w *Workspace) Apply(op protocol.Op) (protocol.Receipt, error) {
 	if len(written) == 0 {
 		return protocol.Receipt{}, err
 	}
-	receipt := w.journal.record(written, result.Label, protocol.SourceEditor, note, w.now(), mergeKey(op))
+	receipt := w.journal.record(written, result.Label, protocol.SourceEditor, note, w.now())
 	w.changedLocked(true)
 	if err != nil {
 		// Some files reached disk. The entry records them so undo can revert.
@@ -360,7 +356,7 @@ func (w *Workspace) step(undo bool) (protocol.Receipt, error) {
 		// A partial undo leaves the files between two entries. Record what
 		// reached disk as its own entry, so the files and the journal agree.
 		if len(written) > 0 {
-			w.journal.record(written, "Partly "+verb+" "+entry.receipt.Label, protocol.SourceEditor, "", w.now(), "")
+			w.journal.record(written, "Partly "+verb+" "+entry.receipt.Label, protocol.SourceEditor, "", w.now())
 			w.changedLocked(true)
 		}
 		return protocol.Receipt{}, err
@@ -378,7 +374,6 @@ func (w *Workspace) step(undo bool) (protocol.Receipt, error) {
 	} else {
 		w.journal.cursor++
 	}
-	w.journal.mergeKey = ""
 	w.changedLocked(true)
 	return receipt, nil
 }
@@ -451,11 +446,9 @@ func (w *Workspace) staleTargetLocked(op protocol.Op) error {
 }
 
 // verifyLocked checks every file the rewriter returned: the path is one the
-// editor may write, the content parses, and, unless op is replace_source
-// without format, the content is gofmt output. The note says which files were
-// not formatted before and now are.
-func (w *Workspace) verifyLocked(op protocol.Op, result source.Result) (note string, err error) {
-	formatted := op.Op != protocol.OpReplaceSource || op.Format
+// editor may write, the content parses, and the content is gofmt output. The
+// note says which files were not formatted before and now are.
+func (w *Workspace) verifyLocked(result source.Result) (note string, err error) {
 	var reformatted []string
 	for _, path := range sortedKeys(result.Files) {
 		content := result.Files[path]
@@ -464,9 +457,6 @@ func (w *Workspace) verifyLocked(op protocol.Op, result source.Result) (note str
 		}
 		if _, err := parser.ParseFile(token.NewFileSet(), path, content, parser.SkipObjectResolution); err != nil {
 			return "", fmt.Errorf("the rewrite of %s does not parse: %w", path, err)
-		}
-		if !formatted {
-			continue
 		}
 		if clean, err := format.Source(content); err != nil || !bytes.Equal(clean, content) {
 			return "", fmt.Errorf("the rewrite of %s is not gofmt output", path)
@@ -623,7 +613,7 @@ func (w *Workspace) refreshLocked(force bool) error {
 		paths[i] = change.path
 	}
 	label := "Changed " + joinNames(paths) + " in another editor"
-	w.journal.record(changes, label, protocol.SourceDisk, "", w.now(), "")
+	w.journal.record(changes, label, protocol.SourceDisk, "", w.now())
 	w.changedLocked(true)
 	return nil
 }

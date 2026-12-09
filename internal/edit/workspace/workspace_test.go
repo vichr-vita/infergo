@@ -390,55 +390,6 @@ func TestRedoRefusedWhenFileChanged(t *testing.T) {
 	}
 }
 
-func TestKeystrokesMergePerRule(t *testing.T) {
-	dir := bonusModule(t)
-	w := open(t, dir)
-	clock := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-	w.now = func() time.Time { return clock }
-	typeInto := func(rule, old, new string) {
-		t.Helper()
-		var r protocol.Rule
-		for _, candidate := range w.Model().Rules {
-			if candidate.ID == rule {
-				r = candidate
-			}
-		}
-		text := strings.Replace(r.Source, old, new, 1)
-		if text == r.Source {
-			t.Fatalf("%s does not contain %q", rule, old)
-		}
-		if _, err := w.Apply(protocol.Op{Op: protocol.OpReplaceSource, Rule: rule, Text: text, Base: r.SourceHash}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	typeInto("TenureEligible", ">= 12", ">= 2")
-	clock = clock.Add(time.Second)
-	typeInto("TenureEligible", ">= 2", ">= 24")
-	if n := len(w.History().Entries); n != 1 {
-		t.Fatalf("keystrokes within the window made %d entries", n)
-	}
-	clock = clock.Add(3 * time.Second)
-	typeInto("TenureEligible", ">= 24", ">= 4")
-	if n := len(w.History().Entries); n != 2 {
-		t.Fatalf("a keystroke after the window made %d entries, want 2", n)
-	}
-	typeInto("ConductClear", "!disciplinaryHold", "!(disciplinaryHold)")
-	typeInto("TenureEligible", ">= 4", ">= 40")
-	if n := len(w.History().Entries); n != 4 {
-		t.Fatalf("keystrokes in another rule merged: %d entries, want 4", n)
-	}
-	// Undoing the merged first entry restores the bytes before its first
-	// keystroke.
-	for range 4 {
-		if _, err := w.Undo(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !strings.Contains(readFile(t, filepath.Join(dir, "bonus.go")), ">= 12") {
-		t.Fatal("undo did not restore the original threshold")
-	}
-}
-
 func TestBrokenFileKeepsItsRules(t *testing.T) {
 	dir := bonusModule(t)
 	w := open(t, dir)
@@ -493,9 +444,8 @@ func TestSymbolicLinkIsNeverWritten(t *testing.T) {
 
 func TestOnlyRuleSourceFilesAreWritable(t *testing.T) {
 	w := open(t, bonusModule(t))
-	op := protocol.Op{Op: protocol.OpReplaceSource}
 	for _, path := range []string{"../outside.go", "sub/rules.go", "zz_infergo_gen.go", "notes.txt", ".hidden.go", filepath.Join(w.Dir(), "bonus.go")} {
-		_, err := w.verifyLocked(op, source.Result{Files: source.Files{path: []byte("package bonus\n")}})
+		_, err := w.verifyLocked(source.Result{Files: source.Files{path: []byte("package bonus\n")}})
 		if err == nil || !strings.Contains(err.Error(), "refusing to write") {
 			t.Errorf("%s: %v", path, err)
 		}
