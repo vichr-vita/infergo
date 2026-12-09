@@ -282,3 +282,4 @@ and this file define (`store.openInEditor`, `store.select`, `store.apply`).
 
 | Round | Overall | Notes |
 | --- | --- | --- |
+| 1 | 7/10 | Per requirement: 6, 8, 8, 8, 8, 9, 8, 8, 9. All gestures worked. The bonus ruleset could not be seen whole and read at once: Organize drew it 6,022 units wide, Fit landed at zoom 0.21 where names become bars, long wires crossed nodes, a reload could open on an empty region, and adding a result to a stub rule broke the build. |
