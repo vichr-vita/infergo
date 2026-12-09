@@ -293,12 +293,21 @@ function overlappingBoxes(boxes) {
  * the canvas from the current view, through the view the page remembers.
  */
 async function zoomTo(page, k) {
-  const now = await viewAtRest(page);
+  // The page keeps its view 300 ms after it stops moving; the key names the ruleset. Once the kept view is
+  // the one on screen, the view has stopped and no save of the page's own is left to replace the one set here.
+  // Two equal reads of the view are not enough: headless WebKit can draw the next frame of a glide late.
+  let now;
+  await expect.poll(async () => {
+    const { kept, shown } = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find(name => name.startsWith('infergo.view:'));
+      return { kept: key ? localStorage.getItem(key) : null, shown: JSON.stringify(window.infergoCanvas.transform()) };
+    });
+    now = JSON.parse(shown);
+    return kept === shown;
+  }).toBe(true);
   const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
   const cx = view.width / 2, cy = view.height / 2;
   const next = { k, x: cx - (cx - now.x) * k / now.k, y: cy - (cy - now.y) * k / now.k };
-  // The page keeps its view a moment after it stops moving; the key names the ruleset.
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some(name => name.startsWith('infergo.view:')))).toBe(true);
   await page.evaluate(next => {
     const key = Object.keys(localStorage).find(name => name.startsWith('infergo.view:'));
     localStorage.setItem(key, JSON.stringify(next));
@@ -550,7 +559,8 @@ const test = base.extend({
     const editor = await startEditor();
     try { await use(editor); } finally {
       // Ctrl+C is the documented way to stop the editor, and it must exit cleanly.
-      expect(await editor.stop()).toBe(0);
+      const code = await editor.stop();
+      expect(code, `infergen edit exited with ${code}; its stderr:\n${editor.server.stderr()}`).toBe(0);
     }
   },
   // A page already open on the editor's URL with the token.

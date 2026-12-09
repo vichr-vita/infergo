@@ -4,7 +4,7 @@
 // placed. Moving never touches a Go file or the history.
 const {
   test, expect, bonusNodes, bonusRules, node, ruleNode, factNode, positions, transform, fit, toast, moveTowardCentre, settled, ready, viewAtRest, tier,
-  nodesOnScreen, emptySpot, nodeBoxes, nodeBoxesAtRest, overlappingBoxes,
+  nodesOnScreen, emptySpot, nodeBoxesAtRest, overlappingBoxes,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -332,8 +332,8 @@ test('at Fit, pointing at a rule names those of its facts whose names have room,
   const wired = [...reads, ...results];
   expect(shown.filter(key => !wired.includes(key)), 'only its own facts are named').toEqual([]);
   for (const key of shown) await expect(node(page, key).locator('.node-name')).toBeVisible();
-  // A name shown for the rule's sake never lies over another node.
-  expect(overlappingBoxes(await nodeBoxes(page))).toEqual([]);
+  // A name shown for the rule's sake never lies over another node, once the looks around it are decided.
+  expect(overlappingBoxes(await nodeBoxesAtRest(page))).toEqual([]);
 
   // Pointing at empty canvas lets the names go, after the short linger.
   const empty = await emptySpot(page);
