@@ -137,10 +137,13 @@ loop first, then drop again.
 ## Arrange the canvas
 
 Drag a node's body to move it, or press Alt with an arrow key. Dragging near
-the edge of the canvas pans it. Organize in the toolbar lays the whole graph out
-again, left to right, with each rule's results stacked under it, and shows a
-toast with Undo that puts every node back. Moving a rule does not move its
-results.
+the edge of the canvas pans it. Moving a rule also moves the results stacked
+under it that only it produces; drag a result on its own to take it out of the
+stack. Organize in the toolbar lays the whole graph out again, left to right,
+with each rule's results stacked under it, and shows a toast with Undo that
+puts every node back. A rule whose results nothing reads goes one step after
+the facts it reads, unless it produces a requested output: those end the flow
+together at the right.
 
 The page opens on the whole graph when every rule name can be read that way.
 A larger graph opens at its left end. The page remembers where you last

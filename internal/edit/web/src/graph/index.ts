@@ -14,7 +14,8 @@
 //       .graph-zoom      zoom out, zoom in, Fit
 //       .graph-minimap   the overview of a graph wider than the view (minimap.ts)
 //
-// Gestures. A press on a node's body moves it; on its out port it pulls a
+// Gestures. A press on a node's body moves it, a rule with the results docked
+// under it; on its out port it pulls a
 // wire (a fact's goes through the store's hold, aim, drop; a rule's makes a
 // new result). A press on empty canvas pans (View). Positions are the user's:
 // see layout.ts. They are saved through the store whenever the user moves,
@@ -32,7 +33,7 @@ import { Forms, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { neighbour, stepTarget, type Direction } from './keys';
 import {
-  arrowPath, boundsOf, freeSpot, metrics, nameLines, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, wirePath,
+  arrowPath, boundsOf, dockedResults, freeSpot, metrics, nameLines, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, wirePath,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { Parts, round, setAttributes, svg } from './paint';
@@ -256,8 +257,14 @@ class Canvas {
   #findCurrent?: string;
   #findings: Findings = { counts: new Map(), errorEdges: new Set(), pruned: new Set() };
 
-  /** A node press: becomes a move past the threshold, else a click that selects. */
-  #press?: { key: string; pointerId: number; start: Point; last: Point; grab: Point; origin: Point; moved: boolean; element: HTMLElement };
+  /**
+   * A node press: becomes a move past the threshold, else a click that selects.
+   * `carried` are the results docked under a pressed rule, which move with it.
+   */
+  #press?: {
+    key: string; pointerId: number; start: Point; last: Point; grab: Point; origin: Point; moved: boolean; element: HTMLElement;
+    carried: { key: string; offset: Point; origin: Point }[];
+  };
   /** A wire pulled out of a rule's out port. `point` is its end in canvas units, `last` the pointer. */
   #pull?: { rule: string; pointerId: number; start: Point; last: Point; point: Point; moved: boolean };
   #tile?: TileDrag;
@@ -646,7 +653,7 @@ class Canvas {
         !held && !matches && 'dim',
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         findings.pruned.has(rule.id) && 'pruned',
-        this.#press?.key === key && this.#press.moved && 'moving',
+        this.#isMoving(key) && 'moving',
       ].filter(Boolean).join(' ');
       // While names are scaled down or hidden, the tooltip names the rule.
       const named = this.#tier !== 'detail';
@@ -679,7 +686,7 @@ class Canvas {
         !held && !matches && 'dim',
         lit && 'lit',
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
-        this.#press?.key === key && this.#press.moved && 'moving',
+        this.#isMoving(key) && 'moving',
       ].filter(Boolean).join(' ');
       setAttributes(element, {
         'data-node': key, 'data-fact': info.name, 'data-kind': kind, role: 'group', 'aria-roledescription': 'fact',
@@ -1045,7 +1052,32 @@ class Canvas {
     }
     const client = { x: event.clientX, y: event.clientY };
     const pointer = this.#view.toGraph(client);
-    this.#press = { key, pointerId: event.pointerId, start: client, last: client, grab: { x: pointer.x - at.x, y: pointer.y - at.y }, origin: at, moved: false, element };
+    this.#press = {
+      key, pointerId: event.pointerId, start: client, last: client, grab: { x: pointer.x - at.x, y: pointer.y - at.y }, origin: at, moved: false, element,
+      carried: this.#carriedBy(key),
+    };
+  }
+
+  /** The results that move with node `key`: those docked under it when it is a rule, with their offsets from it. */
+  #carriedBy(key: string): { key: string; offset: Point; origin: Point }[] {
+    const at = this.#positions.get(key);
+    if (!at || !key.startsWith('rule:')) return [];
+    return dockedResults(this.#store.state.graph, keyName(key), this.#rects()).map(result => {
+      const origin = this.#positions.get(result)!;
+      return { key: result, offset: { x: origin.x - at.x, y: origin.y - at.y }, origin };
+    });
+  }
+
+  /** Whether node `key` is being moved: the pressed node or a result it carries. */
+  #isMoving(key: string): boolean {
+    const press = this.#press;
+    return !!press?.moved && (press.key === key || press.carried.some(result => result.key === key));
+  }
+
+  /** Puts node `key` at `at`, and the results it carries at their offsets from it. */
+  #moveNode(key: string, at: Point, carried: readonly { key: string; offset: Point }[]) {
+    this.#positions.set(key, at);
+    for (const result of carried) this.#positions.set(result.key, { x: at.x + result.offset.x, y: at.y + result.offset.y });
   }
 
   #onPointerMove(event: PointerEvent) {
@@ -1058,6 +1090,7 @@ class Canvas {
         press.moved = true;
         if (!press.element.hasPointerCapture(event.pointerId)) press.element.setPointerCapture(event.pointerId);
         press.element.classList.add('moving');
+        for (const result of press.carried) this.#nodes.get(result.key)?.classList.add('moving');
         this.#viewport.classList.add('moving-node');
       }
       event.preventDefault();
@@ -1100,7 +1133,7 @@ class Canvas {
     const press = this.#press;
     if (!press?.moved) return;
     const pointer = this.#view.toGraph(press.last);
-    this.#positions.set(press.key, { x: Math.round(pointer.x - press.grab.x), y: Math.round(pointer.y - press.grab.y) });
+    this.#moveNode(press.key, { x: Math.round(pointer.x - press.grab.x), y: Math.round(pointer.y - press.grab.y) }, press.carried);
     this.#drawPositions();
   }
 
@@ -1109,7 +1142,7 @@ class Canvas {
     if (press && event.pointerId === press.pointerId) {
       this.#press = undefined;
       if (press.moved) {
-        this.#endMove(press.element);
+        this.#endMove(press);
         this.#view.setBounds(this.#bounds());
         this.#save();
       } else {
@@ -1167,7 +1200,8 @@ class Canvas {
       this.#press = undefined;
       if (press.moved) {
         this.#positions.set(press.key, press.origin);
-        this.#endMove(press.element);
+        for (const result of press.carried) this.#positions.set(result.key, result.origin);
+        this.#endMove(press);
         this.#drawPositions();
       }
     }
@@ -1183,8 +1217,9 @@ class Canvas {
     }
   }
 
-  #endMove(element: HTMLElement) {
-    element.classList.remove('moving');
+  #endMove(press: { element: HTMLElement; carried: readonly { key: string }[] }) {
+    press.element.classList.remove('moving');
+    for (const result of press.carried) this.#nodes.get(result.key)?.classList.remove('moving');
     this.#viewport.classList.remove('moving-node');
   }
 
@@ -1289,7 +1324,7 @@ class Canvas {
       if (!at) return;
       const dx = direction === 'left' ? -nudge : direction === 'right' ? nudge : 0;
       const dy = direction === 'up' ? -nudge : direction === 'down' ? nudge : 0;
-      this.#positions.set(node, { x: at.x + dx, y: at.y + dy });
+      this.#moveNode(node, { x: at.x + dx, y: at.y + dy }, this.#carriedBy(node));
       this.#drawPositions();
       this.#view.setBounds(this.#bounds());
       this.#revealCurrent();

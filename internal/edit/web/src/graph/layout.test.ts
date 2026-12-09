@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, besideNeighbours, boundsOf, branchPoints, detour, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, besideNeighbours, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -276,6 +276,21 @@ test('a result that cannot dock leaves the rule\'s bottom or top edge and never 
   // Overlapping the rule's height on its right: left to the backward detour. Read wires keep it too.
   assert.equal(branchPoints(rule, { x: 362, y: 110, width: 100, height: 26 }, { x: 356, y: 123 }), undefined);
   assert.match(wirePath({ x: 150, y: 180, width: 140, height: 26 }, rule), /^M290,193 L298,193 Q306,193 /);
+});
+
+test('the results docked under a rule are those it alone produces, drawn as the elbow', () => {
+  const positions = organize(graph, sizes);
+  const rects = new Map([...positions].map(([key, at]) => [key, rectAt(at, sizes.get(key)!)] as const));
+  assert.deepEqual(dockedResults(graph, 'CappedBonus', rects), ['fact:cappedBonusCents']);
+  // Moved off the rule, a result is no longer docked.
+  rects.set('fact:cappedBonusCents', { ...rects.get('fact:cappedBonusCents')!, x: rects.get('rule:CappedBonus')!.x - 200 });
+  assert.deepEqual(dockedResults(graph, 'CappedBonus', rects), []);
+  // A result two rules produce follows neither.
+  const model: Model = structuredClone(fixtures.model);
+  model.rules.find(rule => rule.id === 'FinalBonus')!.produces.push({ name: 'cappedBonusCents', type: 'uint64' });
+  const shared = deriveGraph(model);
+  const sharedRects = new Map([...organize(shared, sizesOf(shared))].map(([key, at]) => [key, rectAt(at, sizesOf(shared).get(key)!)] as const));
+  assert.deepEqual(dockedResults(shared, 'CappedBonus', sharedRects), []);
 });
 
 test('a forward wire bends above or below the nodes in its way, and keeps the plain curve when nothing is', () => {

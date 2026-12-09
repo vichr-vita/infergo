@@ -461,6 +461,19 @@ export function stacked(rule: Rect, result: Rect): boolean {
     && (result.y >= rule.y + rule.height || result.y + result.height <= rule.y);
 }
 
+/**
+ * The results docked under or over `rule`: those it alone produces whose
+ * produce wire is drawn as the elbow. Moving the rule carries them along.
+ */
+export function dockedResults(graph: Graph, rule: string, rects: ReadonlyMap<string, Rect>): string[] {
+  const ruleRect = rects.get(ruleKey(rule));
+  if (!ruleRect) return [];
+  return (graph.rules.get(rule)?.produces ?? []).flatMap(fact => {
+    const key = factKey(fact.name), rect = rects.get(key);
+    return rect && graph.facts.get(fact.name)?.producers.length === 1 && stacked(ruleRect, rect) ? [key] : [];
+  });
+}
+
 function allRects(placed: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): Rect[] {
   return [...placed].map(([key, at]) => rectAt(at, sizes.get(key) ?? { width: 0, height: 0 }));
 }

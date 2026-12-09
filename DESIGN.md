@@ -175,7 +175,7 @@ Node states:
 | Hover | Border `--input`. Ports appear. |
 | Selected | Border `--primary` and a 2 px ring of `--primary` at 24%. |
 | Keyboard focus | The focus ring, offset 2 px. |
-| Being moved | `--shadow-md`, cursor `grabbing`. |
+| Being moved | `--shadow-md`, cursor `grabbing`. The results docked under a moved rule move with it and look the same. |
 | Valid drop target while a wire is pulled | Border `--primary`, dashed. |
 | Aimed drop target | Border `--primary`, solid, fill `--primary` at 8%. |
 | Refused drop target | Border `--warning`, and a tooltip with the reason. |
@@ -275,6 +275,10 @@ built the same way.
 Both groups and the minimap stay in the part of the canvas the inspector sheet
 leaves free. When that part is short, the toolbar moves to its top, then the
 zoom group hides, then the toolbar hides, so no control is ever half covered.
+
+Moving a rule, by dragging it or with Alt and an arrow key, also moves the
+results docked under or over it that only it produces, so the unit keeps its
+shape; dragging a result moves only that result.
 
 ### The view
 
