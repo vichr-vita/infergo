@@ -74,8 +74,8 @@ reason.
 
 | Part | What it does |
 | --- | --- |
-| Canvas | Fills the window. Every rule and every fact is a node, and wires run from left to right. Drag empty canvas or scroll to pan. Pinch, or Ctrl with the wheel, zooms at the pointer. |
-| Rule node | A card with a function icon and the rule's name in bold. A badge counts its problems. Its Edit button shows on hover, focus, and selection. |
+| Canvas | Fills the window. Every rule and every fact is a node, and wires run from left to right. Drag empty canvas or scroll to pan. Pinch, or Ctrl with the wheel, zooms at the pointer. Zoomed out, rule names stay the same size on screen and fact names hide. Zoomed out further, every node is a plain shape. |
+| Rule node | A card with a function icon and the rule's name in bold. When the rule has problems, the icon turns into their count. Its Edit button shows over the end of the card on hover, focus, and selection. |
 | Fact node | A pill, flatter and smaller than a rule. Its icon tells the kind: an arrow into a box for an input, a dot in a circle for a derived fact, and a flag for a requested output, which also takes the accent colour. A fact that nothing produces has a dashed red border and an alert icon. |
 | Toolbar | Floats at the left. It holds the Rule tile, the Input tile, and Organize. |
 | Zoom buttons | Bottom left: zoom out, zoom in, and Fit, which shows the whole graph. |
@@ -136,7 +136,13 @@ loop first, then drop again.
 
 Drag a node's body to move it, or press Alt with an arrow key. Dragging near
 the edge of the canvas pans it. Organize in the toolbar lays the whole graph out
-again, left to right, and shows a toast with Undo that puts every node back.
+again, left to right, with each rule's results stacked under it, and shows a
+toast with Undo that puts every node back. Moving a rule does not move its
+results.
+
+The page opens on the whole graph when every rule name can be read that way.
+A larger graph opens at its left end. The page remembers where you last
+panned and zoomed for each ruleset and opens there next time.
 
 Positions are saved in `infergo.layout.json` in the directory you run the
 command from. It holds the top-left corner of each node in canvas units, keyed
@@ -157,7 +163,8 @@ small:
   The first move, the first Organize, or the first node you create writes the
   whole arrangement.
 - Once the file exists, a new node, from the page or from your IDE, is placed
-  beside the nodes it is wired to and saved. A renamed node keeps its position.
+  and saved: a new result under its rule, below its other results, and any
+  other node beside the nodes it is wired to. A renamed node keeps its position.
   A deleted node leaves the file. If the ruleset gained nodes while the editor
   was closed, opening the page places them and saves.
 - Commit the file to share an arrangement with your team, or add it to

@@ -86,11 +86,19 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 - The minimap (`src/graph/minimap.ts`) sits at the canvas's bottom right
   while part of the graph is out of view and the canvas is at least 720 px
   wide. It is `aria-hidden` and takes no focus. A press or drag in it pans.
-- At zoom 0.35 or below the canvas puts `.far` on `.graph-viewport`, and
+- The zoom tiers are `zoomTiers` in `src/graph/view.ts`. From 0.35 to 0.6
+  the canvas puts `.overview` on `.graph-viewport` and sets `--zoom` there
+  (only when the zoom changes), which keeps each rule's `.node-label` at
+  11 px on screen; fact names hide. Below 0.35 it puts `.far` there, and
   nodes become plain shapes: text and icons hide and the fill shows the kind.
-- Organize's gaps are `spacing` in `src/graph/layout.ts`: 24 canvas units
-  after a rule to its result, 56 from a fact to its reader, 16 between stacked
-  nodes, and 12 of clearance between packed ones.
+- Organize stacks each rule's results under it. Its gaps are `spacing` in
+  `src/graph/layout.ts`: results indented 16 canvas units and 6 apart, 40 from
+  a fact to its reader, 16 between stacked units, and 12 of clearance between
+  packed ones.
+- The last pan and zoom are kept in `localStorage` under
+  `infergo.view:<package>:<files>`, read inside `try`, and used on load only
+  while they still show a node; otherwise the canvas opens on its first view
+  (`firstView` in `src/graph/view.ts`).
 
 ## Regions
 
@@ -205,7 +213,7 @@ Browser tests rely on these. Keep them stable.
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
 | `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output` |
 | `#toast` | `data-kind` is the notice kind; `[data-action="toast-action"]` is its button |
-| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, and `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right |
+| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, and `tier()`, the zoom tier: `detail`, `overview`, or `shapes` |
 
 ## Focus rule
 
