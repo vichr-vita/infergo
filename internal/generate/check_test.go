@@ -2,6 +2,7 @@ package generate
 
 import (
 	"go/token"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -314,5 +315,33 @@ var other int = "text"
 				t.Fatalf("error:\n%s\nwant:\n%s", got, want)
 			}
 		})
+	}
+}
+
+// A rule file that changes after the package is loaded must not break the
+// check: the rule source comes from the bytes the loader parsed, not from a
+// second read of the file, whose offsets would no longer match.
+func TestCheckSurvivesARuleFileChangingAfterLoad(t *testing.T) {
+	source := `package rules
+type Inputs struct { Seed int ` + "`fact:\"seed\"`" + ` }
+type Outputs struct { Value int ` + "`fact:\"value\"`" + ` }
+// Keep passes the seed through.
+func Keep(seed int) (value int) { return seed }
+// Padding is long enough that the shortened file cannot hold Keep.
+func Padding(seed int) (extra int) { return seed }
+`
+	config := fixture(t, source)
+	afterLoad = func() { write(t, filepath.Join(config.Dir, "rules.go"), "package rules\n") }
+	t.Cleanup(func() { afterLoad = func() {} })
+	report, err := Check(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Result == nil || len(report.Result.Ruleset.Rules) != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	rule := report.Result.Ruleset.Rules[0]
+	if want := "func Keep(seed int) (value int) { return seed }"; rule.Source != want {
+		t.Errorf("source = %q, want %q", rule.Source, want)
 	}
 }
