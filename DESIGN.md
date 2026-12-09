@@ -12,8 +12,9 @@ routing, and labels is in the
 
 ## Principles
 
-1. **Calm neutral surfaces.** The page is near-white or true black. Colour
-   marks state (selected, error, warning) and the one accent.
+1. **Calm neutral surfaces.** The page is near-white in Light mode and true
+   black in Space mode. Colour marks state (selected, error, warning) and the
+   one accent.
 2. **Icons before words.** A control is an icon with a tooltip unless its
    meaning cannot be drawn. Labels are one or two words. Explanations go in
    tooltips, the inspector, and the keys dialog, never on the page.
@@ -24,16 +25,20 @@ routing, and labels is in the
 5. **State is never colour alone.** Every state also changes an icon, a border
    style, a shape, or text.
 6. **Still unless touched.** No animation loops. Transitions run once, for
-   120 to 200 ms.
+   120 to 200 ms. The switch between Light and Space mode, the one change of
+   the whole page, takes 400 ms.
 
 ## Tokens
 
-The page follows `prefers-color-scheme`. Names match T3 Code's so its component
-recipes translate directly.
+The page has two modes, Light and Space. Space is the dark theme, with a sky
+behind the canvas (see [Space mode](#space-mode)). Its values live under
+`:root[data-theme="space"]`, written once. A first visit follows
+`prefers-color-scheme` until the author picks a mode. Names match T3 Code's so
+its component recipes translate directly.
 
 ### Colour
 
-| Token | Light | Dark | Use |
+| Token | Light | Space | Use |
 | --- | --- | --- | --- |
 | `--background` | `oklch(99.2% 0 0)` | `#000` | The canvas and the page. |
 | `--foreground` | `#18181b` | `#f5f5f5` | Text. |
@@ -52,22 +57,23 @@ recipes translate directly.
 | `--ring` | `--primary` | `--primary` | Focus ring. |
 | `--error-surface`, `--warning-surface`, `--success-surface`, `--info-surface` | the colour at 8% | the colour at 16% | Badge fills, danger hover. |
 | `--edge` | `#a1a1aa` | white at 40% | Wires at rest. |
-| `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. |
+| `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. Space mode draws no grid. |
+| `--star`, `--star-warm`, `--star-cool` | none | `#fff`, `#ffe3c2`, `#c9dcff` | Stars in the sky, mostly `--star`. |
 | `--overlay` | black at 24% | black at 60% | The page behind a modal dialog. |
 
 The status colours have a base for fills, borders, and dots, and a
 foreground for text and icons:
 
-| Tokens | Base, light and dark | Foreground light | Foreground dark | Use |
+| Tokens | Base, Light and Space | Foreground Light | Foreground Space | Use |
 | --- | --- | --- | --- | --- |
-| `--error`, `--error-foreground` | `#fb2c36`; dark mixed with 10% `#fff` | `#c10007` | `#ff6467` | Errors, destructive actions. |
+| `--error`, `--error-foreground` | `#fb2c36`; Space mixed with 10% `#fff` | `#c10007` | `#ff6467` | Errors, destructive actions. |
 | `--warning`, `--warning-foreground` | `#fe9a00` | `#bb4d00` | `#ffb900` | Warnings, refusals. |
 | `--success`, `--success-foreground` | `#00bc7d` | `#007a55` | `#00d492` | The evaluator is current. |
 | `--info`, `--info-foreground` | `#2b7fff` | `#1447e6` | `#51a2ff` | Neutral notices. |
 
-Dark mode departs from T3 Code in one value: `--accent` is 6% white, not 4%,
-so a hover shows on black. `--edge` is the canvas's own token, tuned so wires
-stay visible but quiet on black.
+Space mode departs from T3 Code's dark theme in one value: `--accent` is 6%
+white, not 4%, so a hover shows on black. `--edge` is the canvas's own token,
+tuned so wires stay visible but quiet on black.
 
 ### Type
 
@@ -102,7 +108,7 @@ outside touch fields, larger than 14 px.
 | Spacing | 4, 8, 12, 16, 24 px | Gaps and padding. Nothing else. |
 | `--ease` | `cubic-bezier(0.32, 0.72, 0, 1)` | Transitions that move something. |
 
-| Shadow | Light | Dark | Use |
+| Shadow | Light | Space | Use |
 | --- | --- | --- | --- |
 | `--shadow-xs` | `0 1px 2px` 5% | `0 1px 2px` 40% | Nodes, outline buttons. |
 | `--shadow-md` | `0 4px 12px -2px` 10%, `0 1px 2px` 6% | `0 6px 16px -4px` 70% | The toolbar, toasts, tooltips. |
@@ -158,7 +164,7 @@ control is 50% opaque. A press scales the button to 0.97. The focus ring is
 
 The canvas fills the window below the top bar. Its background is
 `--background` with 1 px `--canvas-dot` dots every 20 canvas units, which pan
-and zoom with the graph.
+and zoom with the graph. In Space mode the sky takes the dots' place.
 
 ### Nodes
 
@@ -271,14 +277,40 @@ the part in view in `--primary`. All three stay in the part of the canvas the
 inspector leaves free and hide rather than sit half covered. The minimap also
 hides while the selected or newly made node would lie under it.
 
+## Space mode
+
+Space mode is the dark theme. The graph already reads as a constellation, thin
+wires between small bright shapes on black, so the canvas puts a sky behind
+it. The sky is a backdrop: a reader notices it and then stops noticing it.
+
+- The sky is a canvas (`.graph-sky`) under the graph that never takes the
+  pointer. It replaces the dot grid, which would read as noise among the stars.
+- Its stars are the same on every load. They lie in three depths: many small
+  faint ones far away, fewer and brighter ones near. Radii run from about
+  0.5 to 1.5 px and opacity from about 25% to 95%. About one star in seven is
+  faintly warm (`--star-warm`) or cool (`--star-cool`).
+- Each depth follows a small share of the pan, 3% for the far stars, 8% and
+  16% for the nearer ones, and spreads slightly with the zoom, so moving the
+  view shows parallax. The sky repeats in tiles larger than the screen, so it
+  has no edge.
+- The sky draws when the view or the mode changes and at no other time. It
+  never twinkles or drifts at rest.
+- Everything above it is opaque: nodes, the toolbar, the zoom group, the
+  minimap, the inspector, popovers, and toasts. No star shows through, and
+  text contrast is the same as on black.
+- Switching modes reveals the new one in a circle that grows from the toggle,
+  once, in 400 ms. With reduced motion, or where the browser cannot, it is
+  instant.
+
 ## Top bar and inspector
 
 The top bar is 44 px of `--card` with a 1 px bottom border. On the left are the
 package name (14 px, 600) and the file names (12 px mono, muted). On the right,
 as ghost icon buttons: Find, the connection indicator (`wifi-off`, only while
 the server is unreachable), problems, the evaluator mark, Undo, Redo, History,
-and Keys. Under 720 px the file names hide, under 480 px the evaluator hides,
-and nothing wraps.
+the mode toggle, and Keys. The mode toggle shows `sun` in Light mode and
+`moon-star` in Space mode, where it is pressed. Under 720 px the file names
+hide, under 480 px the evaluator hides, and nothing wraps.
 
 The inspector is a 280 px `--card` panel at the canvas's right edge with a 1 px
 left border, shown while something is selected. Under 720 px it is a sheet at

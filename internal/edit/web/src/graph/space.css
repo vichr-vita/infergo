@@ -1,0 +1,11 @@
+/* Space mode on the canvas. DESIGN.md, "Space mode", is the specification.
+   build.mjs loads this after graph.css. Everything here is static: the sky is
+   drawn by graph/starfield.ts only when the view or the mode changes. */
+
+/* The sky sits under the scene and never takes the pointer. */
+.graph-sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+:root:not([data-theme="space"]) .graph-sky { display: none; }
+
+/* The stars replace the dot grid: a lattice behind them would read as noise,
+   and the stars already move with the pan and zoom. */
+:root[data-theme="space"] .graph-viewport { background-image: none; }

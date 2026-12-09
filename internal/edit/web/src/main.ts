@@ -13,6 +13,7 @@ import { mount as mountInspector } from './inspector/index';
 import type { Diagnostic, SourceFile } from './protocol';
 import type { Shell } from './region';
 import { canRedo, canUndo, checkPending, problemCounts, validTargets, Store, type State } from './store';
+import { bindThemeButton, installTheme } from './theme';
 import { fixButton } from './widgets/actions';
 import { popover, type Popover } from './widgets/popover';
 import { mountToast } from './widgets/toast';
@@ -38,6 +39,8 @@ function drawIcons(root: ParentNode) {
 
 export async function start(api: Api): Promise<Store | undefined> {
   const boot = required('#boot', HTMLElement);
+  // The mode is set first, so the loading state and every region start in it.
+  installTheme();
   installTooltips();
   const connected = await Store.connect(api);
   if (connected.kind !== 'ok') {
@@ -79,6 +82,7 @@ export async function start(api: Api): Promise<Store | undefined> {
   renderProblems(store);
   renderEvaluator(store);
   renderUndoRedo(store);
+  bindThemeButton(required('[data-action="theme"]', HTMLButtonElement));
   popover(required('[data-action="history"]', HTMLButtonElement), required('#history-popover', HTMLElement), {
     focus: () => document.querySelector<HTMLElement>('#history-popover .history-action:not([hidden])') ?? undefined,
   });

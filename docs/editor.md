@@ -66,6 +66,12 @@ what, stays until you dismiss it, and offers Edit. A crossed-out signal icon in
 the top bar means the page cannot reach the command. Hover over a control for
 its name and key.
 
+The page comes in two modes, Light and Space. Space mode is dark, with a field
+of stars behind the graph that shifts a little as you pan and zoom. The sun or
+moon button in the top bar switches between them. On your first visit the page
+follows your system's light or dark setting, and once you pick a mode with the
+button, the browser remembers it.
+
 ## Compose rules
 
 A rule reads a fact by having a parameter named like another rule's result, so

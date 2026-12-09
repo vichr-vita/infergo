@@ -52,6 +52,7 @@ src/boot.ts          shipped entry: start(serverApi())
 src/dev.ts           dev entry: start(mockApi())
 src/main.ts          the shell: top bar, popovers, toast, keys dialog, global keys
 src/region.ts        the Region and Shell types
+src/theme.ts         Light and Space mode, and the top bar toggle
 src/store.ts         State, actions, selectors
 src/derive.ts        pure graph logic: Graph, Wire, Verdict, cycle paths
 src/api.ts           Api interface, Result type, the server implementation
@@ -83,9 +84,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   selected. Under 720 px it is a sheet at the bottom, at most half the height,
   over the canvas.
 - The top bar holds the package and file names, then Find, the connection
-  indicator, the problems badge, the evaluator mark, Undo, Redo, History, and
-  the keys dialog. Under 720 px the file names hide. Under 480 px the
-  evaluator hides, and an open Find field takes the title's place.
+  indicator, the problems badge, the evaluator mark, Undo, Redo, History, the
+  Light / Space toggle, and the keys dialog. Under 720 px the file names hide.
+  Under 480 px the evaluator hides, and an open Find field takes the title's
+  place.
 - Problems and History open popovers under their buttons. The keys dialog is
   a modal `<dialog>`.
 - The toast at the bottom centre shows `state.notice`.
@@ -173,6 +175,23 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   (`firstView` in `src/graph/view.ts`): Fit when Fit is in the detail tier,
   else Actual size at the graph's left end, centred on the graph's height when
   that fits, else on the band of that left part that holds the most nodes.
+- Light and Space mode are `src/theme.ts`. `main.ts` calls `installTheme()`
+  before anything mounts, so `document.documentElement.dataset.theme` is
+  always `light` or `space` by the time a region reads it. A first visit
+  follows `prefers-color-scheme`, and keeps following it, until the toggle
+  picks a mode; the pick is kept in `localStorage` under `infergo.theme`, read
+  inside `try`. A switch reveals the new mode through the View Transitions
+  API, a circle growing from the toggle for 400 ms, and is instant under
+  `prefers-reduced-motion: reduce` or where the API is missing. Every change
+  dispatches `infergo:theme`.
+- In Space mode the canvas shows a sky (`src/graph/starfield.ts`): a
+  `canvas.graph-sky` under `.graph-scene` that takes no pointer events. Its
+  stars come from a fixed seed in three depths, each a tile repeated across
+  the view that follows a share of the pan (`layers`, `placeLayer`). It draws
+  when the canvas calls `view` (on every pan, zoom, and resize), when the mode
+  changes to Space, and when the device pixel ratio changes, and at no other
+  time. In Light mode it is hidden and `view` returns at once. Space-only
+  canvas styles live in `src/graph/space.css`, which drops the dot grid.
 
 ## Regions
 
@@ -239,6 +258,7 @@ Bubbling `CustomEvent`s on `document`:
 | `infergo:find-step` | `{ delta: 1 \| -1 }` | shell (`Enter`, `Shift+Enter` in Find) | canvas: marks and reveals the next or previous match |
 | `infergo:find-count` | `{ count }` | canvas | shell: the text of `#find-count` |
 | `infergo:find-close` | none, cancelable | shell (`Esc` in Find) | canvas: focuses the current match and cancels the event, else the shell focuses the Find button |
+| `infergo:theme` | `{ theme: 'light' \| 'space' }` | `theme.ts`, on every change of mode | the sky, which redraws in Space mode; the toggle, which redraws its icon |
 
 ## Widgets
 
@@ -299,6 +319,9 @@ Browser tests rely on these. Keep them stable.
 | `[data-action="problems"]` | the problems button; `data-errors` and `data-warnings` carry the counts |
 | `#problems-popover`, `#history-popover` | the popovers |
 | `[data-action="history"]`, `[data-action="keys"]`, `#keys` | History, the keys button, the keys dialog |
+| `[data-action="theme"]` | the Light / Space toggle; `aria-pressed` is `true` in Space mode |
+| `:root[data-theme]` | `light` or `space`, set before the regions mount |
+| `.graph-sky` | the sky canvas, shown in Space mode only |
 | `#evaluator` | `data-state` is `current`, `updated`, `kept`, or `checking` |
 | `#connection` | shown while the connection is lost |
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
@@ -314,6 +337,7 @@ Browser tests rely on these. Keep them stable.
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
 | `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, and `tier()`, the zoom tier: `detail`, `overview`, or `shapes` |
+| `window.infergoSky` | read-only: `draws()`, how many times the sky has been drawn since the page loaded, so a test can tell that it draws on a pan and not at rest |
 
 ## Focus rule
 
@@ -338,8 +362,8 @@ caret, the open picker, and the keyboard user's place.
 ## Styles
 
 [DESIGN.md](../../../DESIGN.md) is the specification. `src/ui/tokens.css`
-defines every colour, size, radius, and shadow as a custom property, light and
-dark. `src/ui/controls.css` has the shared classes: `.btn` with `.btn-ghost`,
+defines every colour, size, radius, and shadow as a custom property, for Light
+and for Space mode. `src/ui/controls.css` has the shared classes: `.btn` with `.btn-ghost`,
 `.btn-outline`, `.btn-primary`, `.btn-danger`, `.btn-icon`,
 and `.btn-sm`, plus `.field`, `.switch`, `.badge`, `.kbd`, `.tooltip`,
 `.popover`, `.menu-row`, and `.toast`.
