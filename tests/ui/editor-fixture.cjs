@@ -433,6 +433,43 @@ async function emptySpot(page) {
   return spot;
 }
 
+/**
+ * Every wire in the layer under the nodes, as drawn on screen: whether its line and arrowhead show, the number of
+ * subpaths its line has, the screen points where the line starts and ends and where the arrowhead's tip is, and the
+ * screen boxes of the two nodes it joins.
+ */
+const drawnWires = page => page.locator('.graph-wires:not(.graph-wires-top) [data-edge]').evaluateAll(groups => groups.map(group => {
+  const shows = element => {
+    for (let at = element; at && at.nodeType === 1; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
+    }
+    const style = getComputedStyle(element);
+    const paint = element.classList.contains('wire-arrow') ? style.fill : style.stroke;
+    return paint !== 'none' && !/rgba\(.*,\s*0\)$|transparent/.test(paint) && parseFloat(style.strokeWidth) > 0;
+  };
+  const line = group.querySelector('.wire-line'), head = group.querySelector('.wire-arrow');
+  const matrix = line.getScreenCTM();
+  const screen = ({ x, y }) => ({ x: x * matrix.a + y * matrix.c + matrix.e, y: x * matrix.b + y * matrix.d + matrix.f });
+  const length = line.getTotalLength();
+  const tip = [...head.getAttribute('d').matchAll(/-?[\d.]+/g)].map(Number);
+  const [kind, names] = group.dataset.edge.split(':');
+  const [first, second] = names.split('>');
+  const [from, to] = kind === 'read' ? [`fact:${first}`, `rule:${second}`] : [`rule:${first}`, `fact:${second}`];
+  const box = key => document.querySelector(`[data-node="${CSS.escape(key)}"]`).getBoundingClientRect().toJSON();
+  return {
+    edge: group.dataset.edge, line: shows(line), head: shows(head), subpaths: (line.getAttribute('d').match(/M/gi) ?? []).length, length,
+    start: screen(line.getPointAtLength(0)), end: screen(line.getPointAtLength(length)), tip: screen({ x: tip[2], y: tip[3] }),
+    from: box(from), to: box(to),
+  };
+}));
+
+/** The canvas's motion: whether its frame loop runs, the frames it has drawn, and each node's offset from its saved position. */
+const motion = page => page.evaluate(() => window.infergoCanvas.motion());
+
+/** Waits until the canvas has stopped moving by itself: no node is off its saved position and no frame is pending. */
+const atRest = page => expect.poll(async () => (await motion(page)).running).toBe(false);
+
 /** Presses at `from`, moves to `to` in steps, and releases. Returns without waiting for anything to settle. */
 async function drag(page, from, to, { steps = 14 } = {}) {
   await page.mouse.move(from.x, from.y);
@@ -579,5 +616,5 @@ const test = base.extend({
 module.exports = {
   test, expect, startEditor, ready, settled, showNodes, wirePoint, bonusRules, bonusNodes, changedLines, commentLines,
   node, ruleNode, factNode, wire, readWire, produceWire, positions, transform, toast, fit, centre, showNode,
-  toCanvas, nodeBoxes, nodeBoxesAtRest, overlappingBoxes, zoomTo, nodesOnScreen, viewAtRest, tier, emptySpot, drag, dragTile, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
+  toCanvas, nodeBoxes, nodeBoxesAtRest, overlappingBoxes, zoomTo, nodesOnScreen, viewAtRest, tier, emptySpot, drag, dragTile, drawnWires, motion, atRest, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
 };

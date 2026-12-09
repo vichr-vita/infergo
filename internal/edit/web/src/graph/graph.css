@@ -1,7 +1,7 @@
 /* The canvas. DESIGN.md, "The canvas", is the specification. Node heights,
    paddings, and font sizes here are the ones layout.ts (metrics) and
    index.ts (canvasMeasure) compute sizes with; change them together.
-   Flat fills that are translucent in dark mode sit on an opaque base layer
+   Flat fills that are translucent in Space mode sit on an opaque base layer
    (`linear-gradient(<fill> 0 0), <base>`), so wires never show through a node. */
 
 #graph-root { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -486,3 +486,15 @@
 .minimap-facts { fill: var(--muted-foreground); opacity: 0.55; }
 .minimap-selected { fill: var(--primary); }
 .minimap-view { fill: var(--primary-surface); stroke: var(--primary); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* One-shot marks of something new: a wire that has just joined two nodes is lit and thick for a moment, and a node that
+   has just been placed pops in. Each runs once and ends on the resting look. */
+@keyframes wire-snap { from { stroke: var(--primary); stroke-width: 4; } 60% { stroke: var(--primary); } }
+@keyframes wire-snap-head { from, 60% { fill: var(--primary); stroke: var(--primary); } }
+@keyframes node-land { from { scale: 0.8; opacity: 0; } 60% { scale: 1.05; opacity: 1; } }
+.graph-wires .wire.fresh .wire-line { animation: wire-snap 600ms var(--ease) 1; }
+.graph-wires .wire.fresh .wire-arrow { animation: wire-snap-head 600ms var(--ease) 1; }
+.node.fresh { animation: node-land 300ms var(--ease) 1; }
+@media (prefers-reduced-motion: reduce) {
+  .graph-wires .wire.fresh .wire-line, .graph-wires .wire.fresh .wire-arrow, .node.fresh { animation: none; }
+}
