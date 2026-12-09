@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deriveGraph } from '../derive';
 import { fixtures } from '../fixtures.check';
-import { originText, readOptions, requestOptions } from './pickers';
+import { originText, readOptions } from './pickers';
 
 const graph = deriveGraph(fixtures.model);
 
@@ -29,16 +29,6 @@ test('Add read lists choosable facts first, prefix matches before others', () =>
   const choosable = options.slice(0, firstRefused).map(option => option.fact);
   const prefixed = choosable.filter(name => name.toLowerCase().startsWith('fin'));
   assert.deepEqual(choosable.slice(0, prefixed.length), prefixed);
-});
-
-test('request options are derived facts not yet requested', () => {
-  const options = requestOptions(graph, '');
-  assert.ok(options.length > 0);
-  for (const option of options) {
-    const info = graph.facts.get(option.fact)!;
-    assert.ok(info.producers.length && !info.requested, option.fact);
-  }
-  assert.equal(requestOptions(graph, 'zzz').length, 0);
 });
 
 test('origin of a dangling read', () => {

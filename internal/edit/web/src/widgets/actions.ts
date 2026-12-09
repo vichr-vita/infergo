@@ -1,4 +1,4 @@
-// Helpers the Facts column, the rule sheet, the list view, and History share
+// Helpers the inspector, the problems popover, History, and the canvas share
 // for turning a control into an operation: preview on hover and focus, apply
 // and wait for the model that results, so the caller can place focus on an
 // element that now exists.
@@ -71,12 +71,12 @@ export function previewWhileAimed(control: HTMLElement, store: Store, op: () => 
 }
 
 /**
- * A fix link: previews on hover and focus, applies on click. `after` runs once
- * the fix landed or failed, so the caller can move focus off a link that the
- * next check will remove.
+ * A fix button: previews on hover and focus, applies on click. `after` runs
+ * once the fix landed or failed, so the caller can move focus off a button
+ * that the next check will remove.
  */
 export function fixButton(store: Store, fix: Fix, after?: (result: Result<ApplyReply>) => void): HTMLButtonElement {
-  const button = h('button', { type: 'button', class: 'fix' }, fix.label);
+  const button = h('button', { type: 'button', class: 'btn btn-sm btn-outline fix' }, fix.label);
   previewWhileAimed(button, store, () => fix.op);
   button.addEventListener('click', () => {
     void applyAndSettle(store, fix.op).then(result => after?.(result));

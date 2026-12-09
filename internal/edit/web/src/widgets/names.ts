@@ -1,5 +1,5 @@
-// Pure checks for names and types typed into the inline forms of the Facts
-// column, the rule sheet, and the list view. They catch what the page can
+// Pure checks for names and types typed into the inline forms of the
+// inspector and the canvas. They catch what the page can
 // know before asking the server (empty, not an identifier, already taken), so
 // the message appears beside the field at once. The server still has the last
 // word, for example on shadowing.

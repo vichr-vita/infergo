@@ -1,5 +1,4 @@
-// Pure option lists for the pickers: the sheet's Add read and the Facts
-// column's request output. Add read lists every fact that has an origin (an
+// Pure option lists for the inspector's Add read picker. Add read lists every fact that has an origin (an
 // input or a producing rule); the ones the rule cannot take stay in the list,
 // disabled, with the store's verdict as the reason.
 import { verdict, type Graph, type Verdict } from '../derive';
@@ -29,7 +28,7 @@ export function pickerReason(result: Verdict, graph: Graph, rule: string): strin
   }
 }
 
-/** Where a fact comes from, for the picker and the sheet's rows. */
+/** Where a fact comes from, for the picker. */
 export function originText(graph: Graph, fact: string): string {
   const info = graph.facts.get(fact);
   if (!info) return 'No producer';
@@ -56,12 +55,3 @@ export function readOptions(graph: Graph, rule: string, query: string): ReadOpti
   return options.map(({ rank, ...option }) => { void rank; return option; });
 }
 
-/** Derived facts not yet requested, for the Outputs picker, filtered and sorted like readOptions. */
-export function requestOptions(graph: Graph, query: string): ReadOption[] {
-  const needle = query.trim().toLocaleLowerCase();
-  return [...graph.facts.values()]
-    .filter(info => info.producers.length && !info.requested)
-    .filter(info => !needle || info.name.toLocaleLowerCase().includes(needle) || info.type.toLocaleLowerCase().includes(needle))
-    .sort((a, b) => Number(!a.name.toLocaleLowerCase().startsWith(needle)) - Number(!b.name.toLocaleLowerCase().startsWith(needle)) || a.name.localeCompare(b.name))
-    .map(info => ({ fact: info.name, type: info.type, origin: originText(graph, info.name) }));
-}

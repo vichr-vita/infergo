@@ -36,14 +36,14 @@ export type InlineName = { element: HTMLElement; input: HTMLInputElement; close(
 export function inlineName(options: InlineNameOptions): InlineName {
   const id = uniqueId('inline');
   const input = h('input', {
-    id, type: 'text', class: 'inline-input mono', value: options.value, autocomplete: 'off', spellcheck: 'false',
+    id, type: 'text', class: 'field mono inline-input', value: options.value, autocomplete: 'off', spellcheck: 'false',
     autocapitalize: 'off', 'aria-describedby': `${id}-message`, enterkeyhint: 'done',
   });
-  const message = h('span', { id: `${id}-message`, class: 'inline-message text-refused' });
-  const save = h('button', { type: 'submit', class: 'mini' }, options.action);
-  const cancel = h('button', { type: 'button', class: 'mini' }, 'Cancel');
+  const message = h('span', { id: `${id}-message`, class: 'inline-message' });
+  const save = h('button', { type: 'submit', class: 'btn btn-sm btn-primary' }, options.action);
+  const cancel = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, 'Cancel');
   const form = h('form', { class: 'inline-form', novalidate: true },
-    h('label', { for: id }, options.label), input, h('span', { class: 'inline-actions' }, save, cancel), message);
+    h('label', { for: id, class: 'sr-only' }, options.label), input, h('span', { class: 'inline-actions' }, save, cancel), message);
   let busy = false;
   let open = true;
 
@@ -114,11 +114,11 @@ export type ConfirmOptions = {
  */
 export function inlineConfirm(options: ConfirmOptions): { element: HTMLElement; focus(): void; close(): void } {
   const id = uniqueId('confirm');
-  const yes = h('button', { type: 'button', class: 'mini danger' }, options.confirm);
-  const no = h('button', { type: 'button', class: 'mini' }, 'Keep');
-  const message = h('span', { class: 'inline-message text-refused' });
+  const yes = h('button', { type: 'button', class: 'btn btn-sm btn-destructive' }, options.confirm);
+  const no = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, 'Keep');
+  const message = h('span', { class: 'inline-message' });
   const element = h('div', { class: 'inline-confirm', role: 'group', 'aria-labelledby': id },
-    h('span', { id }, options.question), h('span', { class: 'inline-actions' }, yes, no), message);
+    h('span', { id, class: 'inline-question' }, options.question), h('span', { class: 'inline-actions' }, yes, no), message);
   options.decorate?.(yes);
   let open = true;
   const close = (how: 'applied' | 'cancelled') => {
