@@ -61,7 +61,7 @@ src/dom.ts           h, reconcile, holdsFocus, setText
 src/icons.ts         icon(name): the Lucide icons the page uses
 src/ui/              tokens.css and controls.css: the design system
 src/shell.css        base styles and the shell's layout
-src/graph/           region: the canvas
+src/graph/           region: the canvas (physics.ts: its springs; starfield.ts: the Space sky)
 src/inspector/       region: the selected rule, fact, or edge
 src/history/         region: the undo journal, inside the History popover
 src/widgets/         shared parts: tooltip, toast, popover, combobox, inline forms
@@ -190,8 +190,28 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   the view that follows a share of the pan (`layers`, `placeLayer`). It draws
   when the canvas calls `view` (on every pan, zoom, and resize), when the mode
   changes to Space, and when the device pixel ratio changes, and at no other
-  time. In Light mode it is hidden and `view` returns at once. Space-only
-  canvas styles live in `src/graph/space.css`, which drops the dot grid.
+  time. In Light mode it is hidden and `view` returns at once. The brightest
+  stars get a halo, a sprite drawn once per colour and stamped under each.
+  Space-only canvas styles live in `src/graph/space.css`: it drops the dot
+  grid, gives the sky element two faint clouds as its CSS background, and
+  adds the glow of a selected or held node.
+- The canvas has springs (`src/graph/physics.ts`, the "Motion" note at the top
+  of `src/graph/index.ts`). A node's saved position is its anchor. The
+  `Simulation` holds one offset and one velocity per body, a body being a fact
+  or a rule with the results docked under it, and the canvas draws every node
+  and wire at anchor plus offset (`#shown`, `#shownRects`). Positions that are
+  saved, navigated, fitted, or shown in the minimap are always anchors. A
+  dragged node is pinned to the pointer; wired bodies follow it part of the
+  way, bodies in its way step aside, and a forward wire never folds. Organize,
+  Undo, and the first draw set the anchors and glide the offsets to zero. A
+  new wire and a placed node give one kick each (`#snap`, `#land`), with a
+  spark along the wire and a ripple under the node.
+- The canvas requests frames only while the simulation is awake (`#wake`,
+  `#tick`). It sleeps when every offset and speed is under the thresholds in
+  `motion`, also while a node is held still, and then sets the offsets to
+  exactly zero. Under `prefers-reduced-motion: reduce` it never wakes: drags
+  move one node, Organize jumps, and no effect is added. Physics has no DOM
+  access, so it is unit tested in Node (`physics.test.ts`).
 
 ## Regions
 
@@ -322,6 +342,8 @@ Browser tests rely on these. Keep them stable.
 | `[data-action="theme"]` | the Light / Space toggle; `aria-pressed` is `true` in Space mode |
 | `:root[data-theme]` | `light` or `space`, set before the regions mount |
 | `.graph-sky` | the sky canvas, shown in Space mode only |
+| `[data-node].fresh`, `.wire.fresh` | a node just placed or a wire just joined, for 700 ms |
+| `.graph-wires-top > .wire-spark`, `.graph-scene > .graph-ripple` | the spark along a new wire and the ripple under a placed node; each removes itself when its animation ends, and neither is added under reduced motion |
 | `#evaluator` | `data-state` is `current`, `updated`, `kept`, or `checking` |
 | `#connection` | shown while the connection is lost |
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
@@ -336,7 +358,7 @@ Browser tests rely on these. Keep them stable.
 | `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
-| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, and `tier()`, the zoom tier: `detail`, `overview`, or `shapes` |
+| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, and `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest). `positions()` are the saved positions even while nodes are in motion |
 | `window.infergoSky` | read-only: `draws()`, how many times the sky has been drawn since the page loaded, so a test can tell that it draws on a pan and not at rest |
 
 ## Focus rule

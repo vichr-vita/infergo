@@ -67,7 +67,8 @@ the top bar means the page cannot reach the command. Hover over a control for
 its name and key.
 
 The page comes in two modes, Light and Space. Space mode is dark, with a field
-of stars behind the graph that shifts a little as you pan and zoom. The sun or
+of stars and two faint clouds of colour behind the graph. The stars shift a
+little as you pan and zoom. The sun or
 moon button in the top bar switches between them. On your first visit the page
 follows your system's light or dark setting, and once you pick a mode with the
 button, the browser remembers it.
@@ -136,6 +137,15 @@ moves the results stacked under it that only it produces. A new node dropped
 onto another lands in the nearest free spot. Organize lays out the
 whole graph left to right, keeps the zoom, and offers Undo. The page remembers
 your last pan and zoom for each ruleset.
+
+The graph has some give. While you drag a node, the nodes wired to it lean
+after it, and a node in its way steps aside. When you let go, only the node
+you dragged stays where you put it, and the others spring back to their own
+places. A new wire pulls its two ends together for a moment and sends a spark
+along itself, a new node lands with a small ripple, and Organize glides the
+graph into its new layout. None of this changes a saved position, and nothing
+moves once the graph has settled. If your system asks for reduced motion, the
+page skips all of it: a drag moves only the node you hold, and Organize jumps.
 
 Positions are saved in `infergo.layout.json` in the directory you run the
 command from, one node to a line, so diffs stay small. The page writes nothing
