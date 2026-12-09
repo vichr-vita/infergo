@@ -95,11 +95,13 @@
 .node-count { display: none; padding: 0 3px; font: 500 var(--text-2xs)/16px var(--font-sans); }
 .node-tile.has-count > svg { display: none; }
 .node-tile.has-count > .node-count { display: inline; }
-/* The Edit button overlays the end of the card on a plate of the card's surface, so the card's width never changes. */
-.node-rule .node-edit { position: absolute; right: 5px; top: 5px; visibility: hidden; background: var(--card); }
-.node-rule .node-edit:hover { background: linear-gradient(var(--accent) 0 0), var(--card); }
+/* The Edit button sits on the card's top edge near its right end, half above the card: its lower edge stays above
+   the name's line, it is clear of the ports and the results under the card, and it fits in the 16 units Organize
+   leaves above a card. The card's width never changes, and the pointer reaches it without leaving the card. The
+   rule showing it paints over its neighbours. */
+.node-rule .node-edit { position: absolute; right: 6px; top: -16px; visibility: hidden; }
 .node-rule:hover .node-edit, .node-rule:focus-within .node-edit, .node-rule.selected .node-edit { visibility: visible; }
-@media (pointer: coarse) { .node-rule .node-edit { visibility: visible; } }
+.node-rule:hover, .node-rule:focus-within, .node-rule.selected { z-index: 1; }
 .node-label { display: none; }
 
 .node-fact {
@@ -291,7 +293,19 @@
 /* The delete question holds the shared .inline-confirm, which wraps inside this width. */
 .graph-confirm { width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 8px 8px 8px 12px; }
 
-/* Floating controls: the toolbar at the left, the zoom group at the bottom left. */
+/* Floating controls: the toolbar at the left, the zoom group at the bottom left, the minimap at the bottom right,
+   all inside the part of the canvas the inspector sheet leaves free (main.ts sets the covers on #app). */
+.graph-chrome {
+  position: absolute;
+  top: 0;
+  right: var(--canvas-cover-right, 0px);
+  bottom: var(--canvas-cover-bottom, 0px);
+  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  container: graph-chrome / size;
+}
+.graph-chrome > * { pointer-events: auto; }
 .graph-toolbar, .graph-zoom {
   position: absolute;
   z-index: 2;
@@ -306,6 +320,12 @@
 }
 .graph-toolbar { left: 12px; top: 50%; flex-direction: column; translate: 0 -50%; }
 .graph-zoom { left: 12px; bottom: 12px; }
+/* A short free part: the toolbar (155 px tall) moves to the top when centring it would meet the zoom group (38 px),
+   the zoom group hides when the two no longer fit one above the other, and the toolbar hides when it alone does not
+   fit. Nothing shows half covered. */
+@container graph-chrome (height < 272px) { .graph-toolbar { top: 12px; translate: none; } }
+@container graph-chrome (height < 225px) { .graph-zoom { visibility: hidden; } }
+@container graph-chrome (height < 180px) { .graph-toolbar { visibility: hidden; } }
 .graph-divider { width: 24px; height: 1px; margin: 3px 0; background: var(--border); }
 
 .palette-tile {

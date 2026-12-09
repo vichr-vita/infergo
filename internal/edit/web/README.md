@@ -75,7 +75,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   inspector is docked at the right. While the inspector is a sheet,
   `main.ts` sets `--canvas-cover-bottom` (and `--canvas-cover-right` for a
   panel beside the canvas) on `#app`, and the canvas reveals a selected node,
-  a focused node, and a Find match in the part left free.
+  a focused node, and a Find match in the part left free. The toolbar, the
+  zoom group, and the minimap sit in `.graph-chrome`, a box over that part,
+  whose container queries move the toolbar up and then hide what no longer
+  fits.
 - The inspector is 280 px wide and shows while a rule, fact, or edge is
   selected. Under 720 px it is a sheet at the bottom, at most half the height,
   over the canvas.
@@ -97,7 +100,12 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 - Organize stacks each rule's results under it. Its gaps are `spacing` in
   `src/graph/layout.ts`: results indented 16 canvas units and 6 apart, 40 from
   a fact to its reader, 16 between stacked units, and 12 of clearance between
-  packed ones.
+  packed ones. Its ranks are dagre's longest-path, except that a unit nothing
+  reads and holding no requested output comes one step after what it reads
+  (`sinksAfterReads`).
+- Moving a rule moves the results docked under it (`dockedResults` in
+  `src/graph/layout.ts`), and the move saves every position once, when it
+  ends.
 - The last pan and zoom are kept in `localStorage` under
   `infergo.view:<package>:<files>`, read inside `try`, and used on load only
   while they still show a node; otherwise the canvas opens on its first view

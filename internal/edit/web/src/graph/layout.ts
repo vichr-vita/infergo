@@ -29,7 +29,7 @@ export const metrics = {
     height: 36, minWidth: 120, maxWidth: 320,
     /** Border, left padding, the 20 px icon tile (which shows the problem count when there is one), and the gap after it. */
     lead: 1 + 8 + 20 + 8,
-    /** Right padding and border. The Edit button overlays the end of the card, so it takes no room. */
+    /** Right padding and border. The Edit button sits on the card's top edge, so it takes no room. */
     trail: 12 + 1,
   },
   fact: {
@@ -60,7 +60,7 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
 /**
  * The size of a node: fixed height, width fitted to its whole name between the
  * bounds, rounded up to whole pixels. A rule's problem count takes the place
- * of its icon tile and its Edit button overlays the end of the card, so a
+ * of its icon tile and its Edit button sits on the card's top edge, so a
  * finding appearing or the pointer arriving never changes its width (only a
  * count above 99 widens the tile). A fact makes room for a badge only while it
  * has one.
@@ -140,7 +140,8 @@ function wiresOf(graph: Graph): Wire[] {
 
 /** The dagre settings Organize orders nodes with. Exported so experiments can compare settings. */
 export type Tuning = {
-  ranker: 'network-simplex' | 'tight-tree' | 'longest-path';
+  /** Dagre's own rankers, or `sinks-after-reads`: longest-path with every sink pulled back to just after what it reads. */
+  ranker: 'network-simplex' | 'tight-tree' | 'longest-path' | 'sinks-after-reads';
   align?: 'UL' | 'UR' | 'DL' | 'DR';
   /** Weight of a wire from a rule to a fact stacked under another producer. */
   produceWeight: number;
@@ -159,7 +160,9 @@ export type Tuning = {
  *   stacked, slim cards, 40 gap, packed, network-simplex     3,149 x 746   0.42   1
  *   stacked, slim cards, 40 gap, packed, network-simplex, DR 3,149 x 995   0.42   8
  *   stacked, slim cards, 40 gap, packed, longest-path, UL    3,129 x 710   0.42   10
- *   stacked, slim cards, 40 gap, packed, longest-path (kept) 3,133 x 786   0.42   4
+ *   stacked, slim cards, 40 gap, packed, longest-path        3,133 x 786   0.42   4
+ *   the same, sinks after their reads (kept)                 3,133 x 786   0.42   4
+ *   the same, every sink after its reads, outputs too        3,149 x 746   0.42   1
  *
  * A result no longer takes a column of its own: a rule and the facts it
  * produces are one unit, the rule card with its results stacked under it, so
@@ -169,8 +172,57 @@ export type Tuning = {
  * is little. Longest-path keeps the main chain on one band and its wires are
  * the shortest (11,950 units summed along the drawn paths, against 13,700 for
  * network-simplex, whose chain wanders diagonally), at three more crossings.
+ * But longest-path puts every unit nothing reads in the last column, so a rule
+ * just added after CompanyBonus landed at the far right with a wire across the
+ * canvas. `sinksAfterReads` puts such a unit one step after what it reads.
+ * Units holding a requested output stay in the last column: pulling them back
+ * too gives network-simplex's layout here (the third row), chain and all. On
+ * the bonus ruleset nothing else changes.
  */
-export const tuning: Tuning = { ranker: 'longest-path', produceWeight: 8 };
+export const tuning: Tuning = { ranker: 'sinks-after-reads', produceWeight: 8 };
+
+/** The part of dagre's graph a ranker uses: nodes with a rank, edges with a minimum length. */
+type RankGraph = {
+  nodes(): string[];
+  node(v: string): { rank?: number };
+  inEdges(v: string): { v: string; w: string }[] | undefined;
+  outEdges(v: string): { v: string; w: string }[] | undefined;
+  edge(e: { v: string; w: string }): { minlen: number };
+};
+
+/**
+ * Dagre's longest-path ranking, which puts each unit as late as its readers
+ * allow (an input just before its first reader), except that a unit nothing
+ * reads takes the rank right after the last unit it reads instead of the last
+ * rank of the whole graph. Units in `outputs` (they hold a requested output)
+ * keep the last rank, so the outputs end the flow together. Units nothing
+ * produces do not hold a unit back; they move up to their first reader
+ * after. Dagre calls it on its acyclic copy of the graph, so every edge runs
+ * forward.
+ */
+function sinksAfterReads(graph: RankGraph, outputs: ReadonlySet<string>) {
+  const late = new Map<string, number>();
+  const rankOf = (v: string): number => {
+    let rank = late.get(v);
+    if (rank !== undefined) return rank;
+    rank = Math.min(Infinity, ...(graph.outEdges(v) ?? []).map(e => rankOf(e.w) - graph.edge(e).minlen));
+    if (rank === Infinity) rank = 0;
+    late.set(v, rank);
+    return rank;
+  };
+  const nodes = graph.nodes();
+  for (const v of nodes) graph.node(v).rank = rankOf(v);
+  const isSource = (v: string) => !graph.inEdges(v)?.length;
+  for (const v of nodes) {
+    if (graph.outEdges(v)?.length || outputs.has(v)) continue;
+    const after = (graph.inEdges(v) ?? []).filter(e => !isSource(e.v)).map(e => late.get(e.v)! + graph.edge(e).minlen);
+    if (after.length) graph.node(v).rank = Math.max(...after);
+  }
+  for (const v of nodes) {
+    const out = graph.outEdges(v) ?? [];
+    if (isSource(v) && out.length) graph.node(v).rank = Math.min(...out.map(e => graph.node(e.w).rank! - graph.edge(e).minlen));
+  }
+}
 
 /**
  * What Organize moves as one piece: a rule with the results stacked under it
@@ -243,7 +295,10 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
     if (from && to && from !== to) wires.push({ from, to, produce: wire.produce });
   }
   const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
-  dagre.setGraph({ rankdir: 'LR', ranker: settings.ranker, align: settings.align, ranksep: spacing.read, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
+  const outputs = new Set(units.filter(unit => unit.members.some(key => key.startsWith('fact:') && graph.facts.get(key.slice('fact:'.length))?.requested)).map(unit => unit.key));
+  // Dagre takes a function as its ranker, though its types name only strings.
+  const ranker = (settings.ranker === 'sinks-after-reads' ? (of: RankGraph) => sinksAfterReads(of, outputs) : settings.ranker) as 'longest-path';
+  dagre.setGraph({ rankdir: 'LR', ranker, align: settings.align, ranksep: spacing.read, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
   for (const unit of units) dagre.setNode(unit.key, { ...stacks.get(unit.key)!.size });
   wires.forEach((wire, index) => dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.produce ? settings.produceWeight : 1 }, `${index}`));
   dagreLayout(dagre);
@@ -406,6 +461,19 @@ export function stacked(rule: Rect, result: Rect): boolean {
     && (result.y >= rule.y + rule.height || result.y + result.height <= rule.y);
 }
 
+/**
+ * The results docked under or over `rule`: those it alone produces whose
+ * produce wire is drawn as the elbow. Moving the rule carries them along.
+ */
+export function dockedResults(graph: Graph, rule: string, rects: ReadonlyMap<string, Rect>): string[] {
+  const ruleRect = rects.get(ruleKey(rule));
+  if (!ruleRect) return [];
+  return (graph.rules.get(rule)?.produces ?? []).flatMap(fact => {
+    const key = factKey(fact.name), rect = rects.get(key);
+    return rect && graph.facts.get(fact.name)?.producers.length === 1 && stacked(ruleRect, rect) ? [key] : [];
+  });
+}
+
 function allRects(placed: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): Rect[] {
   return [...placed].map(([key, at]) => rectAt(at, sizes.get(key) ?? { width: 0, height: 0 }));
 }
@@ -492,15 +560,48 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
  * to just before the middle of the target's left edge, where `arrowPath`
  * draws the head. A produce wire into a result stacked under (or over) its
  * rule is a short elbow out of the rule's bottom (or top) edge, like a branch
- * in a tree view. A forward wire is a horizontal cubic Bézier. A backward one
- * (target left of source) takes the rounded detour of `detour`.
+ * in a tree view. A forward wire is a horizontal cubic Bézier. A backward
+ * produce wire into a result below, above, or left of its rule leaves the
+ * rule's bottom or top edge (`branchPoints`). Any other backward wire (target
+ * left of source) takes the rounded detour of `detour`.
  */
 export function wirePath(from: Rect, to: Rect, produce = false, obstacles: readonly Rect[] = []): string {
   const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   if (produce && stacked(from, to)) return rounded(elbowPoints(from, end), elbow.radius);
   const start = { x: from.x + from.width, y: from.y + from.height / 2 };
   if (end.x >= start.x) return curvePath(forwardCurve(start, end, obstacles));
+  if (produce) {
+    const points = branchPoints(from, to, end);
+    if (points) return rounded(points, detourSpacing.radius);
+  }
   return rounded(detour(start, end, from, to), detourSpacing.radius);
+}
+
+/**
+ * The corners of a produce wire from `rule` into a `result` whose in port lies
+ * left of the rule's out port but which is not docked (see `stacked`): out of
+ * the rule's bottom edge at the elbow trunk (its top edge for a result above),
+ * along a lane between the two nodes (below or above both when the result sits
+ * beside the rule, on its left), to a stub left of the in port, and right into
+ * it. Neither node is crossed. Undefined when the result overlaps the rule's
+ * height without lying wholly left of it, for `detour` to route.
+ */
+export function branchPoints(rule: Rect, result: Rect, end: Point): Point[] | undefined {
+  const { stub, clearance } = detourSpacing;
+  const bottom = rule.y + rule.height;
+  let lane: number;
+  if (result.y >= bottom) lane = (bottom + result.y) / 2;
+  else if (result.y + result.height <= rule.y) lane = (result.y + result.height + rule.y) / 2;
+  else if (result.x + result.width <= rule.x) {
+    const above = Math.min(rule.y, result.y) - clearance, below = Math.max(bottom, result.y + result.height) + clearance;
+    const travel = (y: number) => Math.abs(rule.y + rule.height / 2 - y) + Math.abs(end.y - y);
+    lane = travel(above) < travel(below) ? above : below;
+  } else return undefined;
+  const x = rule.x + elbow.trunk;
+  // Like the elbow, the wire starts a unit inside the card, which paints over it.
+  const y = lane > bottom ? bottom - 1 : rule.y + 1;
+  const into = end.x - stub;
+  return [{ x, y }, { x, y: lane }, { x: into, y: lane }, { x: into, y: end.y }, end];
 }
 
 /** A run of cubic Béziers: a start point, then each segment's two controls and its end. */

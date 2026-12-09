@@ -157,7 +157,7 @@ A rule and a fact must be told apart at a glance and at any zoom.
 | Lead | A 20 px tile, `--radius-sm`, `--accent` fill, with the `square-function` icon. With findings the tile shows their count instead, in the `.badge-error` or `.badge-warning` colours | A 14 px icon, no tile: `log-in` for an input, `circle-dot` for a derived fact, `flag` for a requested output |
 | Name | Mono, 12 px, weight 600 | Mono, 12 px, weight 400 |
 | Second text | None | None. The type is in the tooltip and the inspector |
-| Trailing | Nothing. The Edit button (`.btn-icon.btn-sm`, `square-pen`) overlays the end of the card on a `--card` plate on hover, focus, and selection, and always on touch | Problem badge when it has findings |
+| Trailing | Nothing. The Edit button (`.btn-outline.btn-icon.btn-sm`, `square-pen`) sits on the card's top edge near its right end, half above the card and clear of the name, on hover, focus, and selection (on touch, selection) | Problem badge when it has findings |
 | Width | Fits the whole name, 120 to 320 px, and never changes when a finding appears or the pointer arrives. Only a longer name gets an ellipsis | Fits the whole name, 72 to 320 px, plus the badge while there is one. Only a longer name gets an ellipsis |
 
 Fact kinds:
@@ -175,7 +175,7 @@ Node states:
 | Hover | Border `--input`. Ports appear. |
 | Selected | Border `--primary` and a 2 px ring of `--primary` at 24%. |
 | Keyboard focus | The focus ring, offset 2 px. |
-| Being moved | `--shadow-md`, cursor `grabbing`. |
+| Being moved | `--shadow-md`, cursor `grabbing`. The results docked under a moved rule move with it and look the same. |
 | Valid drop target while a wire is pulled | Border `--primary`, dashed. |
 | Aimed drop target | Border `--primary`, solid, fill `--primary` at 8%. |
 | Refused drop target | Border `--warning`, and a tooltip with the reason. |
@@ -232,7 +232,12 @@ size.
 - A wire spanning more than 480 units across (about two steps) is at 40%
   strength at rest, and at full strength while either end is hovered,
   focused, or selected.
-- A wire whose target sits left of its source leaves the out port to the
+- A wire into a result that sits below, above, or left of its rule but is not
+  docked leaves the rule's bottom (or top) edge at the trunk, runs through the
+  gap between the two (16 units below or above both when the result sits
+  beside the rule), and enters the in port from the left. It never crosses
+  the nodes it joins.
+- Any other wire whose target sits left of its source leaves the out port to the
   right, turns with 8 px rounded corners, runs through the gap between the two
   nodes when one is stacked above the other, else 16 units above or below both,
   and enters the in port from the left. It never crosses the nodes it joins.
@@ -258,12 +263,22 @@ Organize.
   indented 16 units and 6 apart. The gaps in canvas units are 40 between a
   fact and a rule that reads it, 16 between units stacked in a column, and 12
   of clear space between units packed side by side. An input moves right
-  until it sits just before its first reader. A result that arrives later
+  until it sits just before its first reader. A rule nothing reads sits one
+  step after the last thing it reads, unless it produces a requested output:
+  those end the flow together in the last column. A result that arrives later
   (from the inspector or the code editor) goes under its rule, below its
   other results; one pulled out of a rule's port goes where it was dropped.
 
 Zoom in, zoom out, and Fit sit in a second floating group at the bottom left,
 built the same way.
+
+Both groups and the minimap stay in the part of the canvas the inspector sheet
+leaves free. When that part is short, the toolbar moves to its top, then the
+zoom group hides, then the toolbar hides, so no control is ever half covered.
+
+Moving a rule, by dragging it or with Alt and an arrow key, also moves the
+results docked under or over it that only it produces, so the unit keeps its
+shape; dragging a result moves only that result.
 
 ### The view
 
