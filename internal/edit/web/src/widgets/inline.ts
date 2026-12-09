@@ -109,10 +109,11 @@ export type ConfirmOptions = {
 };
 
 /**
- * An inline "are you sure" with a confirm and a Keep button. Focus starts on
- * Keep, so a stray Enter does not delete. Esc keeps.
+ * An inline "are you sure" with a confirm and a Keep button, used by every
+ * delete that asks: the inspector's footer and the canvas's popover. The
+ * caller focuses `keep`, so a stray Enter does not delete. Esc keeps.
  */
-export function inlineConfirm(options: ConfirmOptions): { element: HTMLElement; focus(): void; close(): void } {
+export function inlineConfirm(options: ConfirmOptions): { element: HTMLElement; keep: HTMLButtonElement; close(): void } {
   const id = uniqueId('confirm');
   const yes = h('button', { type: 'button', class: 'btn btn-sm btn-destructive' }, options.confirm);
   const no = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, 'Keep');
@@ -139,7 +140,7 @@ export function inlineConfirm(options: ConfirmOptions): { element: HTMLElement; 
     event.stopPropagation();
     close('cancelled');
   });
-  return { element, focus: () => no.focus(), close: () => close('cancelled') };
+  return { element, keep: no, close: () => close('cancelled') };
 }
 
 /**

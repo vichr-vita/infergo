@@ -227,9 +227,8 @@
 }
 .placeholder-problem[hidden] { display: none; }
 
-.graph-confirm { display: flex; align-items: center; gap: 4px; margin: 0; padding: 4px 4px 4px 12px; font: 400 var(--text-sm)/18px var(--font-sans); white-space: nowrap; }
-.graph-confirm-question { margin-right: 8px; }
-.graph-confirm .mono { font-weight: 600; font-size: var(--text-xs); }
+/* The delete question holds the shared .inline-confirm, which wraps inside this width. */
+.graph-confirm { width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 8px 8px 8px 12px; }
 
 /* Floating controls: the toolbar at the left, the zoom group at the bottom left. */
 .graph-toolbar, .graph-zoom {

@@ -11,16 +11,16 @@ import { fixButton } from '../widgets/actions';
 
 /** Clears the selection, which hides the inspector, and gives focus back to the canvas. */
 export function closeInspector(store: Store) {
-  store.select({ rule: undefined, fact: undefined, edge: undefined, wire: undefined });
+  store.select({ rule: undefined, fact: undefined, edge: undefined });
   document.getElementById('graph-root')?.focus({ preventScroll: true });
 }
 
 export function selectRule(store: Store, rule: string) {
-  store.select({ rule, fact: undefined, edge: undefined, wire: undefined });
+  store.select({ rule, fact: undefined, edge: undefined });
 }
 
 export function selectFact(store: Store, fact: string) {
-  store.select({ fact, rule: undefined, edge: undefined, wire: undefined });
+  store.select({ fact, rule: undefined, edge: undefined });
 }
 
 export type Header = { element: HTMLElement; glyph: HTMLElement; title: HTMLElement; trailing: HTMLElement; close: HTMLButtonElement };

@@ -180,7 +180,7 @@ function renderProblems(store: Store) {
   let pop: Popover | undefined = undefined;
 
   const select = (target: { rule?: string; fact?: string }) => {
-    store.select({ rule: target.rule, fact: target.fact, edge: undefined, wire: undefined });
+    store.select({ rule: target.rule, fact: target.fact, edge: undefined });
     pop?.close(true);
   };
 

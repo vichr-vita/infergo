@@ -5,7 +5,7 @@
 import type { Api, Connection, Result } from './api';
 import {
   addReadOp, deriveGraph, edgeKey, renamedFact, renamedRule, sameOp, verdict, verdictMessage, verdicts,
-  type Edge, type Graph, type Verdict, type Wire,
+  type Edge, type Graph, type Verdict,
 } from './derive';
 import type {
   ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Values,
@@ -48,10 +48,8 @@ export type Notice =
 /**
  * What the user selected: a rule node, a fact node, or an edge. Callers pass
  * the whole selection, with at most one of `rule`, `fact`, and `edge` set.
- * `wire` is the old rule-to-rule wire. Nothing sets it any more, but callers still
- * pass `wire: undefined`, so the field stays until they stop.
  */
-export type Selection = { rule?: string; fact?: string; edge?: Edge; wire?: Wire };
+export type Selection = { rule?: string; fact?: string; edge?: Edge };
 
 export type State = {
   /** The newest model from the server, replaced whole on every model event. */
@@ -173,7 +171,7 @@ export class Store {
   /** Replaces the selection: `{ rule }`, `{ fact }`, `{ edge }`, or `{}` for nothing. */
   select(selection: Selection) {
     const current = this.#state.selection;
-    const same = current.rule === selection.rule && current.fact === selection.fact && current.wire === selection.wire
+    const same = current.rule === selection.rule && current.fact === selection.fact
       && (current.edge && selection.edge ? edgeKey(current.edge) === edgeKey(selection.edge) : current.edge === selection.edge);
     if (!same) this.#set({ selection: { ...selection } });
   }
@@ -442,7 +440,7 @@ function followSelection(selection: Selection, before: Graph, after: Graph): Sel
     const key = edgeKey(selection.edge);
     return after.edges.some(edge => edgeKey(edge) === key) ? selection : {};
   }
-  return selection.wire ? {} : selection;
+  return selection;
 }
 
 // ---- Selectors. Pure functions of State that several regions need. ---------

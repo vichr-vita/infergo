@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addRuleOp, deriveGraph, edgeKey, factKind, nodeKeys, renamedFact, verdict, verdictMessage, verdicts, wirePath } from './derive';
+import { addRuleOp, deleteNote, deriveGraph, edgeKey, factKind, nodeKeys, renamedFact, verdict, verdictMessage, verdicts, wirePath } from './derive';
 import { fixtures } from './fixtures.check';
 import type { Model } from './protocol';
 
@@ -88,4 +88,17 @@ test('renamedFact follows one fact that left to the one that arrived', () => {
   const extra: Model = structuredClone(fixtures.model);
   extra.rules[0]!.produces.push({ name: 'extraCents', type: 'uint64' });
   assert.equal(renamedFact(deriveGraph(extra), graph, 'extraCents'), undefined);
+});
+
+test('deleteNote names what a delete takes beyond the node, and nothing when it takes nothing else', () => {
+  assert.equal(deleteNote(graph, { rule: 'CappedBonus' }), '3 rules read its result.');
+  assert.equal(deleteNote(graph, { rule: 'FinalBonus' }), '2 rules read its result. finalBonusCents is requested.');
+  assert.equal(deleteNote(graph, { input: 'active' }), 'EmploymentEligible reads it.');
+  assert.equal(deleteNote(graph, { result: { rule: 'FinanceRequired', fact: 'financeRequired' } }), 'ApprovalsSatisfied reads it.');
+  const inputs = { ...fixtures.model.inputs, fields: [...fixtures.model.inputs.fields, { field: 'BonusCode', fact: 'bonusCode', type: 'string', line: 99 }] };
+  assert.equal(deleteNote(deriveGraph({ ...fixtures.model, inputs }), { input: 'bonusCode' }), undefined);
+  // A second producer keeps the fact produced, so removing one is safe.
+  const twice = deriveGraph({ ...fixtures.model, rules: fixtures.model.rules.map(rule => rule.id === 'FinanceRequired' ? rule : rule.id === 'ReviewRequired'
+    ? { ...rule, produces: [...rule.produces, { name: 'financeRequired', type: 'bool' }] } : rule) });
+  assert.equal(deleteNote(twice, { result: { rule: 'FinanceRequired', fact: 'financeRequired' } }), undefined);
 });

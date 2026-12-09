@@ -69,7 +69,6 @@ type Workspace struct {
 	evaluator      string
 	writeEvaluator func(path string, content []byte) (bool, error)
 	logf           func(format string, args ...any)
-	now            func() time.Time
 
 	mu       sync.Mutex
 	files    map[string]*file
@@ -145,7 +144,6 @@ func Open(dir string, options Options) (*Workspace, error) {
 		evaluator:      options.Evaluator,
 		writeEvaluator: options.WriteEvaluator,
 		logf:           options.Logf,
-		now:            time.Now,
 		files:          map[string]*file{},
 		revision:       1,
 		signal:         make(chan struct{}, 1),
@@ -294,7 +292,7 @@ func (w *Workspace) Apply(op protocol.Op) (protocol.Receipt, error) {
 	if len(written) == 0 {
 		return protocol.Receipt{}, err
 	}
-	receipt := w.journal.record(written, result.Label, protocol.SourceEditor, note, w.now())
+	receipt := w.journal.record(written, result.Label, protocol.SourceEditor, note, time.Now())
 	w.changedLocked(true)
 	if err != nil {
 		// Some files reached disk. The entry records them so undo can revert.
@@ -356,7 +354,7 @@ func (w *Workspace) step(undo bool) (protocol.Receipt, error) {
 		// A partial undo leaves the files between two entries. Record what
 		// reached disk as its own entry, so the files and the journal agree.
 		if len(written) > 0 {
-			w.journal.record(written, "Partly "+verb+" "+entry.receipt.Label, protocol.SourceEditor, "", w.now())
+			w.journal.record(written, "Partly "+verb+" "+entry.receipt.Label, protocol.SourceEditor, "", time.Now())
 			w.changedLocked(true)
 		}
 		return protocol.Receipt{}, err
@@ -613,7 +611,7 @@ func (w *Workspace) refreshLocked(force bool) error {
 		paths[i] = change.path
 	}
 	label := "Changed " + joinNames(paths) + " in another editor"
-	w.journal.record(changes, label, protocol.SourceDisk, "", w.now())
+	w.journal.record(changes, label, protocol.SourceDisk, "", time.Now())
 	w.changedLocked(true)
 	return nil
 }

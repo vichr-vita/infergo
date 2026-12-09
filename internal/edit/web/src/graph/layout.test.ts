@@ -3,7 +3,7 @@ import test from 'node:test';
 import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
-import { besideNeighbours, boundsOf, metrics, nodeSize, organize, overlaps, reconcile, rectAt, spacing, type Measure, type Point, type Size } from './layout';
+import { besideNeighbours, boundsOf, detour, metrics, nodeSize, organize, overlaps, reconcile, rectAt, spacing, wirePath, type Measure, type Point, type Rect, type Size } from './layout';
 
 // Seven units per character stands in for canvas measurement.
 const measure: Measure = text => Array.from(text).length * 7;
@@ -145,4 +145,51 @@ test('a model change that adds and removes nothing reports no change', () => {
   const result = reconcile({ before: graph, after: same, positions, memory: new Map(), pending: new Map(), sizes });
   assert.equal(result.changed, false);
   assert.deepEqual([...result.positions], [...positions]);
+});
+
+// The corners of a wire from `from` to `to`, as wirePath routes it backwards.
+function corners(from: Rect, to: Rect): Point[] {
+  return detour({ x: from.x + from.width, y: from.y + from.height / 2 }, { x: to.x - 6, y: to.y + to.height / 2 }, from, to);
+}
+
+// Whether an axis-aligned leg from a to b passes through the inside of rect.
+function crosses(a: Point, b: Point, rect: Rect): boolean {
+  const [left, right] = [Math.min(a.x, b.x), Math.max(a.x, b.x)], [top, bottom] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+  return left < rect.x + rect.width && right > rect.x && top < rect.y + rect.height && bottom > rect.y;
+}
+
+function assertClearDetour(from: Rect, to: Rect): Point[] {
+  const points = corners(from, to);
+  assert.ok(points[1]!.x > points[0]!.x, 'leaves the out port to the right');
+  assert.ok(points.at(-1)!.x > points.at(-2)!.x, 'enters the in port from the left');
+  // The first and last stubs touch the ports; every leg between them stays off both nodes.
+  for (let index = 1; index < points.length - 2; index++) {
+    for (const rect of [from, to]) assert.ok(!crosses(points[index]!, points[index + 1]!, rect), `leg ${index} crosses a node`);
+  }
+  return points;
+}
+
+test('a forward wire is the plain horizontal curve', () => {
+  const d = wirePath({ x: 0, y: 0, width: 100, height: 36 }, { x: 300, y: 100, width: 80, height: 26 });
+  assert.equal(d, 'M100,18 C197,18 197,113 294,113');
+});
+
+test('a backward wire between nodes side by side detours above or below both', () => {
+  const from = { x: 300, y: 0, width: 120, height: 36 }, to = { x: 0, y: 10, width: 120, height: 26 };
+  const points = assertClearDetour(from, to);
+  assert.equal(points[2]!.y, 36 + 16, 'the lane runs just below both nodes');
+  assert.match(wirePath(from, to), /^M420,18 L.* Q.*L-6,23$/);
+});
+
+test('a backward wire between stacked nodes runs through the gap between them', () => {
+  const from = { x: 100, y: 0, width: 120, height: 36 }, to = { x: 60, y: 100, width: 120, height: 26 };
+  assert.equal(assertClearDetour(from, to)[2]!.y, 68);
+  const up = assertClearDetour(to, from);
+  assert.equal(up[2]!.y, 68);
+});
+
+test('a backward wire between nodes too close for corners goes around both', () => {
+  const from = { x: 200, y: 0, width: 120, height: 36 }, to = { x: 0, y: 40, width: 120, height: 26 };
+  const lane = assertClearDetour(from, to)[2]!.y;
+  assert.ok(lane < 0 || lane > 66);
 });
