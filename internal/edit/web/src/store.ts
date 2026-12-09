@@ -37,13 +37,15 @@ export type Held = {
   verdict?: Verdict;
 };
 
-/** What the toast reports: the newest receipt, a refusal, or a failed request. */
+/** What the toast reports: the newest receipt, a refusal, a failed request, an info notice, or where Edit opened. */
 export type Notice =
   | { kind: 'receipt'; action: 'apply' | 'undo' | 'redo'; receipt: Receipt }
   | { kind: 'refusal'; refusal: Refusal }
   | { kind: 'error'; message: string }
   /** Something that changed no Go file, such as Organize. `action` is its one button. */
-  | { kind: 'info'; message: string; action?: { label: string; run: () => void } };
+  | { kind: 'info'; message: string; action?: { label: string; run: () => void } }
+  /** The code editor was asked to show `file` at `line`: the quiet confirmation of Edit. */
+  | { kind: 'opened'; file: string; line: number };
 
 /**
  * What the user selected: a rule node, a fact node, or an edge. Callers pass
@@ -273,10 +275,10 @@ export class Store {
     return this.#write('redo', () => this.#api.redo());
   }
 
-  /** Shows a rule or a fact in the code editor. A failure lands in `notice`; success needs no message. */
+  /** Shows a rule or a fact in the code editor. The place it opened, or the failure, lands in `notice`. */
   async openInEditor(target: OpenRequest): Promise<Result<OpenReply>> {
     const result = await this.#api.open(target);
-    if (result.kind !== 'ok') this.#set({ notice: noticeFor(result) });
+    this.#set({ notice: result.kind === 'ok' ? { kind: 'opened', file: result.value.file, line: result.value.line } : noticeFor(result) });
     return result;
   }
 
@@ -469,6 +471,31 @@ export function diagnosticsFor(state: State, about: { rule?: string; fact?: stri
   return (state.check?.diagnostics ?? []).filter(diagnostic =>
     (about.rule === undefined || diagnostic.rule === about.rule || diagnostic.related?.includes(about.rule))
     && (about.fact === undefined || diagnostic.fact === about.fact));
+}
+
+/**
+ * The findings the inspector shows on a wire: a type mismatch on a read, a
+ * second producer on a result, a read of a fact nothing produces, and a cycle
+ * the wire's rule is on when another rule of that cycle sits at the wire's
+ * other end. The canvas paints the same cycle and mismatch wires in --error.
+ */
+export function diagnosticsForEdge(state: State, edge: Edge): Diagnostic[] {
+  const { rules } = state.graph;
+  const joins = (other: string) => {
+    const rule = rules.get(other);
+    return edge.kind === 'read'
+      ? !!rule?.produces.some(fact => fact.name === edge.fact)
+      : !!rule?.reads.some(fact => fact.name === edge.fact);
+  };
+  return (state.check?.diagnostics ?? []).filter(diagnostic => {
+    if (diagnostic.kind === 'cycle') {
+      const members = diagnostic.related?.length ? diagnostic.related : diagnostic.rule ? [diagnostic.rule] : [];
+      return members.includes(edge.rule) && members.some(joins);
+    }
+    if (diagnostic.fact !== edge.fact || diagnostic.rule !== edge.rule) return false;
+    if (edge.kind === 'read') return diagnostic.kind === 'type_mismatch' || diagnostic.kind === 'missing_producer';
+    return diagnostic.kind === 'duplicate_producer';
+  });
 }
 
 export function canUndo(state: State): boolean {

@@ -1,9 +1,11 @@
 // The toast: `state.notice` at the bottom centre of the window, one at a time.
 // main.ts mounts it once into #toast-host. A receipt shows its label with Undo
 // or Redo, a refusal and an error show their message with a warning or error
-// look, and an info notice shows its message and its optional action. It
-// leaves after 6 s, when the next notice replaces it, or when its button is
-// used. The timer pauses while the pointer or keyboard focus is on it. It
+// look, an info notice shows its message and its optional action, and the
+// confirmation of Edit shows only the file and line it opened. It leaves after
+// 6 s (the Edit confirmation after 2 s), when the next notice replaces it, or
+// when its button is used. The same Edit confirmation again only restarts its
+// timer. The timer pauses while the pointer or keyboard focus is on it. It
 // never takes focus, and it is not a live region: main.ts announces notices
 // itself.
 import { h, holdsFocus, setText } from '../dom';
@@ -11,8 +13,9 @@ import { icon, type IconName } from '../icons';
 import { canUndo, type Notice, type Store } from '../store';
 
 const lifetime = 6000;
+const openedLifetime = 2000;
 
-type Shown = { kind: string; icon: IconName; text: string; action?: { label: string; run: () => void } };
+type Shown = { kind: string; icon: IconName; text: string; tip?: string; action?: { label: string; run: () => void } };
 
 export function mountToast(host: HTMLElement, store: Store) {
   const glyph = h('span', { class: 'toast-icon' });
@@ -24,6 +27,7 @@ export function mountToast(host: HTMLElement, store: Store) {
   let run: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let shownIcon: IconName | undefined;
+  let shownLifetime = lifetime;
   // The timer waits while the pointer rests on the toast or keyboard focus is in it.
   let hovered = false;
   let keyboard = false;
@@ -32,7 +36,7 @@ export function mountToast(host: HTMLElement, store: Store) {
 
   const arm = () => {
     clearTimeout(timer);
-    if (!hovered && !keyboard && !toast.hidden) timer = setTimeout(() => store.dismissNotice(), lifetime);
+    if (!hovered && !keyboard && !toast.hidden) timer = setTimeout(() => store.dismissNotice(), shownLifetime);
   };
   const hide = () => {
     clearTimeout(timer);
@@ -71,18 +75,24 @@ export function mountToast(host: HTMLElement, store: Store) {
       return;
     }
     lingering = false;
+    const repeat = !toast.hidden && toast.dataset.kind === shown.kind && message.textContent === shown.text;
+    shownLifetime = shown.kind === 'opened' ? openedLifetime : lifetime;
     toast.dataset.kind = shown.kind;
     toast.className = `toast toast-${shown.kind === 'refusal' ? 'warning' : shown.kind === 'error' ? 'error' : 'neutral'}`;
     if (shownIcon !== shown.icon) { glyph.replaceChildren(icon(shown.icon)); shownIcon = shown.icon; }
+    if (shown.tip) glyph.dataset.tip = shown.tip;
+    else delete glyph.dataset.tip;
     setText(message, shown.text);
     run = shown.action?.run;
     action.removeAttribute('aria-disabled');
     if (shown.action) setText(action, shown.action.label);
     action.hidden = !shown.action && !holdsFocus(action);
     if (!shown.action && !action.hidden) action.setAttribute('aria-disabled', 'true');
-    // Restart the entrance so a replacement reads as new.
-    if (!toast.hidden) { toast.classList.remove('toast-enter'); void toast.offsetWidth; }
-    toast.classList.add('toast-enter');
+    // Restart the entrance so a replacement reads as new, but not for the same notice again.
+    if (!repeat) {
+      if (!toast.hidden) { toast.classList.remove('toast-enter'); void toast.offsetWidth; }
+      toast.classList.add('toast-enter');
+    }
     toast.hidden = false;
     arm();
   });
@@ -107,6 +117,7 @@ function describe(store: Store): Shown | undefined {
     case 'refusal': return { kind: 'refusal', icon: 'triangle-alert', text: notice.refusal.message };
     case 'error': return { kind: 'error', icon: 'circle-alert', text: notice.message };
     case 'info': return { kind: 'info', icon: 'info', text: notice.message, ...(notice.action ? { action: notice.action } : {}) };
+    case 'opened': return { kind: 'opened', icon: 'square-arrow-out-up-right', text: `${notice.file}:${notice.line}`, tip: 'Opened in the code editor' };
   }
 }
 

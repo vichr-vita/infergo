@@ -138,6 +138,9 @@ invalid field (`aria-invalid="true"`) uses `--error` for both. Placeholders are
 - `.toast` is a `--popover` surface with a border, `--radius-xl`,
   `--shadow-md`, 13 px text, and at most one action. Toasts appear at the
   bottom centre, one at a time, and leave after 6 seconds or on the next one.
+  After Edit, a toast confirms where the code editor opened with the
+  `square-arrow-out-up-right` icon and `file:line` in mono, no other words,
+  and leaves after 2 seconds. Pressing Edit again restarts its timer.
 - Icons are Lucide, drawn at 16 px (14 px in `.btn-sm`) with a 2 px stroke in
   `currentColor`. Get one with `icon('undo-2')` from `src/icons.ts`.
 
@@ -320,6 +323,14 @@ with the `code` icon, then Rename (`pencil`) and Delete (`trash`) as icon
 buttons, the same in the rule and the fact view. Short sections follow,
 separated by 1 px borders.
 Section headings are 11 px, weight 500, `--muted-foreground`.
+
+The wire view's header is the `arrow-right` icon, Read or Result, and the
+fact's type in mono. Its action row holds Remove (`trash`). Below it the two
+ends sit as chips in flow order, fact then rule for a read and rule then fact
+for a result, with an `arrow-right` icon between them; when they do not fit on
+one line, the arrow and the second chip wrap together. A chip selects its
+node. The wire's findings (a type mismatch, a cycle, a second producer, a
+missing producer) follow in a Problems section, as in the other views.
 
 ### Deleting
 

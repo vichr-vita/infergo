@@ -1,22 +1,33 @@
-// The inspector's edge view: one line, "fact → rule" for a read or
-// "rule → fact" for a result, each end a chip that selects it, and Remove above it in the action row.
+// The inspector's wire view: the header names the wire (Read or Result) and
+// the fact's type, the action row holds Remove, and below it the two ends sit
+// as chips in flow order with an arrow between them, "fact → rule" for a read
+// and "rule → fact" for a result. A chip selects its node. The wire's
+// findings follow, as in the rule and fact views.
 import { h, setText } from '../dom';
-import type { Edge, State, Store } from '../store';
-import { applyAndSettle } from '../widgets/actions';
 import { icon } from '../icons';
-import { factGlyph, header, iconButton, renderChips, ruleChips, selectFact, selectRule, setGlyph, type ChipItem } from './parts';
+import { diagnosticsForEdge, type Edge, type State, type Store } from '../store';
+import { applyAndSettle } from '../widgets/actions';
+import { factGlyph, header, iconButton, renderChips, renderProblems, ruleChips, section, selectFact, selectRule, setGlyph, type ChipItem } from './parts';
 
 export type EdgeView = { element: HTMLElement; title: HTMLElement; render(state: State, edge: Edge): void };
 
 export function edgeView(store: Store): EdgeView {
   const head = header(store);
+  head.title.classList.remove('mono');
   setGlyph(head.glyph, 'arrow-right');
+  const type = h('span', { class: 'inspector-type mono' });
+  head.trailing.append(type);
   const from = h('ul', { class: 'chips', 'aria-label': 'From' });
   const to = h('ul', { class: 'chips', 'aria-label': 'To' });
-  const line = h('div', { class: 'inspector-edge' }, from, h('span', { class: 'inspector-edge-arrow', 'aria-hidden': 'true' }, icon('arrow-right', 14)), to);
+  // The arrow belongs to the far end, so a wire too long for one line wraps as "from", then "→ to".
+  const line = h('div', { class: 'inspector-edge' }, from,
+    h('div', { class: 'inspector-edge-to' }, h('span', { class: 'inspector-edge-arrow', 'aria-hidden': 'true' }, icon('arrow-right', 14)), to));
   const remove = iconButton('trash', 'Remove wire', 'delete', { danger: true, kbd: 'Delete' });
+  const problems = section('Problems');
+  const problemList = h('ul', { class: 'inspector-problems' });
+  problems.body.append(problemList);
   const element = h('div', { class: 'inspector-view inspector-edge-view' }, head.element,
-    h('div', { class: 'inspector-about' }, h('div', { class: 'inspector-actions' }, remove), line));
+    h('div', { class: 'inspector-about' }, h('div', { class: 'inspector-actions' }, remove), line), problems.element);
 
   let current: Edge | undefined;
   remove.addEventListener('click', async () => {
@@ -31,9 +42,13 @@ export function edgeView(store: Store): EdgeView {
   function render(state: State, edge: Edge) {
     current = edge;
     setText(head.title, edge.kind === 'read' ? 'Read' : 'Result');
-    head.title.classList.remove('mono');
     const info = state.graph.facts.get(edge.fact);
-    const factChip: ChipItem = { key: `fact:${edge.fact}`, kind: 'fact', name: edge.fact, tip: info?.type ?? '', glyph: factGlyph(info), label: `Fact ${edge.fact}` };
+    setText(type, info?.type ?? '');
+    const diagnostics = diagnosticsForEdge(state, edge);
+    const mismatch = diagnostics.some(diagnostic => diagnostic.kind === 'type_mismatch');
+    const factChip: ChipItem = {
+      key: `fact:${edge.fact}`, kind: 'fact', name: edge.fact, tip: info?.type ?? '', glyph: factGlyph(info), label: `Fact ${edge.fact}`, error: mismatch,
+    };
     const ruleChip = ruleChips(state.graph, [edge.rule], 'Rule')[0]!;
     renderChips(from, [edge.kind === 'read' ? factChip : ruleChip], choose);
     renderChips(to, [edge.kind === 'read' ? ruleChip : factChip], choose);
@@ -41,6 +56,10 @@ export function edgeView(store: Store): EdgeView {
     const unsupported = state.graph.rules.get(edge.rule)?.unsupported;
     remove.setAttribute('aria-disabled', String(!!unsupported));
     remove.dataset.tip = unsupported ?? 'Remove wire';
+
+    problems.element.hidden = !diagnostics.length;
+    setText(problems.count, diagnostics.length ? String(diagnostics.length) : '');
+    renderProblems(problemList, diagnostics, store, () => head.title.focus());
   }
 
   return { element, title: head.title, render };

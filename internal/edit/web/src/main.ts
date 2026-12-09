@@ -329,6 +329,7 @@ function announceChanges(store: Store, shell: Shell) {
   store.watch(s => s.notice, notice => {
     if (!notice) return;
     if (notice.kind === 'receipt') shell.announce(`${notice.action === 'undo' ? 'Undid: ' : notice.action === 'redo' ? 'Redid: ' : ''}${notice.receipt.label}`);
+    else if (notice.kind === 'opened') shell.announce(`Opened ${notice.file}:${notice.line} in the code editor`);
     else shell.announce(notice.kind === 'refusal' ? notice.refusal.message : notice.message);
   }, { immediate: false });
   store.watch(s => s.held?.fact.name, name => {
@@ -353,8 +354,19 @@ function editable(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.isContentEditable;
 }
 
+/** The canvas keys that also work while nothing has focus: new rule, new input, zoom, Fit, and the arrows. */
+const canvasKeys = new Set(['n', 'N', 'i', 'I', '+', '=', '-', '_', '0', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
+// Whether a key landed on the page itself with nothing focused, and no dialog
+// or popover is open that it could belong to.
+function unfocused(target: EventTarget | null): boolean {
+  if (target !== document.body && target !== document.documentElement) return false;
+  return !document.querySelector('dialog[open], [aria-expanded="true"]');
+}
+
 // Global keys run in the bubbling phase and skip any event a region already
-// handled with preventDefault, so a region's own Esc or arrow keys win.
+// handled with preventDefault, so a region's own Esc or arrow keys win. A
+// canvas key pressed while nothing has focus goes to the canvas.
 function bindKeys(store: Store, find: Find, keys: HTMLDialogElement) {
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return;
@@ -378,6 +390,16 @@ function bindKeys(store: Store, find: Find, keys: HTMLDialogElement) {
       return;
     }
     if (command || event.altKey || editable(event.target)) return;
+    if (canvasKeys.has(event.key) && unfocused(event.target)) {
+      // Nothing has focus, as on a fresh load: the canvas takes focus and the key.
+      const canvas = required('#graph-root', HTMLElement);
+      canvas.focus({ preventScroll: true });
+      const forwarded = new KeyboardEvent('keydown', {
+        key: event.key, code: event.code, shiftKey: event.shiftKey, repeat: event.repeat, bubbles: true, cancelable: true,
+      });
+      if (!canvas.dispatchEvent(forwarded)) event.preventDefault();
+      return;
+    }
     if (event.key === '?') {
       event.preventDefault();
       if (keys.open) keys.close();

@@ -3,8 +3,8 @@ import test from 'node:test';
 import type { Api, Result } from './api';
 import { fixtures } from './fixtures.check';
 import { mockApi } from './mock';
-import type { ApplyReply, PreviewReply } from './protocol';
-import { canUndo, Store, validTargets, type State } from './store';
+import type { ApplyReply, Diagnostic, PreviewReply } from './protocol';
+import { canUndo, diagnosticsForEdge, Store, validTargets, type State } from './store';
 
 const instant = { latency: { request: 0, check: 0, values: 0 } };
 
@@ -164,5 +164,32 @@ test('a model event that removes the aimed rule clears the aim, and a renamed he
   assert.equal(store.state.preview, undefined);
   await api.apply({ op: 'rename_fact', fact: 'financeRequired', to: 'financeNeeded' });
   await until(store, state => !state.held);
+  store.dispose();
+});
+
+test('a wire shows the mismatch on its own read and the cycle it joins', async () => {
+  const store = await connect(mockApi(instant));
+  const { graph } = store.state;
+  // A rule that reads a fact another rule produces gives a producer, a reader, and the wire between them.
+  const reader = [...graph.rules.values()].find(rule => rule.reads.some(read => graph.facts.get(read.name)?.producers.length))!;
+  const fact = reader.reads.find(read => graph.facts.get(read.name)?.producers.length)!.name;
+  const producer = graph.facts.get(fact)!.producers[0]!;
+  const other = [...graph.rules.values()].find(rule => rule.id !== reader.id && rule.id !== producer && !rule.reads.some(read => read.name === fact))!;
+  const diagnostic = (fields: Partial<Diagnostic>): Diagnostic => ({ severity: 'error', kind: 'go', message: '', fixes: [], ...fields });
+  const mismatch = diagnostic({ kind: 'type_mismatch', rule: reader.id, fact });
+  const cycle = diagnostic({ kind: 'cycle', rule: producer, related: [producer, reader.id] });
+  const state: State = { ...store.state, check: { ...store.state.check!, diagnostics: [mismatch, cycle] } };
+  assert.deepEqual(diagnosticsForEdge(state, { kind: 'read', rule: reader.id, fact }), [mismatch, cycle]);
+  assert.deepEqual(diagnosticsForEdge(state, { kind: 'produce', rule: producer, fact }), [cycle]);
+  assert.deepEqual(diagnosticsForEdge(state, { kind: 'read', rule: other.id, fact: other.reads[0]?.name ?? fact }), []);
+  store.dispose();
+});
+
+test('Edit reports where the code editor opened', async () => {
+  const store = await connect(mockApi(instant));
+  const rule = store.state.model.rules[0]!.id;
+  const result = await store.openInEditor({ rule });
+  assert.ok(result.kind === 'ok');
+  assert.deepEqual(store.state.notice, { kind: 'opened', file: result.value.file, line: result.value.line });
   store.dispose();
 });

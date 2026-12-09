@@ -140,6 +140,7 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 .toast-warning .toast-icon { color: var(--warning-foreground); }
 .toast-error .toast-icon { color: var(--error-foreground); }
 .toast-message { min-width: 0; padding: 3px 0; overflow-wrap: anywhere; }
+.toast[data-kind="opened"] .toast-message { font-family: var(--font-mono); font-size: var(--text-xs); }
 .toast:has(.toast-action[hidden]) { padding-right: 12px; }
 .toast-action { flex: none; }
 .toast-enter { animation: toast-enter 180ms var(--ease); }

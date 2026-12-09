@@ -166,9 +166,12 @@
   .chip-remove::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; translate: -50% -50%; }
 }
 
-/* The wire reads top to bottom: its source, an arrow, its target. */
-.inspector-edge { display: grid; justify-items: start; gap: 4px; }
-.inspector-edge-arrow { display: inline-flex; padding-left: 10px; color: var(--muted-foreground); rotate: 90deg; }
+/* The wire reads left to right: its source, an arrow, its target. When the
+   names are long the arrow and the target wrap to a second line together. */
+.inspector-edge { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.inspector-edge-to { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.inspector-edge .chips { min-width: 0; }
+.inspector-edge-arrow { display: inline-flex; flex: none; color: var(--muted-foreground); }
 
 .inspector-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .inspector-actions[hidden] { display: none; }

@@ -3,7 +3,7 @@
 // add its import and its entry below; DESIGN.md says where each one belongs.
 // The keys are the names this page uses; Lucide has renamed some of its own.
 import {
-  ArrowRight, Circle, CodeXml, CircleCheck, CircleDot, CircleExclamationPoint, Flag, Info, Keyboard, Lock, LogIn, Maximize, Minus, Pencil,
+  ArrowRight, Circle, CodeXml, CircleCheck, CircleDot, CircleExclamationPoint, Flag, Info, Keyboard, Lock, LogIn, Maximize, Minus, Pencil, SquareArrowOutUpRight,
   Plus, Redo2, RotateCcwClock, Search, SquareFunction, SquarePen, Trash, TriangleExclamationPoint, Undo2, WifiOff, Workflow, X,
 } from 'lucide';
 
@@ -13,7 +13,7 @@ const icons = {
   'arrow-right': ArrowRight, circle: Circle, code: CodeXml, info: Info, lock: Lock,
   'circle-alert': CircleExclamationPoint, 'circle-check': CircleCheck, 'circle-dot': CircleDot, flag: Flag,
   history: RotateCcwClock, keyboard: Keyboard, 'log-in': LogIn, maximize: Maximize, minus: Minus, pencil: Pencil,
-  plus: Plus, 'redo-2': Redo2, search: Search, 'square-function': SquareFunction, 'square-pen': SquarePen,
+  plus: Plus, 'redo-2': Redo2, 'square-arrow-out-up-right': SquareArrowOutUpRight, search: Search, 'square-function': SquareFunction, 'square-pen': SquarePen,
   trash: Trash, 'triangle-alert': TriangleExclamationPoint, 'undo-2': Undo2, 'wifi-off': WifiOff, workflow: Workflow, x: X,
 } satisfies Record<string, IconNode>;
 
