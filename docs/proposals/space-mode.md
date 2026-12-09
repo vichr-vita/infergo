@@ -1,0 +1,120 @@
+# Space mode and graph physics
+
+The editor's dark theme already reads as a night sky: thin wires between small
+bright shapes on black. This plan names it Space mode, puts stars behind it,
+and gives the canvas in both themes the springy feel of Obsidian's graph view,
+without giving up the promise that a node stays where its author put it.
+
+## What changes
+
+- **Space mode.** The dark theme is called Space mode everywhere. A toggle in
+  the top bar switches between Light and Space. The first visit follows
+  `prefers-color-scheme`, and the choice is remembered in `localStorage`.
+- **Starfield.** In Space mode a canvas behind the graph draws stars in three
+  depths. It is drawn when the view changes and at no other time, so the far
+  stars drift slower than the near ones while the author pans or zooms, and
+  nothing repaints at rest. Light mode keeps its dot grid.
+- **Physics.** Dragging a node tugs the nodes wired to it, pushes aside the
+  ones in its way, and stretches its wires. Everything it disturbed springs
+  back when it is released. A new wire pulls its two ends together for a
+  moment, a new node lands with a small shock, and Organize glides the graph
+  into its new layout.
+
+## Positions stay the author's
+
+`infergo.layout.json` holds one position per node, and the canvas has always
+drawn each node exactly there. That position is now the node's **anchor**.
+The simulation holds a second, transient value per node, its **offset** from
+the anchor, and the canvas draws a node at anchor plus offset.
+
+- Only anchors are saved, navigated by keyboard, fitted, found, and shown in
+  the minimap. Offsets never leave `src/graph/physics.ts` except to be drawn.
+- Every force is zero when every offset is zero, so the resting picture is
+  the saved one to the pixel. The simulation ends by setting the remaining
+  offsets to exactly zero.
+- A dragged node has no offset: its anchor follows the pointer, as before, and
+  is saved on release. Organize replaces every anchor at once and saves at
+  once. The glide that follows is offsets returning to zero.
+
+## The simulation
+
+Hand-written, in `src/graph/physics.ts`, with no DOM access so it is unit
+tested in Node. d3-force was considered and not used: its bodies are circles,
+ours are wide rectangles; its cooling scales every force by a falling `alpha`,
+which cannot overshoot, and the bounce is the point; and the forces we need
+are all custom. What remains of d3-force would be its integrator, about ten
+lines.
+
+A **body** is one fact, or one rule together with the results docked under it,
+which move as one piece so their elbow wires stay square. Bodies carry an
+offset and a velocity. Each step applies:
+
+| Force | What it does | Zero at rest because |
+| --- | --- | --- |
+| Anchor spring | Pulls a body's offset to zero, underdamped so it overshoots once. | The offset is zero. |
+| Wire coupling | For each wire, pulls the two bodies' offsets toward each other. The pull saturates, so a long drag leads its neighbours by a few dozen units and no further, and each hop along the wires feels less of it. | Both offsets are zero. |
+| Collision | Pushes two bodies apart while their boxes, drawn with a small margin, overlap more than their anchors do. | Overlap the author saved is exempt. |
+| Flow order | A hard limit, not a force: a wire that runs left to right at rest never has its target's left edge pass its source's right edge while both wobble. A push that would break it moves both. | It holds at rest by definition. |
+
+The dragged body is pinned to the pointer. It takes part in the forces as a
+source only, and the flow-order limit does not bind it, because where it goes
+is the author's decision.
+
+The step is fixed at 1/120 s with at most four steps per frame, so the motion
+is the same at 60 and 144 Hz and a stalled tab cannot explode it.
+
+**One-shot impulses.** A wire that appears between two nodes kicks them toward
+each other; one that goes away lets them drift apart. A node that appears
+pushes its neighbours outward and pops in. On the first draw the graph
+settles in from a slight spread.
+
+**Glide.** Organize and its Undo set every anchor, then give each node the
+offset that leaves it where it was drawn. In this mode nodes do not collide or
+couple, the spring is close to critically damped, and columns start a few
+milliseconds apart from left to right.
+
+## Wires
+
+Wires are routed between the boxes as drawn, anchors plus offsets, on every
+frame a body moves, by the same code that routes them at rest. They stay
+whole and on their ports throughout. The existing Playwright check of that
+runs mid-drag, while neighbours are in motion.
+
+## Performance budget
+
+- **Idle costs nothing.** The frame loop exists only while some body is awake
+  or pinned. When every offset is under 0.05 units and every speed under
+  2 units per second, offsets become zero, the canvas draws once more, and no
+  further frame is requested. No CSS animation runs at rest, and the
+  starfield does not repaint.
+- **A drag frame costs what it did.** Before, each pointer move redrew every
+  node and wire. Now a pointer move only records the position and the frame
+  loop draws once per frame. Frames after the release redraw only the bodies
+  still moving and their wires.
+- **Budget:** on the bonus ruleset (48 nodes, 71 wires), 120 pointer moves of
+  a rule at Fit keep main-thread script plus layout time per move at or under
+  the figure before this change, measured with Chromium's `Performance.getMetrics`.
+  Figures are in the table below.
+
+## Reduced motion
+
+With `prefers-reduced-motion: reduce` the simulation never starts: a drag
+moves only the dragged node, Organize and Undo jump, nothing pops or settles
+in, and the theme switch does not cross-fade. The starfield still draws and
+still shifts with the view, because it moves only with the author's own pan.
+
+## Fun, and where it stops
+
+Mass and overshoot, stretched wires, the snap of a new wire, the landing of a
+new node, and the glide of Organize are all the same few springs. The canvas
+stays readable: text never moves relative to its node, nothing blurs, and
+every effect ends within about a second. Light mode has the same physics,
+because it is how the canvas responds to a hand, and none of the sky.
+
+## Measurements
+
+Filled in as the work lands.
+
+## Review rounds
+
+Filled in after each round.

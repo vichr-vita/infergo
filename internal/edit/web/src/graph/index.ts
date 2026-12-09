@@ -39,6 +39,7 @@ import {
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
 import { Parts, round, setAttributes, svg } from './paint';
+import { Starfield } from './starfield';
 import { besideBox, clampBox, clearOf, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
 
@@ -234,6 +235,7 @@ class Canvas {
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
   #minimap = new Minimap(centre => this.#centreOn(centre));
+  #sky = new Starfield();
 
   #view: View;
   #forms: Forms;
@@ -343,7 +345,9 @@ class Canvas {
       event.preventDefault();
       this.#moveTo(this.#findCurrent);
     });
-    new ResizeObserver(() => { this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size); }).observe(this.#viewport);
+    new ResizeObserver(() => {
+      this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size); this.#sky.view(this.#view.transform, this.#view.size);
+    }).observe(this.#viewport);
     // Names are measured in fonts that may still be loading; measure again once they are in.
     if (document.fonts && document.fonts.status !== 'loaded') {
       void document.fonts.ready.then(() => { this.#measure = canvasMeasure(); this.#render(); });
@@ -390,7 +394,7 @@ class Canvas {
     this.#scene.append(this.#svg, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
     this.#chrome.append(this.#toolbar, this.#zoom, this.#minimap.element);
-    this.#viewport.append(this.#scene, this.#overlay, this.#chrome);
+    this.#viewport.append(this.#sky.element, this.#scene, this.#overlay, this.#chrome);
     this.#root.classList.add('graph');
     this.#root.append(this.#viewport, h('p', { id: 'graph-help', class: 'sr-only' },
       'Arrow keys move between nodes along wires. Alt with an arrow moves the node. Enter opens a rule in the code editor. '
@@ -414,7 +418,9 @@ class Canvas {
     this.#scheduleSettle();
     this.#forms.reposition();
     this.#drawNote(this.#store.state);
-    this.#minimap.view({ x, y, k }, this.#view?.size ?? { width: this.#viewport.clientWidth, height: this.#viewport.clientHeight });
+    const size = this.#view?.size ?? { width: this.#viewport.clientWidth, height: this.#viewport.clientHeight };
+    this.#minimap.view({ x, y, k }, size);
+    this.#sky.view({ x, y, k }, size);
     this.#yieldMinimap();
     if (this.#viewOpened) this.#rememberView();
   }
