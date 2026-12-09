@@ -47,16 +47,27 @@
 .graph-wires .wire.cycle .wire-arrow { fill: var(--warning); stroke: var(--warning); }
 .graph-wires .wire.selected .wire-line { stroke: var(--primary); stroke-width: 2; }
 .graph-wires .wire.selected .wire-arrow { fill: var(--primary); stroke: var(--primary); }
-.graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow, .graph-wires .wire.dim .wire-ends { opacity: 0.25; }
+.graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow, .graph-wires .wire.dim .wire-ends, .graph-wires .wire.dim .wire-dots { opacity: 0.25; }
 /* A long wire (its path longer than about two steps), or one that runs under a node it does not connect, rests as its
-   two ends: the copy clipped to discs around them (index.ts sets --ends to that clip) and the arrowhead, nothing
-   between. Only the ends take the pointer. It is whole, and clickable all along, while an end node is hovered,
-   focused, selected, or lit, while the pointer is on one of its ends (`.open`), while it is selected, and always
-   when it is in error or on a cycle. */
-.graph-wires .wire-ends { display: none; fill: none; stroke: var(--edge); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) .wire-ends { display: inline; }
-.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) .wire-line { display: none; }
-.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) .wire-hit { clip-path: var(--ends); }
+   two ends: a straight horizontal stub beside each port, each finished with a small dot that says the wire continues
+   elsewhere, and the arrowhead, nothing between (layout.ts, wireStubs). Only the stubs take the pointer. It is whole,
+   and clickable all along, while an end node is hovered, focused, selected, or lit, while the pointer is on one of its
+   ends (`.open`), while it is selected, and always when it is in error or on a cycle. */
+.graph-wires .wire-ends, .graph-wires .wire-dots, .graph-wires .wire-ends-hit { display: none; fill: none; vector-effect: non-scaling-stroke; }
+.graph-wires .wire-ends { stroke: var(--edge); stroke-width: 1.5; }
+/* Zero-length segments: the round cap draws each as a dot 3 px across, at any zoom. */
+.graph-wires .wire-dots { stroke: var(--edge); stroke-width: 3; stroke-linecap: round; }
+.graph-wires .wire-ends-hit { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+/* The stubs keep the pointer once the wire is whole too: where the path bends at once, a stub is not on the path, and
+   the wire must not close under the pointer that opened it. */
+.graph-wires .wire.long .wire-ends-hit { display: inline; }
+.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) :is(.wire-ends, .wire-dots) { display: inline; }
+.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) :is(.wire-line, .wire-hit) { display: none; }
+/* A wire shown whole (selected, near the selected node, lit, open, in error, or on a cycle) has a copy in the layer
+   above the nodes, so it never vanishes under a node it passes. The copy is fainter: where no node is, it lies on the
+   wire itself and the colour is the wire's; over a node it does not connect, only the fainter copy shows. */
+.graph-wires-top { z-index: 5; }
+.graph-wires-top .wire { opacity: 0.6; }
 .graph-wires .wire-pending { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 2; vector-effect: non-scaling-stroke; }
 
 /* Nodes. */
@@ -65,6 +76,8 @@
   left: 0;
   top: 0;
   box-sizing: border-box;
+  /* --w is the node's detail width in canvas units, from layout.ts (nodeSize); index.ts sets it. */
+  width: var(--w);
   display: flex;
   align-items: center;
   border: 1px solid var(--border);
@@ -78,6 +91,8 @@
 }
 /* The name takes the room left, so a hidden badge or Edit button leaves it more, never less. */
 .node-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A rule name is its camel-case parts, one line in detail; below the detail floor `.two-lines` stacks them. */
+.name-part { white-space: pre; }
 .node .badge { flex: none; }
 
 .node-rule {
@@ -116,7 +131,6 @@
 .node-rule .node-edit { position: absolute; right: 6px; top: -16px; visibility: hidden; }
 .node-rule:hover .node-edit, .node-rule:focus-within .node-edit, .node-rule.selected .node-edit { visibility: visible; }
 .node-rule:hover, .node-rule:focus-within, .node-rule.selected { z-index: 1; }
-.node-label { display: none; }
 
 .node-fact {
   height: 26px;
@@ -171,77 +185,70 @@
 .node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .node.moving { z-index: 2; box-shadow: var(--shadow-md); cursor: grabbing; transition: none; }
 
-/* Overview, from zoom 0.35 to 0.8, is a working view at a smaller scale. Every rule name is drawn at a constant
-   11 px on screen (--zoom is the zoom, set on the viewport only when it changes), whole, on at most two lines broken
-   at a camel-case hump, in the card grown to hold it. Rules paint over facts. Facts are bare shapes that show their name
-   on a pill plate of the same screen size while they are hovered, focused, selected, held, under a pulled wire, a
-   Find match, or wired to the rule that is (`.named`, set by index.ts). Ports work as in detail, at a constant size
-   on screen. The Edit button and counts hide; a rule with problems keeps a mark. Only nodes are restyled here, never
-   the forms and the ghost in the overlay. */
-.graph-viewport.overview .graph-nodes .node { border-width: calc(1px / var(--zoom, 1)); }
-/* Lower precedence than the node states, so a selected, lit, aimed, refused, or failing rule keeps its border. */
-:where(.graph-viewport.overview .graph-nodes) .node-rule { z-index: 1; border-color: var(--input); }
-/* Two lines of 11 px are taller than a card below zoom 0.8, so a rule's label box is the card grown to hold its
-   name: the card's surface, border, and state, from its top-left corner, at least its size. It hides the left part of
-   the result stacked under it, which shows only to its right, where its wire leaves, and it takes presses for the
-   rule, as the card it looks like. */
-.graph-viewport.overview .graph-nodes .node-rule .node-label {
-  display: block;
-  position: absolute;
-  left: calc(-1px / var(--zoom, 1));
-  top: calc(-1px / var(--zoom, 1));
-  box-sizing: border-box;
-  min-width: calc(100% + 2px / var(--zoom, 1));
-  min-height: calc(100% + 2px / var(--zoom, 1));
-  padding: calc(2px / var(--zoom, 1)) calc(4px / var(--zoom, 1));
-  border: calc(1px / var(--zoom, 1)) solid;
-  border-color: inherit;
-  border-style: inherit;
-  border-radius: calc(var(--radius-sm) / var(--zoom, 1));
-  background: inherit;
-  color: var(--foreground);
-  font: 600 calc(var(--text-2xs) / var(--zoom, 1))/1.2 var(--font-sans);
-  white-space: normal;
-  overflow-wrap: normal;
+/* Overview, from zoom 0.35 up to the detail floor (0.92): the same nodes at a smaller scale. A node keeps its detail
+   anatomy; only its text stops shrinking. A rule name stays at 11 px on screen and a fact name at 10 px (each scales
+   with the zoom until it reaches that size, so nothing jumps at the floor), and the node grows in canvas units just
+   enough to hold it, with at least 6 px of padding on screen. --zoom is set on the viewport when the zoom changes;
+   index.ts sets the per-node properties (--t, --t1, --t2, --lines, --lift, --pad, --push-f, --rule-pad) and the classes (.two-lines,
+   .rest, .named, .grow-right) when the view settles, the tier changes, nodes move, or the model changes, from
+   overview.ts, which computes the same boxes. Change the two together. The forms and the drag ghost in the overlay
+   are not restyled. */
+.graph-viewport.overview .graph-nodes .node {
+  --border-width: calc(1px / var(--zoom, 1));
+  /* --pad is the least padding on screen; a rule card with no room for 6 px gets 3 px (overview.ts, `tight`). */
+  --pad-left: max(8px, calc(var(--pad, 6px) / var(--zoom, 1)));
+  --pad-right: max(12px, calc(var(--pad, 6px) / var(--zoom, 1)));
+  --slack: max(1px, calc(1px / var(--zoom, 1)));
+  border-width: var(--border-width);
+  padding: 0 var(--pad-right) 0 var(--pad-left);
 }
-.graph-viewport.overview .graph-nodes .node-rule.pruned .node-label { color: var(--muted-foreground); }
-/* Dimmed, only the name fades: the surface stays opaque. */
-.graph-viewport.overview .graph-nodes .node-rule.dim > .node-label { opacity: 1; }
-.graph-viewport.overview .graph-nodes .node-rule.dim .node-label-text { opacity: 0.4; }
-.graph-viewport.overview .graph-nodes :is(.node-name, .node-tile, .node-icon, .node-badge, .node-count, .node-edit) { visibility: hidden; }
-/* A rule whose wiring shows paints above the plates of its facts. */
-.graph-viewport.overview .graph-nodes .node-rule.showing { z-index: 3; }
-/* A fact's name plate, on demand: a pill at screen size over its neighbours. It ends at the fact's out port, where
-   its wire leaves, covering the pill; a result's plate starts just after the port instead, so the plates of a rule's
-   reads and results extend away from it. The plate covers the in port; the out port stays on top, where the wire is
-   pulled. */
-.graph-viewport.overview .graph-nodes .node-fact.named { z-index: 2; }
-.graph-viewport.overview .graph-nodes .node-fact.named .port-out { z-index: 2; }
-.graph-viewport.overview .graph-nodes .node-fact:is(.named, .rest) .node-label {
-  display: block;
-  position: absolute;
-  z-index: 1;
-  right: calc(-1px / var(--zoom, 1));
-  top: 50%;
-  translate: 0 -50%;
-  color: var(--foreground);
-  padding: 0 calc(6px / var(--zoom, 1));
-  border: calc(1px / var(--zoom, 1)) solid var(--input);
-  border-radius: var(--radius-full);
-  background: var(--card);
-  box-shadow: var(--shadow-xs);
-  font: 400 calc(var(--text-2xs) / var(--zoom, 1))/calc(16px / var(--zoom, 1)) var(--font-mono);
-  white-space: nowrap;
-  pointer-events: none;
+/* The name may overhang its box by a rounding error; it is never cut short with an ellipsis here. */
+.graph-viewport.overview .graph-nodes .node-name { overflow: visible; text-overflow: clip; }
+.graph-viewport.overview .graph-nodes .node-rule {
+  --scale: max(1, calc(11 / (12 * var(--zoom, 1))));
+  --line: max(16px, calc(13px / var(--zoom, 1)));
+  --tall: max(36px, calc((2px + 2 * var(--pad, 6px)) / var(--zoom, 1) + var(--lines, 1) * var(--line)));
+  --text: var(--t1);
+  width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--tile-room, 28px) + var(--text) * var(--scale) + var(--pad-right) + var(--slack)));
+  height: var(--tall);
+  /* A card that grows reaches up by --lift of its growth, so the results docked under it can stay where they are. */
+  translate: 0 calc(-1 * var(--lift, 0) * (var(--tall) - 36px));
+  border-radius: max(var(--radius), calc(6px / var(--zoom, 1)));
 }
-.graph-viewport.overview .graph-nodes .node-fact.named.plate-after .node-label { left: calc(100% + 6px / var(--zoom, 1)); right: auto; }
-/* At rest, a fact is named wherever its plate fits (`.rest`, decluttered by index.ts as a map places its labels, on
-   the side `.rest-after` says). Its plate is quieter than one shown on demand, so the rule names lead. */
-.graph-viewport.overview .graph-nodes .node-fact.rest:not(.named) .node-label { border-color: var(--border); box-shadow: none; color: var(--muted-foreground); }
-.graph-viewport.overview .graph-nodes .node-fact.rest.rest-after:not(.named) .node-label { left: calc(100% + 6px / var(--zoom, 1)); right: auto; }
-.graph-viewport.overview .graph-nodes .node-fact.kind-output:is(.named, .rest) .node-label { border-color: var(--primary-border); }
-.graph-viewport.overview .graph-nodes .node-fact.no-producer:is(.named, .rest) .node-label { border-style: dashed; border-color: var(--error); }
+.graph-viewport.overview .graph-nodes .node-rule .node-name { font-size: calc(12px * var(--scale)); line-height: var(--line); }
+.graph-viewport.overview .graph-nodes .node-rule.two-lines { --text: var(--t2); }
+.graph-viewport.overview .graph-nodes .node-rule.two-lines .name-part { display: block; }
+.graph-viewport.overview .graph-nodes .node-fact {
+  --scale: max(1, calc(10 / (12 * var(--zoom, 1))));
+  /* A result docked under (or over) a rule whose card grew is drawn below (or above) that card: --lines is the
+     rule's, --rule-pad its padding, and --push-f the share of its growth that pushes this way. Its place does not change. */
+  --push: calc(var(--push-f, 0) * (max(36px, calc((2px + 2 * var(--rule-pad, 6px)) / var(--zoom, 1) + var(--lines, 1) * max(16px, calc(13px / var(--zoom, 1))))) - 36px));
+  translate: 0 var(--push);
+}
+.graph-viewport.overview .graph-nodes .node-fact .node-name { font-size: calc(12px * var(--scale)); line-height: max(16px, calc(12px / var(--zoom, 1))); }
+/* A docked result grows away from its rule's card: down from its top edge under it, up from its bottom edge over it. */
+.graph-viewport.overview .graph-nodes .node-fact { --grow-share: 0.5; }
+.graph-viewport.overview .graph-nodes .node-fact.dock-under { --grow-share: 0; }
+.graph-viewport.overview .graph-nodes .node-fact.dock-over { --grow-share: 1; }
+/* A fact shows its name where its grown pill fits at rest (`.rest`) and at once while it is hovered, focused,
+   selected, held, under a pulled wire, a Find match, or wired to the rule that is (`.named`). Otherwise it is a
+   plain filled pill. A named pill grows to its left, keeping its out port where it is, or with `.grow-right` to its
+   right, keeping its in port, and it is centred on its place. */
+.graph-viewport.overview .graph-nodes .node-fact:not(.rest, .named) .node-name { visibility: hidden; }
+.graph-viewport.overview .graph-nodes .node-fact:is(.rest, .named) {
+  width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--icon-room, 20px) + var(--t) * var(--scale) + var(--pad-right) + var(--slack)));
+  height: max(26px, calc(14px / var(--zoom, 1)));
+  translate: calc(var(--w) - 100%) calc(var(--push) + (26px - 100%) * var(--grow-share));
+}
+.graph-viewport.overview .graph-nodes .node-fact.grow-right:is(.rest, .named) { translate: 0 calc(var(--push) + (26px - 100%) * var(--grow-share)); }
+/* Named on demand, a pill grows over its neighbours, and the rule whose facts are named paints above the rest. */
+.graph-viewport.overview .graph-nodes .node-fact.named { z-index: 3; }
+.graph-viewport.overview .graph-nodes .node-rule.showing { z-index: 2; }
 .graph-viewport.overview .graph-nodes .node.moving { z-index: 4; }
+/* Rings and outlines keep their screen width. */
+.graph-viewport.overview .graph-nodes .node.selected { box-shadow: 0 0 0 calc(2px / var(--zoom, 1)) var(--primary-ring); }
+.graph-viewport.overview .graph-nodes .node:focus-visible { outline-width: calc(2px / var(--zoom, 1)); outline-offset: calc(2px / var(--zoom, 1)); }
+.graph-viewport.overview .graph-nodes .node[data-find-current] { outline-width: calc(2px / var(--zoom, 1)); outline-offset: calc(3px / var(--zoom, 1)); }
 /* Ports keep their screen size, so they can be seen and hit. */
 .graph-viewport.overview .graph-nodes .port {
   width: calc(8px / var(--zoom, 1));
@@ -251,11 +258,11 @@
 }
 .graph-viewport.overview .graph-nodes .port-in { left: calc(-4.5px / var(--zoom, 1)); }
 .graph-viewport.overview .graph-nodes .port-out { right: calc(-4.5px / var(--zoom, 1)); }
-/* A rule's out port sits on its grown card's right edge (--grown, set by index.ts once the zoom settles), off the name. */
-.graph-viewport.overview .graph-nodes .node-rule .port-out { right: auto; left: calc(var(--grown, 100%) - 5.5px / var(--zoom, 1)); }
 .graph-viewport.overview .graph-nodes .port-out::before { width: calc(20px / var(--zoom, 1)); height: calc(20px / var(--zoom, 1)); }
-/* The problem mark: an 8 px dot on the card's top-right corner, clear of the label, in the badge's colour; errors also keep the red border. */
-.graph-viewport.overview .graph-nodes .node-rule.has-error::after, .graph-viewport.overview .graph-nodes .node-rule.has-warning::after {
+/* Counts and badges would be unreadably small: a node with findings keeps an 8 px dot on its top-right corner, in the
+   badge's colour, and errors keep the red border. */
+.graph-viewport.overview .graph-nodes :is(.node-count, .node-badge) { display: none; }
+.graph-viewport.overview .graph-nodes .node:is(.has-error, .has-warning)::after {
   content: "";
   position: absolute;
   right: 0;
@@ -266,13 +273,13 @@
   border-radius: var(--radius-full);
   background: var(--warning);
 }
-.graph-viewport.overview .graph-nodes .node-rule.has-error::after { background: var(--error); }
-/* Facts: derived ones filled, inputs hollow with a heavier outline, requested outputs in the accent. */
-.graph-viewport.overview .graph-nodes .node-fact { background: linear-gradient(color-mix(in srgb, var(--muted-foreground) 22%, transparent) 0 0), var(--background); }
-.graph-viewport.overview .graph-nodes .node-fact.kind-input { background: var(--background); }
-:where(.graph-viewport.overview .graph-nodes) .node-fact.kind-input { border-color: var(--edge); }
-.graph-viewport.overview .graph-nodes .node-fact.kind-output { background: linear-gradient(color-mix(in srgb, var(--primary) 40%, transparent) 0 0), var(--background); }
-.graph-viewport.overview .graph-nodes .node-fact.selected { background: var(--primary); }
+.graph-viewport.overview .graph-nodes .node.has-error::after { background: var(--error); }
+/* The kind icons and the Edit button drop out once an icon would be under 10 px on screen (zoom 0.71), the rule's
+   icon tile once it would (zoom 0.5); the names then start where the icons were. */
+.graph-viewport.no-icons { --icon-room: 0px; }
+.graph-viewport.no-icons .graph-nodes :is(.node-icon, .node-edit) { display: none; }
+.graph-viewport.no-tiles { --tile-room: 0px; }
+.graph-viewport.no-tiles .graph-nodes .node-tile { display: none; }
 
 /* Below zoom 0.35 every node is a plain shape. Nothing moves, only text and icons hide. */
 .graph-viewport.far .graph-nodes :is(.node-name, .node-icon, .node-tile, .node-badge, .node-count, .node-edit) { visibility: hidden; }
@@ -369,7 +376,7 @@
 .placeholder-problem[hidden] { display: none; }
 
 /* The delete question holds the shared .inline-confirm, which wraps inside this width. */
-.graph-confirm { width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 8px 8px 8px 12px; }
+.graph-confirm { width: max-content; max-width: min(260px, calc(100vw - 32px)); padding: 8px 8px 8px 12px; }
 
 /* Floating controls: the toolbar at the left, the zoom group at the bottom left, the minimap at the bottom right,
    all inside the part of the canvas the inspector sheet leaves free (main.ts sets the covers on #app). */
@@ -457,6 +464,8 @@
   overflow: hidden;
 }
 .graph-minimap[hidden] { display: none; }
+/* It yields while the selected or a new node would lie under it (index.ts, #yieldMinimap). */
+.graph-minimap.yield { visibility: hidden; }
 .graph-minimap svg { display: block; width: 100%; height: 100%; }
 .minimap-rules { fill: var(--foreground); opacity: 0.55; }
 .minimap-facts { fill: var(--muted-foreground); opacity: 0.55; }

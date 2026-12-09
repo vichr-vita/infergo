@@ -39,14 +39,16 @@ export function fitTransform(bounds: Rect, width: number, height: number, insets
 }
 
 /**
- * How much a node shows at a zoom. Detail starts where node names (12 px mono)
- * are at least 9.6 px on screen, the smallest a name reads at: 12 × 0.8. From
- * `overview` up to `detail`, rule names draw at a constant 11 px on screen and
- * facts are bare shapes that show their name on demand. Below `overview`,
- * every node is a plain shape: on the bonus ruleset, two-line rule labels
- * start to collide at about 0.32.
+ * How much a node shows at a zoom. Detail is the zoom range where every name
+ * simply scales with the canvas: from 0.92, where a 12 px name is 11 px on
+ * screen. Below it, in `overview`, nodes look the same, but the text stops
+ * shrinking (rule names at 11 px, fact names at 10 px once they reach it) and
+ * the nodes grow to hold it, with fact names shown where they fit
+ * (overview.ts). The floor is where rule names reach 11 px, so nothing jumps
+ * there. Below `overview`, every node is a plain shape: on the bonus ruleset,
+ * rule names start to collide at about 0.32.
  */
-export const zoomTiers = { detail: 0.8, overview: 0.35 };
+export const zoomTiers = { detail: 0.92, overview: 0.35 };
 
 export type Tier = 'detail' | 'overview' | 'shapes';
 
@@ -56,9 +58,15 @@ export function tierOf(k: number): Tier {
 }
 
 /**
+ * The smallest zoom the first view fits at: from here up every name shows, at
+ * least 10 px on screen, and every port is easy to hit.
+ */
+export const firstViewFloor = 0.8;
+
+/**
  * The first view of a graph made of `rects`: Fit (never above Actual size)
- * when Fit's zoom is in the detail tier, so every name can be read and every
- * port hit. Otherwise Actual size at the graph's left end, where the flow
+ * when Fit's zoom is at least `firstViewFloor`, so every name can be read and
+ * every port hit. Otherwise Actual size at the graph's left end, where the flow
  * starts, centred vertically on the graph when it is short enough, else on
  * the band of that left part that holds the most nodes, so an outlying node
  * never leaves the view on empty canvas. The minimap shows the rest.
@@ -66,7 +74,7 @@ export function tierOf(k: number): Tier {
 export function firstView(rects: readonly Rect[], width: number, height: number, insets: Insets = noInsets): Transform {
   const bounds = boundsOf(rects) ?? { x: 0, y: 0, width: 1, height: 1 };
   const fit = fitTransform(bounds, width, height, insets);
-  if (fit.k >= zoomTiers.detail - 1e-6) return fit;
+  if (fit.k >= firstViewFloor - 1e-6) return fit;
   const k = 1;
   const room = { width: width - insets.left - insets.right, height: height - insets.top - insets.bottom };
   let middle: number;
@@ -128,16 +136,33 @@ export function clampBox(at: Point, size: Size, area: Size, margin = 12, below =
 }
 
 /**
- * Where a popover of `size` opens beside `node` (both screen pixels): right
- * of it, `gap` away and centred on it; left of it when the right has no room;
- * then kept inside `area`. Never over the node unless the area is too narrow
- * for either side.
+ * Where a popover of `size` opens beside `node` (both screen pixels), `gap`
+ * away and centred on it: on the side with more free room, right or left;
+ * on the other side when only that one has room for it; then kept inside
+ * `area`. Never over the node unless the area is too narrow for either side.
  */
 export function besideBox(node: Rect, size: Size, area: Size, gap = 8, margin = 12): Point {
   const top = node.y + node.height / 2 - size.height / 2;
   const right = node.x + node.width + gap, left = node.x - gap - size.width;
-  const x = right + size.width <= area.width - margin ? right : left >= margin ? left : right;
+  const roomRight = area.width - margin - right, roomLeft = node.x - gap - margin;
+  const fitsRight = roomRight >= size.width, fitsLeft = roomLeft >= size.width;
+  const x = fitsRight && fitsLeft ? (roomRight >= roomLeft ? right : left) : fitsRight ? right : fitsLeft ? left : right;
   return clampBox({ x, y: top }, size, area, margin);
+}
+
+/**
+ * The smallest move that takes `rect` off `box` (both screen pixels), up or
+ * left, `margin` clear of it, while `rect` stays inside `area` by `margin`:
+ * how a node being revealed, or a form, keeps off the minimap. Zero when they
+ * do not meet or neither move fits.
+ */
+export function clearOf(rect: Rect, box: Rect, area: Size, margin = 12): { dx: number; dy: number } {
+  const meets = rect.x < box.x + box.width + margin && box.x < rect.x + rect.width + margin
+    && rect.y < box.y + box.height + margin && box.y < rect.y + rect.height + margin;
+  if (!meets) return { dx: 0, dy: 0 };
+  const dy = box.y - margin - (rect.y + rect.height), dx = box.x - margin - (rect.x + rect.width);
+  const moves = [{ dx: 0, dy }, { dx, dy: 0 }].filter(move => rect.y + move.dy >= margin && rect.x + move.dx >= margin && rect.x + move.dx + rect.width <= area.width);
+  return moves.sort((a, b) => Math.abs(a.dx + a.dy) - Math.abs(b.dx + b.dy))[0] ?? { dx: 0, dy: 0 };
 }
 
 /** Whether a viewport of `size` under `transform` shows at least part of one of `rects`. */
@@ -231,6 +256,10 @@ export class View {
   #apply: (transform: Transform) => void;
   #onPressed: (fitted: boolean, actual: boolean) => void;
   #bounds: Rect = { x: 0, y: 0, width: 1, height: 1 };
+  /** The graph's bounds as drawn at a zoom, where cards grow to hold their names; see setGrownBounds. */
+  #grownBounds?: (k: number) => Rect;
+  /** Fit for the size it was computed at, until the bounds, the insets, or the size change. */
+  #fitCache?: { width: number; height: number; target: Transform };
   #insets: Insets = noInsets;
   #transform: Transform = { x: 0, y: 0, k: 1 };
   /** True while the view shows exactly Fit, for the Fit button's pressed state. */
@@ -263,12 +292,38 @@ export class View {
   /** Graph bounds, for Fit, the zoom floor, and edge panning. Never moves the view: nodes moving must not refit it. */
   setBounds(bounds: Rect) {
     this.#bounds = bounds;
+    this.#fitCache = undefined;
     this.#report();
+  }
+
+  /**
+   * How big the graph draws at a zoom, when nodes grow below the detail floor:
+   * Fit takes the zoom at which the graph as drawn there fits.
+   */
+  setGrownBounds(grown: (k: number) => Rect) {
+    this.#grownBounds = grown;
+    this.#fitCache = undefined;
   }
 
   /** Room the floating controls take, which Fit keeps clear. */
   setInsets(insets: Insets) {
     this.#insets = insets;
+    this.#fitCache = undefined;
+  }
+
+  /** Fit for a viewport of `width` by `height`: the plain fit, then refitted a few times to the bounds as drawn at its zoom. */
+  #fit(width: number, height: number): Transform {
+    const cached = this.#fitCache;
+    if (cached && cached.width === width && cached.height === height) return cached.target;
+    let target = fitTransform(this.#bounds, width, height, this.#insets);
+    for (let round = 0; round < 3 && this.#grownBounds; round++) {
+      const next = fitTransform(this.#grownBounds(target.k), width, height, this.#insets);
+      const settled = Math.abs(next.k - target.k) < 1e-4;
+      target = next;
+      if (settled) break;
+    }
+    this.#fitCache = { width, height, target };
+    return target;
   }
 
   /** Moves the view at once. Any move stops a reveal that is still gliding. */
@@ -286,7 +341,7 @@ export class View {
 
   #report() {
     const { width, height } = this.size;
-    const fit = width && height ? fitTransform(this.#bounds, width, height, this.#insets) : undefined;
+    const fit = width && height ? this.#fit(width, height) : undefined;
     this.#onPressed(!!fit && near(this.#transform, fit), Math.abs(this.#transform.k - 1) < 1e-3);
   }
 
@@ -349,7 +404,7 @@ export class View {
   fit(glide = false) {
     const { width, height } = this.size;
     if (!width || !height) return;
-    const target = fitTransform(this.#bounds, width, height, this.#insets);
+    const target = this.#fit(width, height);
     if (glide) this.glideTo(target, true);
     else this.set(target, true);
   }
@@ -359,7 +414,7 @@ export class View {
     const { width, height } = this.size;
     if (!width || !height) return;
     const target = firstView(rects, width, height, this.#insets);
-    const fitted = near(target, fitTransform(this.#bounds, width, height, this.#insets));
+    const fitted = near(target, this.#fit(width, height));
     if (glide) this.glideTo(target, fitted);
     else this.set(target, fitted);
   }

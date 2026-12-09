@@ -25,6 +25,26 @@ async function until(store: Store, predicate: (state: State) => boolean): Promis
   }
 }
 
+test('undo gives back the selection the write took away, and redo the one the undo took away', async () => {
+  const store = await connect(mockApi(instant));
+  const focused: unknown[] = [];
+  store.onRestore(focus => focused.push(focus));
+  store.select({ rule: 'RoleRate' });
+  await store.apply({ op: 'delete_rule', rule: 'RoleRate' });
+  await until(store, state => !state.graph.rules.has('RoleRate'));
+  assert.deepEqual(store.state.selection, {});
+  store.select({ fact: 'salaryCents' });
+  await store.undo();
+  await until(store, state => focused.length === 1);
+  assert.deepEqual(store.state.selection, { rule: 'RoleRate' });
+  assert.deepEqual(focused, [{ rule: 'RoleRate' }]);
+  // The redo deletes the rule again and gives back what the undo replaced.
+  await store.redo();
+  await until(store, state => focused.length === 2);
+  assert.deepEqual(store.state.selection, { fact: 'salaryCents' });
+  store.dispose();
+});
+
 test('connects with nothing selected, and loads history and check', async () => {
   const store = await connect(mockApi(instant));
   assert.equal(store.state.model.rules.length, 26);
