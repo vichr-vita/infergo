@@ -60,8 +60,7 @@
 
 .inspector-about { display: grid; gap: 12px; padding: 12px; }
 .inspector-about:not(:has(> :not([hidden], .sr-only, datalist))) { display: none; }
-.inspector-primary { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.inspector-where { min-width: 0; color: var(--muted-foreground); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.inspector-where { flex: 1 1 auto; min-width: 0; text-align: right; color: var(--muted-foreground); font-size: var(--text-xs); overflow-wrap: anywhere; }
 
 .inspector-requirement {
   margin: -4px -6px;
@@ -171,7 +170,7 @@
 .inspector-edge { display: grid; justify-items: start; gap: 4px; }
 .inspector-edge-arrow { display: inline-flex; padding-left: 10px; color: var(--muted-foreground); rotate: 90deg; }
 
-.inspector-footer { display: flex; align-items: center; gap: 4px; padding: 8px; border-top: 1px solid var(--border); }
-.inspector-actions { display: flex; gap: 2px; }
-.inspector-confirm-host { flex: 1 1 auto; min-width: 0; padding-left: 4px; }
+.inspector-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.inspector-actions[hidden] { display: none; }
+.inspector-confirm-host { min-width: 0; }
 .inspector-confirm-host:empty { display: none; }

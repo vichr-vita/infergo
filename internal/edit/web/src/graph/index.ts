@@ -26,6 +26,7 @@ import type { Diagnostic, Fact, Layout, Op, Point } from '../protocol';
 import type { Region, Shell } from '../region';
 import { matchesQuery, validTargets, type State, type Store } from '../store';
 import { applyAndSettle } from '../widgets/actions';
+import { matchCount, orderMatches, stepMatch } from './find';
 import { Forms, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { neighbour, stepTarget, type Direction } from './keys';
@@ -34,7 +35,7 @@ import {
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { Parts, round, setAttributes, svg } from './paint';
-import { showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
+import { revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 
 declare global {
   interface Window {
@@ -249,6 +250,8 @@ class Canvas {
   #focused?: string;
   /** A node to focus and select once a model that has it is drawn. */
   #focusWhenDrawn?: string;
+  /** The current Find match, marked with data-find-current. */
+  #findCurrent?: string;
   #findings: Findings = { counts: new Map(), errorEdges: new Set(), pruned: new Set() };
 
   /** A node press: becomes a move past the threshold, else a click that selects. */
@@ -269,6 +272,14 @@ class Canvas {
     this.#forms = new Forms(this.#overlay, store, point => this.#toScreen(point), () => this.#focusCurrent());
     this.#listen();
     store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight], () => this.#render());
+    store.watch(s => [s.query, s.graph], () => this.#syncFind(), { immediate: false });
+    store.watch(s => s.selection, () => this.#revealSelected(), { immediate: false });
+    document.addEventListener('infergo:find-step', event => this.#syncFind((event as CustomEvent<{ delta: 1 | -1 }>).detail.delta));
+    document.addEventListener('infergo:find-close', event => {
+      if (!this.#findCurrent || !this.#nodes.get(this.#findCurrent)) return;
+      event.preventDefault();
+      this.#moveTo(this.#findCurrent);
+    });
     new ResizeObserver(() => { this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size); }).observe(this.#viewport);
     // Names are measured in fonts that may still be loading; measure again once they are in.
     if (document.fonts && document.fonts.status !== 'loaded') {
@@ -843,7 +854,72 @@ class Canvas {
 
   #revealCurrent() {
     const rect = this.#current ? this.#rect(this.#current) : undefined;
-    if (rect) this.#view.reveal(rect, 48);
+    if (rect) this.#reveal(rect, 48);
+  }
+
+  // ---- Find, and the area the inspector leaves free -------------------------
+
+  /** The canvas size minus what the inspector covers of it, in screen pixels. main.ts sets --canvas-cover-right and --canvas-cover-bottom. */
+  #uncovered(): { width: number; height: number } {
+    const style = getComputedStyle(this.#viewport);
+    const right = parseFloat(style.getPropertyValue('--canvas-cover-right')) || 0;
+    const bottom = parseFloat(style.getPropertyValue('--canvas-cover-bottom')) || 0;
+    const { width, height } = this.#view.size;
+    return { width: Math.max(0, width - right), height: Math.max(0, height - bottom) };
+  }
+
+  /** Pans so `rect` shows in the area the inspector does not cover. */
+  #reveal(rect: Rect, margin = 24) {
+    const size = this.#uncovered();
+    const full = this.#view.size;
+    if (size.width === full.width && size.height === full.height) { this.#view.reveal(rect, margin); return; }
+    const { dx, dy } = revealShift(rect, this.#view.transform, size, margin);
+    if (!dx && !dy) return;
+    const { x, y, k } = this.#view.transform;
+    this.#view.glideTo({ x: x + dx, y: y + dy, k });
+  }
+
+  /** A newly selected node is revealed once the inspector has shown and its cover is measured. */
+  #revealSelected() {
+    const { rule, fact } = this.#store.state.selection;
+    const key = rule ? ruleKey(rule) : fact ? factKey(fact) : undefined;
+    if (key) requestAnimationFrame(() => { const rect = this.#rect(key); if (rect) this.#reveal(rect); });
+  }
+
+  /**
+   * Keeps the current Find match and its mark in step with the query, and
+   * reports the count to the Find field. `delta` steps to the next or previous
+   * match and reveals it. Otherwise the current match stays while it still
+   * matches, else becomes the first match in view, else the first match, revealed.
+   */
+  #syncFind(delta?: 1 | -1) {
+    const state = this.#store.state;
+    const rects = this.#rects();
+    const matches = state.query ? orderMatches(rects, nodeKeys(state.graph).filter(key => matchesQuery(state, keyName(key)))) : [];
+    let current = this.#findCurrent && matches.includes(this.#findCurrent) ? this.#findCurrent : undefined;
+    let reveal = false;
+    if (delta) {
+      current = stepMatch(matches, current, delta);
+      reveal = true;
+    } else if (!current && matches.length) {
+      current = matches.find(key => this.#inView(rects.get(key)));
+      if (!current) { current = matches[0]; reveal = true; }
+    }
+    this.#findCurrent = current;
+    for (const [key, item] of this.#nodes.entries()) item.element.toggleAttribute('data-find-current', key === current);
+    const rect = current ? rects.get(current) : undefined;
+    if (reveal && rect) this.#reveal(rect, 48);
+    if (delta && current) this.#shell.announce(`${keyName(current)}, ${matches.indexOf(current) + 1} of ${matches.length}`);
+    document.dispatchEvent(new CustomEvent('infergo:find-count', { detail: { count: matchCount(state.query, matches, current) } }));
+  }
+
+  /** Whether a node is wholly inside the area the inspector does not cover. */
+  #inView(rect: Rect | undefined): boolean {
+    if (!rect) return false;
+    const { x, y, k } = this.#view.transform;
+    const { width, height } = this.#uncovered();
+    const left = rect.x * k + x, top = rect.y * k + y;
+    return left >= 0 && top >= 0 && left + rect.width * k <= width && top + rect.height * k <= height;
   }
 
   #moveTo(key: string) {
@@ -1242,7 +1318,13 @@ class Canvas {
         void store.drop();
         return;
       }
-      if (event.key === 'Escape') { handled(); store.cancel(); return; }
+      if (event.key === 'Escape') {
+        handled();
+        const held = factKey(state.held.fact.name);
+        store.cancel();
+        if (this.#positions.has(held)) this.#moveTo(held);
+        return;
+      }
     }
 
     if (direction && key) {

@@ -83,11 +83,13 @@ reason.
 | Inspector | A panel at the right while a rule, fact, or wire is selected. Click a node to select it, and click empty canvas to close the panel. |
 | Toasts | One at a time at the bottom centre: the newest change with Undo, a refusal, or an error. A toast leaves after six seconds or on the next one. |
 
-A rule's inspector holds Edit with the file and line, the requirement, its
-problems, reads, and results. A fact's inspector holds its type, the Requested
-output switch, its producers and readers, and its problems. Hover over a control
-for its name and key. On a screen narrower than 720 px the inspector becomes a
-sheet at the bottom of the window.
+Both the rule and the fact inspector start with Edit, Rename, and Delete. A
+rule's inspector then holds the file and line, the requirement, its problems,
+reads, and results. A fact's inspector holds its type, the Requested output
+switch, its producers and readers, and its problems. Hover over a control for
+its name and key. On a screen narrower than 720 px the inspector becomes a
+sheet at the bottom of the window, and the canvas moves a selected node above
+it.
 
 ## Compose rules
 
@@ -207,13 +209,13 @@ then use these keys:
 | `Alt` and an arrow key | Move the focused node |
 | `Enter` | Open the focused rule in the code editor. A fact is selected |
 | `Space` | Select the focused node |
-| `W` | Pick up the focused fact, or the focused rule's first result. The arrow keys then step through the rules that can take it, `Enter` drops it there, and `Esc` puts it down |
+| `W` | Pick up the focused fact, or the focused rule's first result. The arrow keys then step through the rules that can take it, `Enter` drops it there, and `Esc` puts it down and returns to the fact |
 | `A` | Add a read to the focused rule |
 | `F2` | Rename the focused rule or fact |
 | `Delete` | Remove the selected wire, or the focused rule, input, or fact's one result |
 | `N`, `I` | New rule, new input, at the centre of the view |
 | `+`, `-`, `0` | Zoom in, zoom out, fit |
-| `/`, `Ctrl+F` | Find. Nodes that do not match dim |
+| `/`, `Ctrl+F` | Find. Nodes that do not match dim, and the field counts the matches. `Enter` and `Shift+Enter` move to the next and previous match, and `Esc` closes Find on the current match |
 | `Esc` | Close a form or the inspector, or put a held fact down |
 | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo and redo the newest change. In a text field they undo typing |
 | `?` | Show the keys |

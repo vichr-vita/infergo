@@ -7,7 +7,7 @@ import type { Rect } from './layout';
 
 // in → Make → made → Use → used, and Other reads in too.
 const rule = (id: string, reads: string[], produces: string[]) => ({
-  id, file: 'x.go', line: 1, requirement: '', source: '', sourceHash: '', usesContext: false, returnsError: false, stub: false,
+  id, file: 'x.go', line: 1, requirement: '', source: '', usesContext: false, returnsError: false, stub: false,
   reads: reads.map(name => ({ name, type: 'bool' })), produces: produces.map(name => ({ name, type: 'bool' })),
 });
 const model: Model = {

@@ -161,13 +161,26 @@ export function renderProblems(list: HTMLElement, diagnostics: Diagnostic[], sto
   }, () => undefined);
 }
 
-export type Footer = { element: HTMLElement; actions: HTMLElement; host: HTMLElement };
+export type ActionBar = {
+  element: HTMLElement; actions: HTMLElement; host: HTMLElement;
+  edit: HTMLButtonElement; rename: HTMLButtonElement; remove: HTMLButtonElement; where: HTMLElement;
+};
 
-/** The footer: icon actions at the left, and a host where a confirmation replaces them. */
-export function footer(...buttons: HTMLElement[]): Footer {
-  const actions = h('div', { class: 'inspector-actions' }, ...buttons);
+/**
+ * The action row at the top of the rule and fact views: Edit (the primary
+ * action, an outline button), Rename and Delete as icon buttons, and `where`
+ * for a file and line. A delete question replaces the row in `host`.
+ */
+export function actionBar(removeLabel: string): ActionBar {
+  const edit = h('button', {
+    type: 'button', class: 'btn btn-outline', 'data-action': 'edit', 'data-tip': 'Open in code editor', 'data-tip-kbd': 'Enter',
+  }, icon('code'), 'Edit');
+  const rename = iconButton('pencil', 'Rename', 'rename', { kbd: 'F2' });
+  const remove = iconButton('trash', removeLabel, 'delete', { danger: true, kbd: 'Delete' });
+  const where = h('span', { class: 'inspector-where mono' });
+  const actions = h('div', { class: 'inspector-actions' }, edit, rename, remove, where);
   const host = h('div', { class: 'inspector-confirm-host' });
-  return { element: h('footer', { class: 'inspector-footer' }, actions, host), actions, host };
+  return { element: h('div', { class: 'inspector-bar' }, actions, host), actions, host, edit, rename, remove, where };
 }
 
 /** An icon button with an accessible name and a tooltip. */

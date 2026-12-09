@@ -91,7 +91,7 @@ test('organize lays the bonus ruleset out left to right with no overlaps', () =>
 function withNewRule(): Model {
   const model: Model = structuredClone(fixtures.model);
   model.rules.push({
-    id: 'RetentionBonus', file: 'bonus.go', line: 900, requirement: '', source: '', sourceHash: '', usesContext: false, returnsError: false, stub: true,
+    id: 'RetentionBonus', file: 'bonus.go', line: 900, requirement: '', source: '', usesContext: false, returnsError: false, stub: true,
     reads: [{ name: 'cappedBonusCents', type: 'uint64' }], produces: [{ name: 'retentionCents', type: 'uint64' }],
   });
   return model;

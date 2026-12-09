@@ -102,9 +102,6 @@ func TestModelFixture(t *testing.T) {
 		t.Fatalf("got %d rules, %d inputs, %d outputs", len(model.Rules), len(model.Inputs.Fields), len(model.Outputs.Fields))
 	}
 	for _, rule := range model.Rules {
-		if rule.SourceHash != Hash([]byte(rule.Source)) {
-			t.Errorf("rule %s: sourceHash does not match its source", rule.ID)
-		}
 		if strings.Contains(rule.Requirement, "\n") || !strings.HasPrefix(rule.Requirement, rule.ID+" ") {
 			t.Errorf("rule %s: requirement %q is not one paragraph starting with the name", rule.ID, rule.Requirement)
 		}

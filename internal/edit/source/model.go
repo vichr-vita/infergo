@@ -237,7 +237,6 @@ func newRule(f *parsedFile, index int, fn *ast.FuncDecl) *rule {
 		Line:        f.fset.Position(fn.Pos()).Line,
 		Requirement: requirementText(fn.Doc),
 		Source:      string(source),
-		SourceHash:  protocol.Hash(source),
 	}
 	if fn.Type.TypeParams != nil && len(fn.Type.TypeParams.List) > 0 {
 		r.problems = append(r.problems, "it has type parameters")
