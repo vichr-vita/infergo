@@ -125,6 +125,8 @@ const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').match
 
 /** One-shot impulses, in canvas units per second, and how far a landing node's shock reaches. */
 const impulse = { snap: 340, shock: 380, shockReach: 340 };
+/** Offsets are drawn to this many screen pixels: see #shown. */
+const drawnStep = 0.5;
 
 /** The first draw: every node starts this share of its distance from the middle further out, at most `spreadMost` units. */
 const arrival = { spread: 0.08, spreadMost: 36 };
@@ -564,10 +566,17 @@ class Canvas {
     return boundsOf(this.#rects().values()) ?? { x: 0, y: 0, width: 1, height: 1 };
   }
 
-  /** Where node `key` is drawn now: its anchor, plus its offset while the simulation moves it. */
+  /**
+   * Where node `key` is drawn now: its anchor, plus its offset while the
+   * simulation moves it, in steps of `drawnStep` screen pixels. A pull fades
+   * along the wires but reaches most of the graph, and the steps keep a
+   * frame's work to the nodes that visibly move.
+   */
   #shown(key: string): Point | undefined {
     const at = this.#positions.get(key), offset = this.#sim.offset(key);
-    return at && offset ? { x: at.x + offset.x, y: at.y + offset.y } : at;
+    if (!at || !offset) return at;
+    const step = drawnStep / this.#view.transform.k;
+    return { x: at.x + Math.round(offset.x / step) * step, y: at.y + Math.round(offset.y / step) * step };
   }
 
   #shownRect(key: string): Rect | undefined {
@@ -748,16 +757,16 @@ class Canvas {
     if (!this.#press?.moved) this.#drawWires(this.#store.state);
   }
 
-  /** Redraws the nodes the simulation moved in this frame or the last, and the wires at their ports. */
+  /** Redraws the nodes the simulation has moved since they were last drawn, and the wires at their ports. */
   #drawMotion() {
     const adrift = new Set(this.#sim.displaced());
-    const changed = new Set([...adrift, ...this.#adrift]);
+    const changed = new Set<string>();
+    for (const key of new Set([...adrift, ...this.#adrift])) {
+      const element = this.#nodes.get(key);
+      if (element && this.#place(element, key)) changed.add(key);
+    }
     this.#adrift = adrift;
     if (!changed.size) return;
-    for (const key of changed) {
-      const element = this.#nodes.get(key);
-      if (element) this.#place(element, key);
-    }
     const state = this.#store.state;
     this.#drawWires(state, changed);
     this.#drawPending(state);
@@ -1417,12 +1426,14 @@ class Canvas {
     setText(badge, total ? String(total) : '');
   }
 
-  #place(element: HTMLElement, key: string) {
+  /** Puts a node's element where the node is drawn now, at its size. Returns whether that moved it. */
+  #place(element: HTMLElement, key: string): boolean {
     const at = this.#shown(key);
     const size = this.#sizes.get(key);
-    if (!at || !size) return;
+    if (!at || !size) return false;
     const transform = `translate(${round(at.x)}px, ${round(at.y)}px)`;
-    if (element.style.transform !== transform) element.style.transform = transform;
+    const moved = element.style.transform !== transform;
+    if (moved) element.style.transform = transform;
     // The detail width, and the name's width at 12 px, from which graph.css grows the node below the detail floor.
     const text = this.#texts.get(key);
     const one = text?.one ?? 0;
@@ -1433,6 +1444,7 @@ class Canvas {
       const css = `${round(value)}px`;
       if (element.style.getPropertyValue(name) !== css) element.style.setProperty(name, css);
     }
+    return moved;
   }
 
   /** Redraws everything that depends on where nodes are, after an anchor moved. */
