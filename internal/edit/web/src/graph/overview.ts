@@ -12,7 +12,7 @@
 // --zoom and the per-node custom properties index.ts sets, so a zoom gesture
 // stays smooth between two decisions. Change the numbers here and the
 // formulas in graph.css together.
-import { metrics, overlaps, type Rect, type Size } from './layout';
+import { boundsOf, metrics, overlaps, type Rect, type Size } from './layout';
 
 /**
  * Sizes on screen, in pixels, below the detail floor. `rule` and `fact` are
@@ -294,15 +294,30 @@ export function declutter(rules: readonly OverviewRule[], facts: readonly Overvi
       ?? shortenedRule(rule, own)
       ?? options.reduce((best, option) => option.overlap + option.crowd < best.overlap + best.crowd ? option : best);
   };
-  // Left to right first; then each rule that still covers something is decided again against the boxes the
-  // others drew, with the rules around it, a few rounds, so an early rule does not box in a later one.
+  // The most a rule's looks can reach: its widest card, its tallest grown up, and its tallest grown down with its
+  // docked results moved. Another rule drawn there may hold room this rule needs.
+  const reachOf = (rule: OverviewRule): Rect => {
+    const own = new Set([rule.key, ...rule.docked]);
+    const tallest = rule.text.two === undefined ? 1 : 2;
+    const looks: RuleLook[] = [{ lines: 1, lift: 1 }, { lines: tallest, lift: 1 }, { lines: tallest, lift: 0 }];
+    return boundsOf(looks.flatMap(look => {
+      const option = optionOf(rule, own, look);
+      return [option.card, ...option.moved.map(([key, push]) => ({ ...base.get(key)!, y: base.get(key)!.y + push }))];
+    }))!;
+  };
+  // Left to right first; then each rule that still covers something takes its pick first: the rules drawn within
+  // its reach go back to their places, it is decided, and they are decided again around it. A few rounds, so an
+  // early rule does not box in a later one.
   const ordered = [...rules].sort((a, b) => a.rect.x - b.rect.x || a.rect.y - b.rect.y);
   let crowded = ordered.filter(rule => decide(rule) > 0);
   for (let round = 0; round < 3 && crowded.length; round++) {
     for (const rule of crowded) {
-      const card = boxes.get(rule.key)!;
-      for (const other of ordered) if (other !== rule && overlaps(card, boxes.get(other.key)!, margin)) decide(other);
+      const reach = reachOf(rule);
+      const around = ordered.filter(other => other !== rule
+        && [other.key, ...other.docked].some(key => overlaps(boxes.get(key)!, reach, margin)));
+      for (const other of around) for (const key of [other.key, ...other.docked]) if (base.has(key)) boxes.set(key, base.get(key)!);
       decide(rule);
+      for (const other of around) decide(other);
     }
     crowded = ordered.filter(rule => decide(rule) > 0);
   }

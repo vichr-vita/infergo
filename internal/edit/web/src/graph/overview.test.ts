@@ -121,3 +121,22 @@ test('a growing rule leaves an input room to be named, unless it has no other wa
   assert.equal(out.rules.get('rule:A')!.lift, 0);
   assert.equal(out.facts.get('fact:in')!.rest, true);
 });
+
+test('a rule boxed in by the room its neighbours took takes its pick first, and they are decided around it', () => {
+  // Found after Organize at zoom 0.365. ConductClear, decided first, grew up into the room TenureEligible's docked
+  // result needs when that card grows down, and TenureEligible, with facts above it and to its right, was drawn over them.
+  const result = (key: string, x: number, y: number, width: number, text: number, chars: number): OverviewFact =>
+    ({ key, rect: { x, y, width, height: 26 }, text, chars, priority: 3, side: 'right', dock: 'under' });
+  const rules: OverviewRule[] = [
+    { key: 'rule:TenureEligible', rect: { x: 353, y: 575, width: 133, height: 36 }, text: { one: 82, two: 43 }, docked: ['fact:tenureEligible'] },
+    { key: 'rule:ConductClear', rect: { x: 199, y: 686, width: 130, height: 36 }, text: { one: 79, two: 49 }, docked: [] },
+  ];
+  const facts = [
+    result('fact:goodPerformance', 215, 533, 152, 108, 15), result('fact:tenureEligible', 369, 617, 144, 101, 14),
+    result('fact:employmentEligible', 569, 558, 173, 130, 18),
+  ];
+  const list = [...declutter(rules, facts, 0.365).boxes];
+  for (const [index, [keyA, a]] of list.entries()) for (const [keyB, b] of list.slice(index + 1)) {
+    assert.ok(!(a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height), `${keyA} / ${keyB}`);
+  }
+});
