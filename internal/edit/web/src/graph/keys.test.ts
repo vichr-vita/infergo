@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deriveGraph } from '../derive';
 import type { Model } from '../protocol';
-import { neighbour, stepTarget } from './keys';
+import { nearestRemaining, neighbour, stepTarget, wiredTo } from './keys';
 import type { Rect } from './layout';
 
 // in → Make → made → Use → used, and Other reads in too.
@@ -52,4 +52,17 @@ test('a held fact steps through valid targets in reading order and wraps', () =>
   assert.equal(stepTarget(rects, targets, 'Use', 'down'), 'Make');
   assert.equal(stepTarget(rects, targets, 'Make', 'up'), 'Use');
   assert.equal(stepTarget(rects, [], 'Make', 'down'), undefined);
+});
+
+test('after a delete, focus goes to the nearest node the deleted one was wired to, else the nearest node', () => {
+  assert.deepEqual(wiredTo(graph, 'rule:Make'), ['fact:in', 'fact:made']);
+  // Make is gone: of its wired nodes, made is nearer than in.
+  const left = new Map(rects);
+  left.delete('rule:Make');
+  assert.equal(nearestRemaining(rects.get('rule:Make')!, ['fact:in', 'fact:made'], left), 'fact:made');
+  // Nothing it was wired to is left: the nearest node.
+  left.delete('fact:in');
+  left.delete('fact:made');
+  assert.equal(nearestRemaining(rects.get('rule:Make')!, ['fact:in', 'fact:made'], left), 'rule:Other');
+  assert.equal(nearestRemaining(rects.get('rule:Make')!, [], new Map()), undefined);
 });

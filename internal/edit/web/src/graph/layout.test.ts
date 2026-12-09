@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, besideNeighbours, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, besideNeighbours, isLong, longWire, trunks, wireEnds, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -35,9 +35,9 @@ test('node size fits the whole name within the width bounds, and problems or the
   assert.deepEqual(nodeSize({ kind: 'rule', name: 'X', problems: 0 }, measure), { width: 120, height: 36 });
   const long = nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 0 }, measure);
   assert.equal(long.width, metrics.rule.lead + 24 * 7 + metrics.rule.trail + metrics.slack);
-  // A count of up to two digits takes the icon tile's place; a very long name stops at the maximum.
+  // The count is a badge on the card's corner, so no count widens it; a very long name stops at the maximum.
   assert.equal(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 12 }, measure).width, long.width);
-  assert.ok(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 120 }, measure).width > long.width);
+  assert.equal(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 120 }, measure).width, long.width);
   assert.equal(nodeSize({ kind: 'rule', name: 'X'.repeat(80), problems: 0 }, measure).width, 320);
   // A fact fits its name alone: the type is not drawn.
   assert.deepEqual(nodeSize({ kind: 'fact', name: 'on', problems: 0 }, measure), { width: 72, height: 26 });
@@ -301,14 +301,47 @@ test('a forward wire bends above or below the nodes in its way, and keeps the pl
   const around = forwardCurve(start, end, [card]);
   assert.equal(around.segments.length, 3);
   const lane = around.segments[1]![2].y;
-  assert.equal(lane, card.y - avoidSpacing.clearance);
+  assert.equal(lane, card.y - avoidSpacing.lane);
   assert.equal(around.segments.at(-1)![2].x, end.x);
   // A second card where the upper lane would run pushes that lane up past it; the lower lane is then shorter.
   const above = { x: 330, y: 40, width: 120, height: 36 };
   const lower = forwardCurve(start, end, [card, above]);
-  assert.equal(lower.segments[1]![2].y, card.y + card.height + avoidSpacing.clearance);
+  assert.equal(lower.segments[1]![2].y, card.y + card.height + avoidSpacing.lane);
   // Nothing to gain: a node right at the port leaves no room to bend, so the plain curve stays.
   assert.equal(forwardCurve(start, end, [{ x: 95, y: 80, width: 30, height: 40 }]).segments.length, 1);
+});
+
+test('a detour is taken only when it stays clear of every node and trunk and is not much longer', () => {
+  const start = { x: 100, y: 100 }, end = { x: 700, y: 100 };
+  const card = { x: 350, y: 90, width: 120, height: 36 };
+  // A node just above where the upper lane's climb runs, and one below where the lower lane's descent runs: no clean
+  // way round, so the plain curve stays and runs under the card.
+  const nearUp = { x: 180, y: 50, width: 120, height: 26 }, nearDown = { x: 180, y: 140, width: 120, height: 26 };
+  assert.equal(forwardCurve(start, end, [card, nearUp, nearDown]).segments.length, 1);
+  // A tall card in the way of a short wire: going round would be far longer than the plain curve.
+  const tall = { x: 300, y: -200, width: 60, height: 600 };
+  assert.equal(forwardCurve(start, { x: 500, y: 100 }, [tall]).segments.length, 1);
+  // A rule's trunk counts as an obstacle: the lane it would run along is refused, the other side taken.
+  const trunk = { x: 405, y: 40, width: 2, height: 44 };
+  const taken = forwardCurve(start, end, [card, trunk]);
+  assert.equal(taken.segments.length, 3);
+  assert.ok(taken.segments[1]![2].y > card.y + card.height);
+});
+
+test('the trunk of a rule runs from its edge to its farthest docked result', () => {
+  const positions = organize(graph, sizes);
+  const rects = new Map([...positions].map(([key, at]) => [key, rectAt(at, sizes.get(key)!)] as const));
+  const rule = rects.get('rule:CappedBonus')!, result = rects.get('fact:cappedBonusCents')!;
+  assert.deepEqual(trunks(graph, rects).get('rule:CappedBonus'),
+    { x: rule.x + elbow.trunk - 1, y: rule.y + rule.height, width: 2, height: result.y + result.height / 2 - rule.y - rule.height });
+});
+
+test('a long wire rests as its two ends: discs around where it starts and around the arrow tip', () => {
+  const from = { x: 0, y: 0, width: 100, height: 36 };
+  assert.ok(!isLong(from, { x: 100 + longWire.span, y: 0, width: 80, height: 26 }));
+  const to = { x: 700, y: 200, width: 80, height: 26 };
+  assert.ok(isLong(from, to));
+  assert.deepEqual(wireEnds(wirePath(from, to), to), { start: { x: 100, y: 18 }, tip: { x: 700, y: 213 }, radius: longWire.end });
 });
 
 test('a rule name splits at the camel-case hump that balances the two lines', () => {
