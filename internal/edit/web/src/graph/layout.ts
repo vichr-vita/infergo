@@ -558,26 +558,47 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
   return { positions: next, memory, changed };
 }
 
+/** A wire as drawn: its SVG path, its length along that path, and whether it runs under a node it does not connect. */
+export type Route = { d: string; length: number; crosses: boolean };
+
 /**
  * The wire between two node rects, from the middle of the source's right edge
  * to just before the middle of the target's left edge, where `arrowPath`
  * draws the head. A produce wire into a result stacked under (or over) its
  * rule is a short elbow out of the rule's bottom (or top) edge, like a branch
- * in a tree view. A forward wire is a horizontal cubic Bézier. A backward
+ * in a tree view. A forward wire is a horizontal cubic Bézier that bends
+ * around `nodes` and `trunks` when it can (`forwardCurve`). A backward
  * produce wire into a result below, above, or left of its rule leaves the
  * rule's bottom or top edge (`branchPoints`). Any other backward wire (target
- * left of source) takes the rounded detour of `detour`.
+ * left of source) takes the rounded detour of `detourAround`. `nodes` are the
+ * nodes the wire does not connect, `trunks` the elbow trunks of other rules.
  */
-export function wirePath(from: Rect, to: Rect, produce = false, obstacles: readonly Rect[] = []): string {
+export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly Rect[] = [], trunks: readonly Rect[] = []): Route {
   const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
-  if (produce && stacked(from, to)) return rounded(elbowPoints(from, end), elbow.radius);
+  const polyline = (points: Point[]): Route => {
+    const samples = sample(points);
+    return { d: rounded(points, detourSpacing.radius), length: lengthOf(samples), crosses: hitCount(samples, nodes) > 0 };
+  };
+  if (produce && stacked(from, to)) {
+    const points = elbowPoints(from, end);
+    return { d: rounded(points, elbow.radius), length: lengthOf(points), crosses: false };
+  }
   const start = { x: from.x + from.width, y: from.y + from.height / 2 };
-  if (end.x >= start.x) return curvePath(forwardCurve(start, end, obstacles));
+  if (end.x >= start.x) {
+    const curve = forwardCurve(start, end, [...nodes, ...trunks]);
+    const points = trace(curve);
+    return { d: curvePath(curve), length: lengthOf(points), crosses: hitCount(points, nodes) > 0 };
+  }
   if (produce) {
     const points = branchPoints(from, to, end);
-    if (points) return rounded(points, detourSpacing.radius);
+    if (points) return polyline(points);
   }
-  return rounded(detour(start, end, from, to), detourSpacing.radius);
+  return polyline(detourAround(start, end, from, to, nodes));
+}
+
+/** The SVG path of `wireRoute`. */
+export function wirePath(from: Rect, to: Rect, produce = false, obstacles: readonly Rect[] = []): string {
+  return wireRoute(from, to, produce, obstacles).d;
 }
 
 /**
@@ -761,6 +782,69 @@ export function detour(start: Point, end: Point, from: Rect, to: Rect): Point[] 
   return [start, { x: out, y: start.y }, { x: out, y: lane }, { x: into, y: lane }, { x: into, y: end.y }, end];
 }
 
+/** How much longer than the plain backward detour a route around the nodes in its way may be. */
+export const detourStretch = 1.6;
+
+/**
+ * A backward wire that keeps off the nodes it does not connect. The plain
+ * `detour` when it is clear of `nodes`. Otherwise it tries lanes above and
+ * below the nodes in the way, starting from the plain lane and from above and
+ * below both ends; for each, the leg out of the source moves right, and the
+ * leg into the target left, past the nodes they would cross, and the lane
+ * moves again past the nodes on its longer stretch. Like `detour`, the route
+ * between its two stubs never crosses the nodes it joins. The shortest route that
+ * stays `avoidSpacing.margin` clear of every node and is at most
+ * `detourStretch` times as long as the plain detour wins. Failing that, the
+ * plain detour, which then runs under a node.
+ */
+export function detourAround(start: Point, end: Point, from: Rect, to: Rect, nodes: readonly Rect[]): Point[] {
+  const plain = detour(start, end, from, to);
+  if (!nodes.length || !hitCount(sample(plain), nodes)) return plain;
+  const { stub, clearance } = detourSpacing;
+  const span = (a: number, b: number, rect: Rect, low: number, high: number) =>
+    rect.y - clearance < Math.max(a, b) && rect.y + rect.height + clearance > Math.min(a, b) && rect.x - clearance < high && rect.x + rect.width + clearance > low;
+  const ends = [...nodes, from, to];
+  const around = (first: number, up: boolean): Point[] => {
+    let lane = first, out = start.x + stub, into = end.x - stub;
+    for (let round = 0; round < 4; round++) {
+      // The lane, past every node on its stretch (the two it joins too), away from where it started.
+      for (let step = 0; step <= ends.length; step++) {
+        const inWay = ends.filter(rect => rect.x < out && rect.x + rect.width > into && rect.y - clearance < lane && rect.y + rect.height + clearance > lane);
+        if (!inWay.length) break;
+        lane = up ? Math.min(...inWay.map(rect => rect.y)) - clearance : Math.max(...inWay.map(rect => rect.y + rect.height)) + clearance;
+      }
+      // The legs, right of the nodes the out leg crosses and left of those the in leg crosses.
+      const outWay = nodes.filter(rect => span(start.y, lane, rect, out, out));
+      const inWay = nodes.filter(rect => span(lane, end.y, rect, into, into));
+      if (!outWay.length && !inWay.length) break;
+      if (outWay.length) out = Math.max(...outWay.map(rect => rect.x + rect.width)) + clearance;
+      if (inWay.length) into = Math.min(...inWay.map(rect => rect.x)) - clearance;
+    }
+    return [start, { x: out, y: start.y }, { x: out, y: lane }, { x: into, y: lane }, { x: into, y: end.y }, end];
+  };
+  const plainLane = plain[2]!.y;
+  const top = Math.min(from.y, to.y) - clearance, bottom = Math.max(from.y + from.height, to.y + to.height) + clearance;
+  const routes = [around(plainLane, true), around(plainLane, false), around(top, true), around(bottom, false)];
+  const longest = lengthOf(sample(plain)) * detourStretch;
+  const clean = routes
+    .map(points => ({ points, samples: sample(points) }))
+    .filter(({ points, samples }) => lengthOf(samples) <= longest && !hitCount(samples, nodes, avoidSpacing.margin)
+      && !hitCount(sample(points.slice(1, -1)), [from, to]))
+    .sort((a, b) => lengthOf(a.samples) - lengthOf(b.samples));
+  return clean[0]?.points ?? plain;
+}
+
+/** Points along a polyline at most about `step` units apart, for testing it against nodes. */
+function sample(points: readonly Point[], step = 4): Point[] {
+  const out = [points[0]!];
+  for (let index = 1; index < points.length; index++) {
+    const a = points[index - 1]!, b = points[index]!;
+    const count = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / step));
+    for (let part = 1; part <= count; part++) out.push({ x: a.x + (b.x - a.x) * part / count, y: a.y + (b.y - a.y) * part / count });
+  }
+  return out;
+}
+
 /** An SVG path through `points` with each corner rounded to at most `radius`, less where a leg is too short for it. */
 function rounded(points: Point[], radius: number): string {
   let d = `M${r(points[0]!.x)},${r(points[0]!.y)}`;
@@ -795,15 +879,17 @@ export function pullPath(start: Point, end: Point, snapped: boolean): string {
 }
 
 /**
- * A wire spanning more than `span` canvas units across (about two steps) is
- * long: at rest it shows only its first and last `end` units at full
- * strength, so it says where it leaves and arrives without a line across the
- * graph.
+ * A wire whose drawn path is longer than `length` canvas units (about two
+ * steps), or that runs under a node it does not connect, rests as its two
+ * ends: it shows only its first and last stretch, each within `end` canvas
+ * units of the port and at least `screen` pixels on screen, so it says where
+ * it leaves and arrives without a line across the graph or through a node.
  */
-export const longWire = { span: 480, end: 32 };
+export const longWire = { length: 480, end: 32, screen: 16 };
 
-export function isLong(from: Rect, to: Rect): boolean {
-  return Math.abs(to.x - (from.x + from.width)) > longWire.span;
+/** Whether a route rests as its two ends. */
+export function restsAsEnds(route: Route): boolean {
+  return route.crosses || route.length > longWire.length;
 }
 
 /**

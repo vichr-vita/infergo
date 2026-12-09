@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, besideNeighbours, isLong, longWire, trunks, wireEnds, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, besideNeighbours, detourAround, restsAsEnds, wireRoute, longWire, trunks, wireEnds, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -336,12 +336,39 @@ test('the trunk of a rule runs from its edge to its farthest docked result', () 
     { x: rule.x + elbow.trunk - 1, y: rule.y + rule.height, width: 2, height: result.y + result.height / 2 - rule.y - rule.height });
 });
 
-test('a long wire rests as its two ends: discs around where it starts and around the arrow tip', () => {
+test('a wire rests as its two ends when its path is long or it runs under a node', () => {
   const from = { x: 0, y: 0, width: 100, height: 36 };
-  assert.ok(!isLong(from, { x: 100 + longWire.span, y: 0, width: 80, height: 26 }));
+  const near = wireRoute(from, { x: 400, y: 0, width: 80, height: 26 });
+  assert.ok(!restsAsEnds(near), 'a short level wire is whole');
   const to = { x: 700, y: 200, width: 80, height: 26 };
-  assert.ok(isLong(from, to));
-  assert.deepEqual(wireEnds(wirePath(from, to), to), { start: { x: 100, y: 18 }, tip: { x: 700, y: 213 }, radius: longWire.end });
+  const far = wireRoute(from, to);
+  assert.ok(far.length > longWire.length && restsAsEnds(far));
+  assert.deepEqual(wireEnds(far.d, to), { start: { x: 100, y: 18 }, tip: { x: 700, y: 213 }, radius: longWire.end });
+  // Short, but no clean bend past the node between: it runs under it, so it rests as its ends too.
+  const blocked = wireRoute(from, { x: 300, y: 0, width: 80, height: 36 }, false, [{ x: 150, y: -200, width: 100, height: 440 }]);
+  assert.ok(blocked.crosses && blocked.length < longWire.length && restsAsEnds(blocked));
+});
+
+test('a backward wire goes around a node in its way when the way round is short', () => {
+  const from = { x: 600, y: 0, width: 120, height: 36 }, to = { x: 0, y: 200, width: 120, height: 26 };
+  const start = { x: 720, y: 18 }, end = { x: -6, y: 213 };
+  const plain = corners(from, to);
+  // A node sits on the plain lane, between the two.
+  const block = { x: 300, y: plain[2]!.y - 20, width: 120, height: 40 };
+  const around = detourAround(start, end, from, to, [block]);
+  for (let index = 0; index < around.length - 1; index++) assert.ok(!crosses(around[index]!, around[index + 1]!, block), `leg ${index} crosses the node`);
+  assert.ok(!wireRoute(from, to, false, [block]).crosses);
+  // A node over the leg out of the source: the leg moves right of it, and the route stays clear.
+  const source = { x: 600, y: 300, width: 100, height: 26 }, target = { x: 0, y: 100, width: 120, height: 36 };
+  // Over the leg up out of the source, with a wide node under the source so going below is too long.
+  const onLeg = { x: 705, y: 200, width: 55, height: 90 }, under = { x: 300, y: 335, width: 600, height: 400 };
+  const legs = detourAround({ x: 700, y: 313 }, { x: -6, y: 118 }, source, target, [onLeg, under]);
+  assert.ok(legs[1]!.x >= onLeg.x + onLeg.width, 'the out leg passes right of the node');
+  for (let index = 0; index < legs.length - 1; index++) assert.ok(!crosses(legs[index]!, legs[index + 1]!, onLeg), `leg ${index} crosses the node`);
+  // A wall too tall to go round within the stretch: the plain detour stays, and it runs under the node.
+  const wall = { x: 300, y: -2000, width: 120, height: 4000 };
+  assert.deepEqual(detourAround(start, end, from, to, [wall]), plain);
+  assert.ok(wireRoute(from, to, false, [wall]).crosses);
 });
 
 test('a rule name splits at the camel-case hump that balances the two lines', () => {
