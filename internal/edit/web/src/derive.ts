@@ -30,6 +30,34 @@ export type FactInfo = {
   readers: string[]; // rule ids, in source order
 };
 
+/**
+ * A wire on the canvas, between a rule node and a fact node. `read`: the fact
+ * flows into the rule (a parameter). `produce`: the rule produces the fact (a
+ * named result).
+ */
+export type Edge = { kind: 'read' | 'produce'; rule: string; fact: string };
+
+/** Stable identity of an edge: `read:<fact>><rule>` or `produce:<rule>><fact>`. The DOM carries it as data-edge. */
+export function edgeKey(edge: Edge): string {
+  return edge.kind === 'read' ? `read:${edge.fact}>${edge.rule}` : `produce:${edge.rule}>${edge.fact}`;
+}
+
+/** How a fact node looks: an input, a fact some rule derives, or a requested output (which wins over the other two). */
+export type FactKind = 'input' | 'derived' | 'output';
+
+export function factKind(info: FactInfo): FactKind {
+  return info.requested ? 'output' : info.input ? 'input' : 'derived';
+}
+
+/** Canvas node keys, the same keys the saved layout uses. */
+export const ruleKey = (id: string) => `rule:${id}`;
+export const factKey = (name: string) => `fact:${name}`;
+
+/** Every node key of the canvas: rules in source order, then facts in catalogue order. */
+export function nodeKeys(graph: Graph): string[] {
+  return [...[...graph.rules.keys()].map(ruleKey), ...[...graph.facts.keys()].map(factKey)];
+}
+
 /** The model as a graph. Built by deriveGraph, read-only for everyone. */
 export type Graph = {
   rules: ReadonlyMap<string, Rule>; // by id, in source order
@@ -37,6 +65,7 @@ export type Graph = {
   producers: ReadonlyMap<string, readonly string[]>; // fact -> rules that produce it
   readers: ReadonlyMap<string, readonly string[]>; // fact -> rules that read it
   wires: readonly Wire[]; // in reader source order, then read order
+  edges: readonly Edge[]; // the canvas wires: per rule in source order, its reads then its produces
   ancestors: ReadonlyMap<string, ReadonlySet<string>>; // rule -> every rule it transitively reads from. Contains the rule itself only when it sits on a cycle
   order: readonly string[]; // rule ids in dependency order (producers first); rules on a cycle keep source order among themselves
 };
@@ -111,7 +140,12 @@ export function deriveGraph(model: Model): Graph {
     ancestors.set(rule.id, seen);
   }
 
-  return { rules, facts, producers, readers, wires, ancestors, order: dependencyOrder(model.rules, upstream) };
+  const edges: Edge[] = model.rules.flatMap(rule => [
+    ...rule.reads.map(fact => ({ kind: 'read' as const, rule: rule.id, fact: fact.name })),
+    ...rule.produces.map(fact => ({ kind: 'produce' as const, rule: rule.id, fact: fact.name })),
+  ]);
+
+  return { rules, facts, producers, readers, wires, edges, ancestors, order: dependencyOrder(model.rules, upstream) };
 }
 
 // Kahn's algorithm with source order as the tie-break. Rules left over sit on or
@@ -237,6 +271,21 @@ export function renamedRule(before: Graph, after: Graph, id: string): string | u
   if (!old) return undefined;
   const moved = [...after.rules.values()].filter(rule => !before.rules.has(rule.id) && rule.file === old.file && rule.line === old.line);
   return moved.length === 1 ? moved[0]!.id : undefined;
+}
+
+/**
+ * The name a fact has after a model change that may have renamed it: the same
+ * name if it still exists, else the one fact that arrived when exactly one fact
+ * of the same kind (input or not) left. Undefined when it was removed. The
+ * canvas keeps a renamed fact's position with it.
+ */
+export function renamedFact(before: Graph, after: Graph, name: string): string | undefined {
+  if (after.facts.has(name)) return name;
+  const old = before.facts.get(name);
+  if (!old) return undefined;
+  const left = [...before.facts.keys()].filter(fact => !after.facts.has(fact));
+  const arrived = [...after.facts.values()].filter(fact => !before.facts.has(fact.name));
+  return left.length === 1 && arrived.length === 1 && arrived[0]!.input === old.input ? arrived[0]!.name : undefined;
 }
 
 /** The rule an operation edits, when it targets exactly one. */

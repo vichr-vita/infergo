@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addRuleOp, deriveGraph, verdict, verdictMessage, verdicts, wirePath } from './derive';
+import { addRuleOp, deriveGraph, edgeKey, factKind, nodeKeys, renamedFact, verdict, verdictMessage, verdicts, wirePath } from './derive';
 import { fixtures } from './fixtures.check';
 import type { Model } from './protocol';
 
@@ -65,4 +65,27 @@ test('a new rule from a dropped fact goes after its producer', () => {
   assert.deepEqual(addRuleOp(graph, 'LoyaltyTopUp', [{ name: 'loyaltyTopUpCents', type: 'uint64' }], read), {
     op: 'add_rule', name: 'LoyaltyTopUp', reads: [read], produces: [{ name: 'loyaltyTopUpCents', type: 'uint64' }], after: 'CappedBonus',
   });
+});
+
+test('derives the canvas edges: a read per parameter and a produce per named result', () => {
+  const capped = graph.edges.filter(edge => edge.rule === 'CappedBonus');
+  assert.deepEqual(capped.map(edgeKey), [
+    'read:eligibleBonusCents>CappedBonus', 'read:employeeBudgetCents>CappedBonus', 'produce:CappedBonus>cappedBonusCents',
+  ]);
+  assert.equal(nodeKeys(graph).length, 66);
+  assert.equal(factKind(graph.facts.get('salaryCents')!), 'input');
+  assert.equal(factKind(graph.facts.get('cappedBonusCents')!), 'derived');
+  assert.equal(factKind(graph.facts.get('finalBonusCents')!), 'output');
+});
+
+test('renamedFact follows one fact that left to the one that arrived', () => {
+  const renamed: Model = JSON.parse(JSON.stringify(fixtures.model).replaceAll('"cappedBonusCents"', '"limitedBonusCents"'));
+  const after = deriveGraph(renamed);
+  assert.equal(renamedFact(graph, after, 'cappedBonusCents'), 'limitedBonusCents');
+  assert.equal(renamedFact(graph, after, 'salaryCents'), 'salaryCents');
+  assert.equal(renamedFact(graph, after, 'nothing'), undefined);
+  // A removed fact with nothing arriving is not a rename.
+  const extra: Model = structuredClone(fixtures.model);
+  extra.rules[0]!.produces.push({ name: 'extraCents', type: 'uint64' });
+  assert.equal(renamedFact(deriveGraph(extra), graph, 'extraCents'), undefined);
 });

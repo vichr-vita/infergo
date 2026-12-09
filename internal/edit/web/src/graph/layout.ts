@@ -1,476 +1,303 @@
-// What each node and wire label contains and how big it is, then dagre places
-// them. Pure: text is measured through a function the caller passes, so the
-// unit tests run it under Node with a fake measure. index.ts measures with a
-// canvas and draws exactly the boxes built here.
+// Where canvas nodes go. Pure: no DOM, text is measured through a function the
+// caller passes, so layout.test.ts runs all of it under Node. index.ts draws
+// exactly the sizes and positions computed here.
+//
+// Positions belong to the user. A model change never moves a node that has
+// one; it only places nodes that arrive (beside what they are wired to) and
+// carries a renamed node's position to its new name. Organize is the one
+// thing that lays out everything, with dagre left to right.
 import { Graph as Dagre, layout as dagreLayout, type EdgeLabel, type GraphLabel, type NodeLabel } from '@dagrejs/dagre';
-import { wireKey, type Graph, type Wire } from '../derive';
-import type { Diagnostic, Fact, Fix, Rule, Snapshot, Trace } from '../protocol';
+import { factKey, nodeKeys, renamedFact, renamedRule, ruleKey, type Graph } from '../derive';
+import type { Point } from '../protocol';
 
-/** The fonts the canvas draws with. graph.css uses the same sizes. */
-export type Font = 'name' | 'port' | 'type' | 'prose' | 'value' | 'note' | 'label';
+export type { Point } from '../protocol';
+export type Size = { width: number; height: number };
+export type Rect = { x: number; y: number; width: number; height: number };
+
+/** The fonts nodes draw their text in. graph.css uses the same sizes. */
+export type Font = 'rule' | 'fact' | 'type';
 export type Measure = (text: string, font: Font) => number;
 
-/** Node geometry, in graph units (CSS pixels at Actual size). */
-export const box = {
-  width: 280,
-  pad: 14,
-  row: 18,
-  nameLine: 19,
-  proseLine: 18,
-  noteLine: 16,
-  fixHeight: 20,
-  fixGap: 14,
-  pin: 13, // the square and the space after it
-};
-
-const contentWidth = box.width - 2 * box.pad;
-
-/** One fact row in a node. `origin` says where a read comes from: another rule (filled square), an input (hollow), or nowhere. */
-export type FactRow = {
-  part: 'read' | 'produce';
-  fact: string;
-  type: string;
-  /** Text right of the name: the type, or both types on a mismatch. */
-  typeText: string;
-  /** True when the name and type do not fit on one line: the type moves to the line below, right-aligned. */
-  typeBelow: boolean;
-  origin: 'rule' | 'input' | 'missing';
-  pending: boolean;
-  error: boolean;
-  lines: string[];
-  top: number;
-  height: number;
-  /** The produce row's value line, when values are shown. */
-  value?: { text: string; tone: 'plain' | 'error'; top: number };
-};
-
-/** A fix link placed inside a node or under a wire label, relative to its owner. */
-export type PlacedFix = { fix: Fix; x: number; y: number; width: number };
-
-/** A finding, the refusal reason, or the pruned word, drawn at the bottom of a node. */
-export type NodeNote = { key: string; tone: 'error' | 'warning' | 'refused'; lines: string[]; top: number; fixes: PlacedFix[] };
-
-/** Everything drawn inside one node, with positions relative to its top-left corner. */
-export type NodeBox = {
-  id: string;
-  width: number;
-  height: number;
-  reads: FactRow[];
-  readsDivider?: number;
-  name: { lines: string[]; top: number };
-  problems?: { text: string; tone: 'error' | 'warning'; top: number; ownLine: boolean };
-  requirement: { lines: string[]; top: number };
-  producesDivider?: number;
-  produces: FactRow[];
-  notesDivider?: number;
-  notes: NodeNote[];
-  /** Accessible name: what it reads, what it produces, how many problems. */
-  label: string;
-};
-
-/** A wire label: the fact, both types on a mismatch, and a fix link on a cycle. */
-export type LabelBox = { key: string; wire: Wire; text: string; width: number; height: number; fix?: PlacedFix };
-
 /**
- * What the canvas knows about problems and values, gathered once per render
- * from State so building a node needs nothing else.
+ * Node geometry in canvas units (CSS pixels at zoom 1), from DESIGN.md, "The
+ * canvas". graph.css draws the same paddings; change both together.
  */
-export type Findings = {
-  /** Diagnostics drawn on each rule's node. */
-  byRule: ReadonlyMap<string, Diagnostic[]>;
-  /** Reads with no producer, as `rule>fact`. */
-  missing: ReadonlySet<string>;
-  /** Type mismatches by `rule>fact`: the type the producer gives. */
-  mismatch: ReadonlyMap<string, string>;
-  /** Produces rows with a duplicate producer, as `rule>fact`. */
-  duplicate: ReadonlySet<string>;
-  /** Wires on a reported cycle, by wireKey, with the fix that removes each one. */
-  cycleWires: ReadonlyMap<string, Fix | undefined>;
-  pruned: ReadonlySet<string>;
-  /** Problem counts per rule. */
-  counts: ReadonlyMap<string, { errors: number; warnings: number }>;
+export const metrics = {
+  rule: {
+    height: 36, minWidth: 160, maxWidth: 280,
+    /** Left padding, the 20 px icon tile, and the gap after it. */
+    lead: 8 + 20 + 8,
+    /** Room kept at the right for the Edit button (24 px) and padding. */
+    trail: 8 + 24 + 6,
+  },
+  fact: {
+    height: 26, minWidth: 96, maxWidth: 280,
+    /** Left padding, the 14 px kind icon, and the gap after it. */
+    lead: 8 + 14 + 6,
+    /** Gap between name and type. */
+    gap: 6,
+    trail: 12,
+  },
+  /** A problem badge: its width per digit plus padding, and the gap before it. */
+  badge: { digit: 7, pad: 10, gap: 6 },
 };
 
-/** Per node extras that are drawn but never change the layout: the aimed read and the refusal reason. */
-export type Decoration = { pending?: Fact; refusal?: string };
+/** What a node's size depends on. */
+export type NodeContent =
+  | { kind: 'rule'; name: string; problems: number }
+  | { kind: 'fact'; name: string; type: string; problems: number };
 
-export const noFindings: Findings = {
-  byRule: new Map(), missing: new Set(), mismatch: new Map(), duplicate: new Set(), cycleWires: new Map(), pruned: new Set(), counts: new Map(),
+function badgeWidth(problems: number): number {
+  if (!problems) return 0;
+  return Math.max(18, String(problems).length * metrics.badge.digit + metrics.badge.pad) + metrics.badge.gap;
+}
+
+const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+
+/** The size of a node: fixed height, width fitted to its text between the bounds, rounded up to whole pixels. */
+export function nodeSize(content: NodeContent, measure: Measure): Size {
+  if (content.kind === 'rule') {
+    const { height, minWidth, maxWidth, lead, trail } = metrics.rule;
+    const width = lead + measure(content.name, 'rule') + badgeWidth(content.problems) + trail;
+    return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
+  }
+  const { height, minWidth, maxWidth, lead, gap, trail } = metrics.fact;
+  const width = lead + measure(content.name, 'fact') + (content.type ? gap + measure(content.type, 'type') : 0) + badgeWidth(content.problems) + trail;
+  return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
+}
+
+/** Spacing of Organize and of placing a new node beside its neighbours. */
+export const spacing = {
+  /** Horizontal gap between ranks: a rule and the facts it reads or produces. */
+  rank: 48,
+  /** Vertical gap between nodes in one rank. */
+  node: 14,
+  /** Clear space kept around a placed node. */
+  clearance: 12,
 };
 
-const rf = (rule: string, fact: string) => `${rule}>${fact}`;
-
-function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
-  const list = map.get(key);
-  if (list) list.push(value);
-  else map.set(key, [value]);
+/** The rect of a node at a position. */
+export function rectAt(position: Point, size: Size): Rect {
+  return { x: position.x, y: position.y, width: size.width, height: size.height };
 }
 
-/** Sorts the compiler's diagnostics onto nodes, rows, and wires. Diagnostics about rules the model does not have are left to other regions. */
-export function gatherFindings(graph: Graph, diagnostics: readonly Diagnostic[], pruned: readonly string[]): Findings {
-  const byRule = new Map<string, Diagnostic[]>();
-  const missing = new Set<string>();
-  const mismatch = new Map<string, string>();
-  const duplicate = new Set<string>();
-  const cycleWires = new Map<string, Fix | undefined>();
-  const counts = new Map<string, { errors: number; warnings: number }>();
-  const count = (rule: string, diagnostic: Diagnostic) => {
-    const entry = counts.get(rule) ?? { errors: 0, warnings: 0 };
-    if (diagnostic.severity === 'error') entry.errors++;
-    else entry.warnings++;
-    counts.set(rule, entry);
-  };
-  for (const diagnostic of diagnostics) {
-    const { rule, fact } = diagnostic;
-    if (diagnostic.kind === 'cycle') {
-      const members = diagnostic.related?.length ? diagnostic.related : rule ? [rule] : [];
-      // The compiler lists each rule before the one it depends on, the mock the
-      // other way round. Neighbours on the ring are matched in either direction.
-      for (const [index, member] of members.entries()) {
-        const next = members[(index + 1) % members.length]!;
-        for (const wire of graph.wires) {
-          if (!(wire.from === member && wire.to === next) && !(wire.from === next && wire.to === member)) continue;
-          const fix = diagnostic.fixes.find(candidate => candidate.op.op === 'remove_read' && candidate.op.rule === wire.to && candidate.op.fact === wire.fact);
-          if (!cycleWires.has(wireKey(wire)) || fix) cycleWires.set(wireKey(wire), fix);
-        }
-      }
-      for (const member of new Set(members)) if (graph.rules.has(member)) count(member, diagnostic);
-      if (rule && graph.rules.has(rule)) push(byRule, rule, diagnostic);
-      continue;
-    }
-    if (!rule || !graph.rules.has(rule)) continue;
-    push(byRule, rule, diagnostic);
-    count(rule, diagnostic);
-    if (!fact) continue;
-    if (diagnostic.kind === 'missing_producer') missing.add(rf(rule, fact));
-    if (diagnostic.kind === 'type_mismatch') mismatch.set(rf(rule, fact), producedType(graph, fact, diagnostic.related?.[0]) ?? '?');
-    if (diagnostic.kind === 'duplicate_producer') {
-      duplicate.add(rf(rule, fact));
-      for (const other of diagnostic.related ?? []) duplicate.add(rf(other, fact));
-    }
+export function overlaps(a: Rect, b: Rect, margin = 0): boolean {
+  return a.x < b.x + b.width + margin && b.x < a.x + a.width + margin && a.y < b.y + b.height + margin && b.y < a.y + a.height + margin;
+}
+
+/** The smallest rect around every rect, or undefined for none. */
+export function boundsOf(rects: Iterable<Rect>): Rect | undefined {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const rect of rects) {
+    x1 = Math.min(x1, rect.x); y1 = Math.min(y1, rect.y);
+    x2 = Math.max(x2, rect.x + rect.width); y2 = Math.max(y2, rect.y + rect.height);
   }
-  return { byRule, missing, mismatch, duplicate, cycleWires, pruned: new Set(pruned), counts };
+  return Number.isFinite(x1) ? { x: x1, y: y1, width: x2 - x1, height: y2 - y1 } : undefined;
 }
 
-/** The type a fact has where it comes from: its producer's result, else the input field. */
-function producedType(graph: Graph, fact: string, producer?: string): string | undefined {
-  const rule = producer ? graph.rules.get(producer) : undefined;
-  const fromRule = rule?.produces.find(produce => produce.name === fact)?.type;
-  if (fromRule) return fromRule;
-  const info = graph.facts.get(fact);
-  return info?.input ? info.type : info?.producers[0] ? graph.rules.get(info.producers[0])?.produces.find(produce => produce.name === fact)?.type : undefined;
-}
-
-/** Wraps text at spaces, and inside a word too long for one line, so nothing is clipped. */
-export function wrap(text: string, width: number, font: Font, measure: Measure): string[] {
-  const lines: string[] = [];
-  let line = '';
-  for (const word of text.trim().split(/\s+/)) {
-    if (!word) continue;
-    if (line && measure(`${line} ${word}`, font) <= width) { line += ` ${word}`; continue; }
-    if (line) lines.push(line);
-    line = '';
-    for (const character of word) {
-      if (line && measure(line + character, font) > width) { lines.push(line); line = ''; }
-      line += character;
-    }
-  }
-  if (line) lines.push(line);
-  return lines.length ? lines : [''];
+/** Wires of the canvas as dagre edges: rule to each fact it produces, fact to each rule that reads it. */
+function wiresOf(graph: Graph): [from: string, to: string][] {
+  return graph.edges.map(edge => edge.kind === 'produce' ? [ruleKey(edge.rule), factKey(edge.fact)] : [factKey(edge.fact), ruleKey(edge.rule)]);
 }
 
 /**
- * Fits `text` into at most `maxLines` lines of `width`, for a compact node's
- * name. A camelCase name breaks between its words; a word wider than a line,
- * and the last line when words are left over, end in an ellipsis.
+ * Lays out every node left to right with dagre: inputs at the left, each rule
+ * right of what it reads, each fact right of its producer. Returns top-left
+ * corners in whole canvas units, with the top-left of the drawing at (0, 0).
+ * Throws when dagre returns geometry that cannot be drawn.
  */
-export function compactLines(text: string, width: number, maxLines: number, measure: (text: string) => number): string[] {
-  const cut = (line: string, always: boolean) => {
-    if (!always && measure(line) <= width) return line;
-    let kept = always ? line : line.slice(0, -1);
-    while (kept && measure(`${kept}…`) > width) kept = kept.slice(0, -1);
-    return `${kept}…`;
-  };
-  const lines: string[] = [];
-  let line = '';
-  for (const word of text.split(/(?<=[\p{Ll}\p{N}])(?=\p{Lu})/u)) {
-    if (line && measure(line + word) > width) { lines.push(line); line = ''; }
-    line += word;
+export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>): Map<string, Point> {
+  const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
+  // network-simplex (the default ranker) keeps wires short, so an input sits
+  // just before the first rule that reads it rather than all the way left.
+  // ranksep is the gap between a node's right edge and the next rank's left.
+  dagre.setGraph({ rankdir: 'LR', ranksep: spacing.rank, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
+  const keys = nodeKeys(graph);
+  for (const key of keys) {
+    const size = sizes.get(key) ?? { width: 120, height: 30 };
+    dagre.setNode(key, { width: size.width, height: size.height });
   }
-  if (line) lines.push(line);
-  const count = Math.max(1, maxLines);
-  if (lines.length <= count) return lines.map(candidate => cut(candidate, false));
-  // Out of lines: the last one takes as much of the rest as fits before the ellipsis.
-  return [...lines.slice(0, count - 1).map(candidate => cut(candidate, false)), cut(lines.slice(count - 1).join(''), true)];
-}
-
-/** Lays fix links out left to right, wrapping into rows. Returns the links and the height they take. */
-function placeFixes(fixes: readonly Fix[], top: number, measure: Measure): { placed: PlacedFix[]; height: number } {
-  const placed: PlacedFix[] = [];
-  let x = 0;
-  let y = top;
-  for (const fix of fixes) {
-    const width = Math.min(contentWidth, Math.ceil(measure(fix.label, 'note')) + 2);
-    if (x > 0 && x + width > contentWidth) { x = 0; y += box.fixHeight + 2; }
-    placed.push({ fix, x: box.pad + x, y, width });
-    x += width + box.fixGap;
+  for (const [from, to] of wiresOf(graph)) dagre.setEdge(from, to, {}, `${from}>${to}`);
+  dagreLayout(dagre);
+  const placed = new Map<string, Point>();
+  for (const key of keys) {
+    const node = dagre.node(key);
+    const size = sizes.get(key) ?? { width: 120, height: 30 };
+    const x = node?.x, y = node?.y;
+    if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`Invalid node geometry: ${key}`);
+    placed.set(key, { x: x - size.width / 2, y: y - size.height / 2 });
   }
-  return { placed, height: fixes.length ? y - top + box.fixHeight + 2 : 0 };
-}
-
-/** The short sentence a node shows for a diagnostic. The full compiler message stays in the sheet. */
-export function findingText(diagnostic: Diagnostic, graph: Graph, rule: Rule): string {
-  const fact = diagnostic.fact ?? '';
-  switch (diagnostic.kind) {
-    case 'missing_producer': return `No input or rule produces ${fact}.`;
-    case 'type_mismatch': {
-      const read = rule.reads.find(candidate => candidate.name === fact)?.type ?? '?';
-      const producer = diagnostic.related?.[0];
-      const source = producedType(graph, fact, producer) ?? '?';
-      return `${fact} is ${source} from ${producer ?? 'the input'} and ${read} here.`;
-    }
-    case 'duplicate_producer': return `${fact} is also produced by ${diagnostic.related?.join(', ') || 'another rule'}.`;
-    case 'cycle': {
-      const members = diagnostic.related?.length ? diagnostic.related : [rule.id];
-      return `On a cycle: ${[...members, members[0]].join(' → ')}.`;
-    }
-    case 'unused_rule': return 'Not needed by any output.';
-    case 'go': return `${diagnostic.line ? `Line ${diagnostic.line}: ` : ''}${diagnostic.message}`;
-    default: return diagnostic.message.charAt(0).toUpperCase() + diagnostic.message.slice(1);
-  }
-}
-
-/** A captured value as the viewer prints it: digits grouped, cents marked. */
-export function formatValue(fact: string, raw: string | undefined): string {
-  if (raw === undefined) return 'Unavailable';
-  return /^\d+$/.test(raw) ? `${BigInt(raw).toLocaleString('en-US')}${/(?:_cents|Cents)$/.test(fact) ? ' c' : ''}` : raw;
-}
-
-function valueFor(fact: string, trace: Trace | undefined): { text: string; tone: 'plain' | 'error' } {
-  if (!trace) return { text: 'Not evaluated', tone: 'plain' };
-  switch (trace.kind) {
-    case 'succeeded': return { text: formatValue(fact, trace.facts?.[fact]), tone: 'plain' };
-    case 'failed': return { text: `Failed. ${trace.error ?? ''}`.trim(), tone: 'error' };
-    case 'canceled': return { text: `Canceled. ${trace.error ?? ''}`.trim(), tone: 'error' };
-    case 'not_run': return { text: 'Not run', tone: 'plain' };
-  }
-}
-
-/** Builds one node's contents. Pass a decoration only for drawing; the layout uses the plain node. */
-export function buildNode(rule: Rule, graph: Graph, findings: Findings, measure: Measure, snapshot?: Snapshot, decoration: Decoration = {}): NodeBox {
-  let y = 12;
-
-  const factRow = (part: FactRow['part'], fact: Fact, extra: Partial<FactRow>): FactRow => {
-    const typeText = extra.typeText ?? fact.type;
-    const typeWidth = measure(typeText, 'type');
-    const text = extra.pending ? `+ ${fact.name}` : fact.name;
-    const full = contentWidth - box.pin;
-    // Name and type share a line when they fit. Otherwise the type takes the
-    // next line, so a long name breaks only when it is wider than the node.
-    const typeBelow = measure(text, 'port') + 10 + typeWidth > full;
-    const lines = wrap(text, typeBelow ? full : full - typeWidth - 10, 'port', measure);
-    const row: FactRow = {
-      part, fact: fact.name, type: fact.type, typeText, typeBelow, origin: 'rule', pending: false, error: false,
-      lines, top: y, height: (lines.length + (typeBelow ? 1 : 0)) * box.row, ...extra,
-    };
-    y += row.height;
-    return row;
-  };
-
-  const reads: FactRow[] = [];
-  for (const read of rule.reads) {
-    const key = rf(rule.id, read.name);
-    const info = graph.facts.get(read.name);
-    const origin: FactRow['origin'] = findings.missing.has(key) || (!info?.input && !info?.producers.length) ? 'missing' : info?.producers.length ? 'rule' : 'input';
-    const produced = findings.mismatch.get(key);
-    reads.push(factRow('read', read, {
-      origin,
-      error: origin === 'missing' || produced !== undefined,
-      ...(produced !== undefined ? { typeText: `${read.type} ≠ ${produced}` } : {}),
-    }));
-  }
-  if (decoration.pending) {
-    const info = graph.facts.get(decoration.pending.name);
-    reads.push(factRow('read', decoration.pending, { origin: info?.producers.length ? 'rule' : 'input', pending: true }));
-  }
-  let readsDivider: number | undefined;
-  if (reads.length) { readsDivider = y + 3; y += 8; }
-
-  const counts = findings.counts.get(rule.id);
-  const problemText = counts && (counts.errors || counts.warnings)
-    ? [counts.errors ? `${counts.errors} ${counts.errors === 1 ? 'error' : 'errors'}` : '', counts.warnings ? `${counts.warnings} ${counts.warnings === 1 ? 'warning' : 'warnings'}` : ''].filter(Boolean).join(', ')
-    : '';
-  const problemWidth = problemText ? measure(problemText, 'note') + 12 : 0;
-  const nameLines = wrap(`${rule.id}()`, contentWidth, 'name', measure);
-  const lastNameWidth = measure(nameLines[nameLines.length - 1] ?? '', 'name');
-  const problemsInline = !!problemText && lastNameWidth + problemWidth <= contentWidth;
-  const name = { lines: nameLines, top: y };
-  y += 22 + (nameLines.length - 1) * box.nameLine;
-  let problems: NodeBox['problems'];
-  if (problemText) {
-    const tone = counts?.errors ? 'error' : 'warning';
-    if (problemsInline) problems = { text: problemText, tone, top: name.top + (nameLines.length - 1) * box.nameLine, ownLine: false };
-    else { problems = { text: problemText, tone, top: y, ownLine: true }; y += box.noteLine; }
-  }
-
-  const requirement = { lines: rule.requirement ? wrap(rule.requirement, contentWidth, 'prose', measure) : [], top: y };
-  y += requirement.lines.length * box.proseLine;
-
-  let producesDivider: number | undefined;
-  const produces: FactRow[] = [];
-  if (rule.produces.length) {
-    producesDivider = y + 4;
-    y += 8;
-    const trace = snapshot?.trace.find(candidate => candidate.rule === rule.id);
-    for (const produce of rule.produces) {
-      const row = factRow('produce', produce, { error: findings.duplicate.has(rf(rule.id, produce.name)) });
-      if (snapshot) {
-        const value = valueFor(produce.name, trace);
-        row.value = { ...value, top: y };
-        y += 24;
-      }
-      produces.push(row);
-    }
-  }
-
-  const notes: NodeNote[] = [];
-  let notesDivider: number | undefined;
-  const sources: { key: string; tone: NodeNote['tone']; text: string; fixes: readonly Fix[] }[] = [];
-  if (decoration.refusal) sources.push({ key: 'refusal', tone: 'refused', text: decoration.refusal, fixes: [] });
-  for (const [index, diagnostic] of (findings.byRule.get(rule.id) ?? []).entries()) {
-    // A cycle's fixes sit on the wires they remove; the rest stay on the node.
-    const fixes = diagnostic.kind === 'cycle'
-      ? diagnostic.fixes.filter(fix => ![...findings.cycleWires.values()].includes(fix))
-      : diagnostic.fixes;
-    sources.push({ key: `${index}:${diagnostic.kind}`, tone: diagnostic.severity, text: findingText(diagnostic, graph, rule), fixes });
-  }
-  if (findings.pruned.has(rule.id) && !sources.some(source => source.key.endsWith(':unused_rule'))) {
-    sources.push({ key: 'pruned', tone: 'warning', text: 'Not needed by any output.', fixes: [] });
-  }
-  if (sources.length) {
-    notesDivider = y + 2;
-    y += 8;
-    for (const source of sources) {
-      const lines = wrap(source.text, contentWidth, 'note', measure);
-      const top = y;
-      y += lines.length * box.noteLine;
-      const { placed, height } = placeFixes(source.fixes, y + 2, measure);
-      y += height + 4;
-      notes.push({ key: source.key, tone: source.tone, lines, top, fixes: placed });
-    }
-  }
-  y += 6;
-
-  const readText = rule.reads.length ? `Reads ${rule.reads.map(read => `${read.name} ${read.type}${graph.facts.get(read.name)?.input ? ', an input' : ''}`).join('; ')}.` : 'Reads nothing.';
-  const produceText = rule.produces.length ? `Produces ${rule.produces.map(produce => `${produce.name} ${produce.type}`).join('; ')}.` : 'Produces nothing.';
-  const problemCount = (counts?.errors ?? 0) + (counts?.warnings ?? 0);
-  const label = `${rule.id}. ${readText} ${produceText} ${problemCount ? `${problemCount} ${problemCount === 1 ? 'problem' : 'problems'}` : 'No problems'}.`;
-
-  return {
-    id: rule.id, width: box.width, height: Math.ceil(y), reads, readsDivider, name, problems, requirement,
-    producesDivider, produces, notesDivider, notes, label,
-  };
-}
-
-/** Builds one wire label: the fact, both types on a mismatch, and a Remove this wire link on a cycle. */
-export function buildLabel(wire: Wire, graph: Graph, findings: Findings, measure: Measure): LabelBox {
-  const key = wireKey(wire);
-  const produced = findings.mismatch.get(rf(wire.to, wire.fact));
-  const read = graph.rules.get(wire.to)?.reads.find(candidate => candidate.name === wire.fact)?.type;
-  const text = produced !== undefined ? `${wire.fact} ${produced} ≠ ${read ?? '?'}` : wire.fact;
-  let width = Math.ceil(measure(text, 'label')) + 22;
-  let height = 24;
-  const cycleFix = findings.cycleWires.get(key);
-  let fix: PlacedFix | undefined;
-  if (cycleFix) {
-    const fixWidth = Math.ceil(measure('Remove this wire', 'note')) + 2;
-    width = Math.max(width, fixWidth + 22);
-    fix = { fix: { ...cycleFix, label: 'Remove this wire' }, x: 0, y: height, width: fixWidth };
-    height += box.fixHeight + 4;
-  }
-  return { key, wire, text, width, height, fix };
-}
-
-/** The input to dagre, and a signature that changes only when a position could change. */
-export type LayoutInput = { nodes: NodeBox[]; labels: LabelBox[]; signature: string };
-
-export function buildLayoutInput(graph: Graph, findings: Findings, measure: Measure, snapshot?: Snapshot): LayoutInput {
-  const nodes = [...graph.rules.values()].map(rule => buildNode(rule, graph, findings, measure, snapshot));
-  const labels = graph.wires.map(wire => buildLabel(wire, graph, findings, measure));
-  const signature = JSON.stringify([nodes.map(node => [node.id, node.height]), labels.map(label => [label.key, label.width, label.height])]);
-  return { nodes, labels, signature };
-}
-
-export type Rect = { x: number; y: number; width: number; height: number };
-/** Where dagre put things, in graph units. Node and label rects are top-left based. */
-export type Placement = {
-  nodes: Map<string, Rect>;
-  labels: Map<string, Rect>;
-  wires: Map<string, { x: number; y: number }[]>;
-  bounds: Rect;
-};
-
-/** Runs dagre, top to bottom as the viewer does. Throws when dagre returns geometry that cannot be drawn. */
-export function place(input: LayoutInput): Placement {
-  const graph = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
-  // ranksep 40 rather than the viewer's 70: dagre halves it around each wire
-  // label, so 20 px stay between a label and the node it points at. Measured
-  // in Chromium on the 26-rule bonus graph, the layout goes from 3190 to 2830
-  // px tall and Fit map from 0.180 to 0.202 in a 694 × 605 canvas. Rank count
-  // fixes the rest of the height, so other rankers and node gaps did not help.
-  graph.setGraph({ rankdir: 'TB', nodesep: 36, edgesep: 24, ranksep: 40, marginx: 28, marginy: 28 });
-  for (const node of input.nodes) graph.setNode(node.id, { width: node.width, height: node.height });
-  for (const label of input.labels) {
-    graph.setEdge(label.wire.from, label.wire.to, { width: label.width, height: label.height, labelpos: 'c' }, label.key);
-  }
-  dagreLayout(graph);
-  const finite = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value);
-  const nodes = new Map<string, Rect>();
-  for (const node of input.nodes) {
-    const at = graph.node(node.id);
-    if (!at || !finite(at.x) || !finite(at.y)) throw new Error(`Invalid rule geometry: ${node.id}`);
-    nodes.set(node.id, { x: at.x - node.width / 2, y: at.y - node.height / 2, width: node.width, height: node.height });
-  }
-  const labels = new Map<string, Rect>();
-  const wires = new Map<string, { x: number; y: number }[]>();
-  for (const label of input.labels) {
-    const edge = graph.edge({ v: label.wire.from, w: label.wire.to, name: label.key });
-    const points = edge?.points ?? [];
-    if (!edge || !finite(edge.x) || !finite(edge.y) || points.length < 2 || !points.every(point => finite(point.x) && finite(point.y))) {
-      throw new Error(`Invalid wire geometry: ${label.key}`);
-    }
-    labels.set(label.key, { x: edge.x - label.width / 2, y: edge.y - label.height / 2, width: label.width, height: label.height });
-    wires.set(label.key, points.map(point => ({ x: point.x, y: point.y })));
-  }
-  const { width, height } = graph.graph();
-  return { nodes, labels, wires, bounds: { x: 0, y: 0, width: finite(width) ? width : 1, height: finite(height) ? height : 1 } };
-}
-
-/** Moves a placement by (dx, dy). Used to keep the anchored node where it was on screen. */
-export function shifted(placement: Placement, dx: number, dy: number): Placement {
-  if (!dx && !dy) return placement;
-  const move = (rect: Rect): Rect => ({ ...rect, x: rect.x + dx, y: rect.y + dy });
-  return {
-    nodes: new Map([...placement.nodes].map(([key, rect]) => [key, move(rect)])),
-    labels: new Map([...placement.labels].map(([key, rect]) => [key, move(rect)])),
-    wires: new Map([...placement.wires].map(([key, points]) => [key, points.map(point => ({ x: point.x + dx, y: point.y + dy }))])),
-    bounds: move(placement.bounds),
-  };
+  const bounds = boundsOf([...placed].map(([key, at]) => rectAt(at, sizes.get(key) ?? { width: 0, height: 0 })));
+  const origin = bounds ?? { x: 0, y: 0 };
+  for (const [key, at] of placed) placed.set(key, { x: Math.round(at.x - origin.x), y: Math.round(at.y - origin.y) });
+  return placed;
 }
 
 /**
- * The shift that keeps an anchor rule's top-left corner where it was: the
- * selected rule first, else the rule under the pointer. When neither is in
- * both placements, the graph keeps the origin it had, so nothing jumps by the
- * earlier shifts.
+ * The nearest free spot for a node of `size` wanted at `want`: the same x, the
+ * y moved down or up in small steps until it clears every rect in `others` by
+ * the clearance. Rounded to whole units.
  */
-export function anchorShift(previous: Placement | undefined, next: Placement, anchors: readonly (string | undefined)[]): { dx: number; dy: number } {
-  if (!previous) return { dx: 0, dy: 0 };
-  for (const anchor of anchors) {
-    if (!anchor) continue;
-    const before = previous.nodes.get(anchor);
-    const after = next.nodes.get(anchor);
-    if (before && after) return { dx: before.x - after.x, dy: before.y - after.y };
+export function freeSpot(want: Point, size: Size, others: readonly Rect[]): Point {
+  const step = 8;
+  for (let index = 0; index < 400; index++) {
+    // 0, +1, -1, +2, -2, ... steps
+    const offset = index === 0 ? 0 : (index % 2 ? 1 : -1) * Math.ceil(index / 2) * step;
+    const candidate = { x: Math.round(want.x), y: Math.round(want.y + offset) };
+    if (!others.some(rect => overlaps(rectAt(candidate, size), rect, spacing.clearance))) return candidate;
   }
-  return { dx: previous.bounds.x - next.bounds.x, dy: previous.bounds.y - next.bounds.y };
+  return { x: Math.round(want.x), y: Math.round(want.y) };
+}
+
+/** Nodes left and right of a node along its wires: what flows into it, and what it flows into. */
+function neighbours(graph: Graph, key: string): { before: string[]; after: string[] } {
+  const [kind, name] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+  if (kind === 'rule') {
+    const rule = graph.rules.get(name);
+    return { before: rule?.reads.map(fact => factKey(fact.name)) ?? [], after: rule?.produces.map(fact => factKey(fact.name)) ?? [] };
+  }
+  const fact = graph.facts.get(name);
+  return { before: fact?.producers.map(ruleKey) ?? [], after: fact?.readers.map(ruleKey) ?? [] };
+}
+
+/**
+ * Where a node that just appeared goes: right of what flows into it (a result
+ * right of its rule, a reader right of its fact), else left of what it flows
+ * into (an input left of its reader), vertically centred on those neighbours,
+ * then moved clear of every other node. Undefined when no neighbour is placed.
+ */
+export function besideNeighbours(graph: Graph, key: string, size: Size, placed: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): Point | undefined {
+  const { before, after } = neighbours(graph, key);
+  const rects = (keys: string[]) => keys.flatMap(other => {
+    const at = placed.get(other);
+    return at ? [rectAt(at, sizes.get(other) ?? { width: 0, height: 0 })] : [];
+  });
+  const middle = (list: Rect[]) => list.reduce((sum, rect) => sum + rect.y + rect.height / 2, 0) / list.length - size.height / 2;
+  const left = rects(before);
+  const right = rects(after);
+  let want: Point | undefined;
+  if (left.length) want = { x: Math.max(...left.map(rect => rect.x + rect.width)) + spacing.rank, y: middle(left) };
+  else if (right.length) want = { x: Math.min(...right.map(rect => rect.x)) - spacing.rank - size.width, y: middle(right) };
+  if (!want) return undefined;
+  return freeSpot(want, size, allRects(placed, sizes));
+}
+
+function allRects(placed: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): Rect[] {
+  return [...placed].map(([key, at]) => rectAt(at, sizes.get(key) ?? { width: 0, height: 0 }));
+}
+
+/**
+ * Places `keys` one at a time, each beside a neighbour already placed when it
+ * has one (so a new rule's new result goes right of the rule), else under
+ * everything at the left edge. Adds to `placed` and returns it.
+ */
+export function placeAll(graph: Graph, keys: readonly string[], placed: Map<string, Point>, sizes: ReadonlyMap<string, Size>): Map<string, Point> {
+  const remaining = [...keys];
+  while (remaining.length) {
+    let index = remaining.findIndex(key => besideNeighbours(graph, key, sizes.get(key) ?? { width: 0, height: 0 }, placed, sizes));
+    let at: Point | undefined;
+    if (index >= 0) at = besideNeighbours(graph, remaining[index]!, sizes.get(remaining[index]!) ?? { width: 0, height: 0 }, placed, sizes);
+    else {
+      index = 0;
+      const bounds = boundsOf(allRects(placed, sizes));
+      const size = sizes.get(remaining[0]!) ?? { width: 0, height: 0 };
+      at = freeSpot(bounds ? { x: bounds.x, y: bounds.y + bounds.height + 40 } : { x: 0, y: 0 }, size, allRects(placed, sizes));
+    }
+    placed.set(remaining[index]!, at!);
+    remaining.splice(index, 1);
+  }
+  return placed;
+}
+
+/** What `reconcile` starts from. */
+export type ReconcileInput = {
+  /** The graph the positions were made for; undefined on the first model. */
+  before?: Graph;
+  after: Graph;
+  /** Current positions, by node key. */
+  positions: ReadonlyMap<string, Point>;
+  /** Positions of nodes that went away earlier in the session, so undoing a delete puts the node back. */
+  memory: ReadonlyMap<string, Point>;
+  /** Positions chosen for nodes about to be created, such as a drop from the toolbar. */
+  pending: ReadonlyMap<string, Point>;
+  sizes: ReadonlyMap<string, Size>;
+};
+
+/**
+ * Positions for a new model. Every node that had a position keeps it. A
+ * renamed rule or fact takes its old position. A new node takes its pending
+ * position, else the one it had before it went away this session, else a spot
+ * beside its neighbours. Nodes that went away move to `memory`. `changed` says
+ * whether the set of positioned nodes differs, so the caller knows to save.
+ */
+export function reconcile(input: ReconcileInput): { positions: Map<string, Point>; memory: Map<string, Point>; changed: boolean } {
+  const { before, after, positions, pending, sizes } = input;
+  const keys = nodeKeys(after);
+  const present = new Set(keys);
+  const next = new Map<string, Point>();
+  for (const key of keys) {
+    const at = positions.get(key);
+    if (at) next.set(key, at);
+  }
+  const memory = new Map(input.memory);
+  const leaving = [...positions.keys()].filter(key => !present.has(key));
+  for (const key of leaving) memory.set(key, positions.get(key)!);
+  if (before) {
+    for (const key of leaving) {
+      const name = key.slice(key.indexOf(':') + 1);
+      const renamed = key.startsWith('rule:') ? renamedRule(before, after, name) : renamedFact(before, after, name);
+      const to = renamed && (key.startsWith('rule:') ? ruleKey(renamed) : factKey(renamed));
+      if (to && to !== key && present.has(to) && !next.has(to)) next.set(to, positions.get(key)!);
+    }
+  }
+  const arriving: string[] = [];
+  for (const key of keys) {
+    if (next.has(key)) continue;
+    const at = pending.get(key) ?? memory.get(key);
+    if (at) next.set(key, at);
+    else arriving.push(key);
+  }
+  placeAll(after, arriving, next, sizes);
+  for (const key of next.keys()) memory.delete(key);
+  const changed = leaving.length > 0 || keys.some(key => !positions.has(key));
+  return { positions: next, memory, changed };
+}
+
+/**
+ * The wire between two node rects: a horizontal cubic Bézier from the middle
+ * of the source's right edge to just before the middle of the target's left
+ * edge, where `arrowPath` draws the head. Wires that run backwards bend wider
+ * so they do not cut through the nodes they join.
+ */
+export function wirePath(from: Rect, to: Rect): string {
+  const start = { x: from.x + from.width, y: from.y + from.height / 2 };
+  return curve(start, { x: to.x - arrow.length, y: to.y + to.height / 2 });
+}
+
+/**
+ * A horizontal curve from a node's out port to `end`: a target's in port, or
+ * the pointer while a wire is pulled. A curve that runs backwards (right to
+ * left) loops below both ends, so it does not run along the row behind the
+ * nodes between them.
+ */
+export function curve(start: Point, end: Point): string {
+  const r = (value: number) => Math.round(value * 10) / 10;
+  const dx = end.x - start.x;
+  if (dx >= 0) {
+    const bend = Math.max(24, Math.min(160, dx / 2));
+    return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(end.x - bend)},${r(end.y)} ${r(end.x)},${r(end.y)}`;
+  }
+  const bend = 64;
+  const below = Math.max(start.y, end.y) + 56;
+  return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(start.x + bend)},${r(below)} ${r(start.x)},${r(below)}`
+    + ` L${r(end.x)},${r(below)} C${r(end.x - bend)},${r(below)} ${r(end.x - bend)},${r(end.y)} ${r(end.x)},${r(end.y)}`;
+}
+
+/** The arrowhead: its length along the wire and its half-width. */
+export const arrow = { length: 6, half: 3.5 };
+
+/** The arrowhead of a wire into `to`, its tip on the target's left edge. */
+export function arrowPath(to: Rect): string {
+  const tip = { x: to.x, y: to.y + to.height / 2 };
+  return `M${tip.x - arrow.length},${tip.y - arrow.half} L${tip.x},${tip.y} L${tip.x - arrow.length},${tip.y + arrow.half} Z`;
 }

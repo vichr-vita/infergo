@@ -1,9 +1,9 @@
 // Pan and zoom for the canvas. The viewer's navigation.ts scrolls an SVG whose
-// viewBox is fixed when it attaches; the editor's graph changes size on every
-// edit and must keep a node in place on screen, which scroll clamping at the
-// edges cannot do. So the editor keeps the same gestures (drag to pan, wheel
-// to scroll, Ctrl+wheel and pinch to zoom at the pointer, Safari gesture
-// events, +/-/0/1) on a plain transform: screen = graph × k + (x, y).
+// viewBox is fixed when it attaches; the editor's canvas grows as nodes move
+// and must keep a node in place on screen, which scroll clamping at the edges
+// cannot do. So the editor keeps the same gestures (drag empty canvas to pan,
+// wheel to scroll, Ctrl+wheel and pinch to zoom at the pointer, Safari gesture
+// events) on a plain transform: screen = canvas × k + (x, y).
 //
 // The pure functions below decide how far the view moves; View applies them.
 // The only animation frames are a reveal (once, 150 ms) and the edge pan
@@ -15,28 +15,47 @@ type Size = { width: number; height: number };
 
 export type Transform = { x: number; y: number; k: number };
 
-/** The zoom that fits `bounds` in a viewport, never above Actual size. */
-export function fitZoom(bounds: Rect, width: number, height: number, margin = 16): number {
+/** Space the floating controls take at each side of the canvas, in screen pixels. Fit keeps the graph clear of it. */
+export type Insets = { top: number; right: number; bottom: number; left: number };
+
+export const noInsets: Insets = { top: 16, right: 16, bottom: 16, left: 16 };
+
+/** The zoom that fits `bounds` in a viewport inside `insets`, never above Actual size. */
+export function fitZoom(bounds: Rect, width: number, height: number, insets: Insets = noInsets): number {
   if (!width || !height) return 1;
-  return Math.min(1, (width - 2 * margin) / bounds.width, (height - 2 * margin) / bounds.height);
+  const room = { width: width - insets.left - insets.right, height: height - insets.top - insets.bottom };
+  return Math.max(0.05, Math.min(1, room.width / Math.max(1, bounds.width), room.height / Math.max(1, bounds.height)));
 }
 
-/** The transform Fit map shows: the whole graph, centred. */
-export function fitTransform(bounds: Rect, width: number, height: number): Transform {
-  const k = fitZoom(bounds, width, height);
-  return { x: (width - bounds.width * k) / 2 - bounds.x * k, y: (height - bounds.height * k) / 2 - bounds.y * k, k };
+/** The transform Fit shows: the whole graph, centred in the room the insets leave. */
+export function fitTransform(bounds: Rect, width: number, height: number, insets: Insets = noInsets): Transform {
+  const k = fitZoom(bounds, width, height, insets);
+  const roomWidth = width - insets.left - insets.right, roomHeight = height - insets.top - insets.bottom;
+  return {
+    x: insets.left + (roomWidth - bounds.width * k) / 2 - bounds.x * k,
+    y: insets.top + (roomHeight - bounds.height * k) / 2 - bounds.y * k,
+    k,
+  };
 }
 
-/** Font size of a node's fact rows, in graph units. graph.css draws them at this size. */
-export const rowTextSize = 12;
-/** Screen size below which row text stops being readable. */
-export const minReadableText = 9;
-/** Below this zoom a node draws only its name, at a readable size: 0.75 for 12 px rows. */
-export const compactZoom = minReadableText / rowTextSize;
+/** Node names are 12 px; below this zoom they fall under 9 px on screen and stop being readable. */
+export const readableZoom = 0.75;
 
-/** Whether nodes draw in their compact form at zoom `k`. */
-export function isCompact(k: number): boolean {
-  return k < compactZoom - 1e-6;
+/**
+ * The first view of a graph: Fit when the whole graph fits at a readable zoom.
+ * Otherwise the readable zoom with the graph's left edge (where inputs start)
+ * at the left inset, centred vertically when it fits and showing its top
+ * otherwise.
+ */
+export function firstView(bounds: Rect, width: number, height: number, insets: Insets = noInsets): Transform {
+  const fit = fitTransform(bounds, width, height, insets);
+  if (fit.k >= readableZoom - 1e-6) return fit;
+  const k = readableZoom;
+  const roomHeight = height - insets.top - insets.bottom;
+  const y = bounds.height * k <= roomHeight
+    ? insets.top + (roomHeight - bounds.height * k) / 2 - bounds.y * k
+    : insets.top - bounds.y * k;
+  return { x: insets.left - bounds.x * k, y, k };
 }
 
 /**
@@ -110,23 +129,6 @@ export function edgePan(pointer: Point, size: Size, bounds: Rect, seconds: numbe
   return { dx, dy };
 }
 
-/**
- * The first view of a graph: the largest zoom at which `focus` and every rect
- * in `around` (its producers and readers) fit when `focus` is centred,
- * never above Actual size and never below `floor`.
- */
-export function openingView(focus: Rect, around: readonly Rect[], size: Size, floor = compactZoom, margin = 24): Transform {
-  const cx = focus.x + focus.width / 2, cy = focus.y + focus.height / 2;
-  let reachX = focus.width / 2, reachY = focus.height / 2;
-  for (const rect of around) {
-    reachX = Math.max(reachX, Math.abs(rect.x - cx), Math.abs(rect.x + rect.width - cx));
-    reachY = Math.max(reachY, Math.abs(rect.y - cy), Math.abs(rect.y + rect.height - cy));
-  }
-  const fits = Math.min((size.width / 2 - margin) / reachX, (size.height / 2 - margin) / reachY);
-  const k = Math.max(floor, Math.min(1, fits));
-  return { x: size.width / 2 - cx * k, y: size.height / 2 - cy * k, k };
-}
-
 const near = (a: Transform, b: Transform) => Math.abs(a.k - b.k) < 1e-3 && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -136,8 +138,9 @@ export class View {
   #apply: (transform: Transform) => void;
   #onPressed: (fitted: boolean, actual: boolean) => void;
   #bounds: Rect = { x: 0, y: 0, width: 1, height: 1 };
+  #insets: Insets = noInsets;
   #transform: Transform = { x: 0, y: 0, k: 1 };
-  /** True after Fit map until the next other move, so a resize or a new graph fits again. */
+  /** True while the view shows exactly Fit, for the Fit button's pressed state. */
   #fitted = false;
   #pointers = new Map<number, Point>();
   #pan?: { start: Point; last: Point; moved: boolean; pinch?: { distance: number; midpoint: Point } };
@@ -162,11 +165,17 @@ export class View {
   get fitted(): boolean { return this.#fitted; }
   get size(): Size { return { width: this.viewport.clientWidth, height: this.viewport.clientHeight }; }
 
-  /** Graph bounds, for Fit map and the zoom floor. */
+  get bounds(): Rect { return this.#bounds; }
+
+  /** Graph bounds, for Fit, the zoom floor, and edge panning. Never moves the view: nodes moving must not refit it. */
   setBounds(bounds: Rect) {
     this.#bounds = bounds;
-    if (this.#fitted) this.fit();
-    else this.#report();
+    this.#report();
+  }
+
+  /** Room the floating controls take, which Fit keeps clear. */
+  setInsets(insets: Insets) {
+    this.#insets = insets;
   }
 
   /** Moves the view at once. Any move stops a reveal that is still gliding. */
@@ -184,21 +193,21 @@ export class View {
 
   #report() {
     const { width, height } = this.size;
-    const fit = width && height ? fitTransform(this.#bounds, width, height) : undefined;
+    const fit = width && height ? fitTransform(this.#bounds, width, height, this.#insets) : undefined;
     this.#onPressed(!!fit && near(this.#transform, fit), Math.abs(this.#transform.k - 1) < 1e-3);
   }
 
   /** Glides to `transform` over 150 ms, or jumps there when the user prefers reduced motion. */
-  glideTo(transform: Transform) {
+  glideTo(transform: Transform, fitted = false) {
     this.#stopGlide();
     const from = this.#transform;
-    if (reducedMotion() || typeof requestAnimationFrame !== 'function') { this.#show(transform, false); return; }
+    if (reducedMotion() || typeof requestAnimationFrame !== 'function') { this.#show(transform, fitted); return; }
     let start: number | undefined;
     const step = (now: number) => {
       start ??= now;
       const t = Math.min(1, (now - start) / 150);
       const ease = 1 - (1 - t) ** 3;
-      this.#show({ x: from.x + (transform.x - from.x) * ease, y: from.y + (transform.y - from.y) * ease, k: from.k + (transform.k - from.k) * ease }, false);
+      this.#show({ x: from.x + (transform.x - from.x) * ease, y: from.y + (transform.y - from.y) * ease, k: from.k + (transform.k - from.k) * ease }, fitted);
       this.#glide = t < 1 ? requestAnimationFrame(step) : undefined;
     };
     this.#glide = requestAnimationFrame(step);
@@ -229,12 +238,12 @@ export class View {
   }
 
   #minZoom() {
-    return Math.min(0.1, fitZoom(this.#bounds, this.viewport.clientWidth, this.viewport.clientHeight));
+    return Math.min(0.2, fitZoom(this.#bounds, this.viewport.clientWidth, this.viewport.clientHeight, this.#insets));
   }
 
   /** Zooms to `k`, keeping the graph point under `anchor` (client coordinates) where it is. */
   zoomTo(k: number, anchor: Point = this.#centre()) {
-    const next = Math.max(this.#minZoom(), Math.min(4, k));
+    const next = Math.max(this.#minZoom(), Math.min(2, k));
     const at = this.local(anchor);
     const { x, y, k: current } = this.#transform;
     const graph = { x: (at.x - x) / current, y: (at.y - y) / current };
@@ -243,20 +252,23 @@ export class View {
 
   zoomBy(factor: number, anchor?: Point) { this.zoomTo(this.#transform.k * factor, anchor); }
 
-  fit() {
+  /** Fits the whole graph. `glide` moves there over 150 ms, as after Organize. */
+  fit(glide = false) {
     const { width, height } = this.size;
     if (!width || !height) return;
-    this.set(fitTransform(this.#bounds, width, height), true);
+    const target = fitTransform(this.#bounds, width, height, this.#insets);
+    if (glide) this.glideTo(target, true);
+    else this.set(target, true);
   }
 
-  /** Actual size, centred on `rect` when given. */
-  actual(rect?: Rect) {
-    if (rect) this.set({ ...this.#centred(rect, 1), k: 1 });
-    else this.zoomTo(1);
-  }
-
-  #centred(rect: Rect, k: number): Point {
-    return { x: this.viewport.clientWidth / 2 - (rect.x + rect.width / 2) * k, y: this.viewport.clientHeight / 2 - (rect.y + rect.height / 2) * k };
+  /** The first view, also shown after Organize: see firstView. `glide` moves there over 150 ms. */
+  open(glide = false) {
+    const { width, height } = this.size;
+    if (!width || !height) return;
+    const target = firstView(this.#bounds, width, height, this.#insets);
+    const fitted = near(target, fitTransform(this.#bounds, width, height, this.#insets));
+    if (glide) this.glideTo(target, fitted);
+    else this.set(target, fitted);
   }
 
   /** Brings `rect` fully into view by the smallest pan, gliding there; does nothing when it is already in view. */
@@ -278,10 +290,11 @@ export class View {
    * aim at whatever is now under the still pointer, and slows down while
    * `overTarget` says that is a rule that takes the fact. The loop stops by
    * itself when the drag ends, the pointer leaves the edge band, or the
-   * graph's edge is in view, so no frames run at rest.
+   * graph's edge is in view, so no frames run at rest. `bounded` false pans
+   * past the graph's edge, for a node being moved out of it.
    */
-  edgePan(pointer: () => Point | undefined, moved: () => void, from: Point, overTarget: () => boolean = () => false) {
-    if (this.#edge || typeof requestAnimationFrame !== 'function' || !this.#edgeStep(from, 1 / 60, true)) return;
+  edgePan(pointer: () => Point | undefined, moved: () => void, from: Point, overTarget: () => boolean = () => false, bounded = true) {
+    if (this.#edge || typeof requestAnimationFrame !== 'function' || !this.#edgeStep(from, 1 / 60, true, bounded)) return;
     const edge: { frame: number; last?: number } = { frame: 0 };
     const step = (now: number) => {
       const client = pointer();
@@ -289,7 +302,7 @@ export class View {
       const elapsed = edge.last === undefined ? 1 / 60 : Math.min(0.05, (now - edge.last) / 1000);
       const seconds = elapsed * (overTarget() ? edgePanning.overTarget : 1);
       edge.last = now;
-      if (!this.#edgeStep(client, seconds, false)) { this.#edge = undefined; return; }
+      if (!this.#edgeStep(client, seconds, false, bounded)) { this.#edge = undefined; return; }
       moved();
       edge.frame = requestAnimationFrame(step);
     };
@@ -298,12 +311,13 @@ export class View {
   }
 
   /** One frame of edge panning for a pointer at `client`. Returns false when there is nothing to pan. */
-  #edgeStep(client: Point, seconds: number, dryRun: boolean): boolean {
+  #edgeStep(client: Point, seconds: number, dryRun: boolean, bounded: boolean): boolean {
     const size = this.size;
     if (!size.width || !size.height) return false;
     const { x, y, k } = this.#transform;
     const b = this.#bounds;
-    const bounds = { x: b.x * k + x, y: b.y * k + y, width: b.width * k, height: b.height * k };
+    // Unbounded: a graph far larger than any screen, so only the pointer decides.
+    const bounds = bounded ? { x: b.x * k + x, y: b.y * k + y, width: b.width * k, height: b.height * k } : { x: -1e7, y: -1e7, width: 2e7, height: 2e7 };
     const { dx, dy } = edgePan(this.local(client), size, bounds, seconds);
     if (!dx && !dy) return false;
     if (!dryRun) this.panBy(dx, dy);
@@ -317,7 +331,9 @@ export class View {
     viewport.addEventListener('scroll', () => {
       if (viewport.scrollLeft || viewport.scrollTop) { viewport.scrollLeft = 0; viewport.scrollTop = 0; }
     });
-    new ResizeObserver(() => { if (this.#fitted) this.fit(); else this.#report(); }).observe(viewport);
+    // A resize (the inspector opening, the window changing) leaves the view
+    // where it is, so a click that opens the inspector never moves the node.
+    new ResizeObserver(() => this.#report()).observe(viewport);
 
     viewport.addEventListener('wheel', event => {
       event.preventDefault();
@@ -346,8 +362,8 @@ export class View {
 
     viewport.addEventListener('pointerdown', event => {
       if (event.pointerType === 'mouse' && (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)) return;
-      // Fact sources drag facts, and controls in the overlays keep their own presses.
-      if (event.target instanceof Element && event.target.closest('[data-fact-source], button, input, select, textarea, label, .graph-form')) return;
+      // Nodes move or pull wires, and controls in the overlays keep their own presses.
+      if (event.target instanceof Element && event.target.closest('[data-node], [data-no-pan], button, input, select, textarea, label, form')) return;
       const point = { x: event.clientX, y: event.clientY };
       this.#pointers.set(event.pointerId, point);
       if (this.#pointers.size === 1) this.#pan = { start: point, last: point, moved: false };

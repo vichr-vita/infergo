@@ -42,3 +42,21 @@ test('a renamed rule stays selected through rename, undo, and redo', async () =>
   assert.equal(store.state.selection.rule, 'LimitedBonus');
   store.dispose();
 });
+
+test('select replaces the selection, a renamed fact stays selected, and a removed edge is let go', async () => {
+  const connected = await Store.connect(mockApi({ latency: { request: 0, check: 0, values: 0 } }));
+  assert.ok(connected.kind === 'ok');
+  const store = connected.value;
+  await until(store, state => state.connection === 'open');
+  store.select({ rule: 'CappedBonus' });
+  store.select({ fact: 'cappedBonusCents' });
+  assert.deepEqual(store.state.selection, { fact: 'cappedBonusCents' });
+  await store.apply({ op: 'rename_fact', fact: 'cappedBonusCents', to: 'limitedBonusCents' });
+  await until(store, state => state.graph.facts.has('limitedBonusCents'));
+  assert.deepEqual(store.state.selection, { fact: 'limitedBonusCents' });
+  store.select({ edge: { kind: 'read', rule: 'FinalBonus', fact: 'limitedBonusCents' } });
+  await store.apply({ op: 'remove_read', rule: 'FinalBonus', fact: 'limitedBonusCents' });
+  await until(store, state => !state.graph.readers.get('limitedBonusCents')?.includes('FinalBonus'));
+  assert.deepEqual(store.state.selection, {});
+  store.dispose();
+});

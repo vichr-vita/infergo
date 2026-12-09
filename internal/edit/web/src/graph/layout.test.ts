@@ -1,128 +1,127 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deriveGraph, wireKey } from '../derive';
+import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
-import type { Check, Model } from '../protocol';
-import { anchorShift, box, buildLayoutInput, buildNode, compactLines, gatherFindings, noFindings, place, shifted, type Measure } from './layout';
+import type { Model } from '../protocol';
+import { besideNeighbours, metrics, nodeSize, organize, overlaps, reconcile, rectAt, type Measure, type Point, type Size } from './layout';
 
 // Seven units per character stands in for canvas measurement.
 const measure: Measure = text => Array.from(text).length * 7;
 const graph = deriveGraph(fixtures.model);
 
-test('builds one node per rule and one label per wire', () => {
-  const input = buildLayoutInput(graph, noFindings, measure);
-  assert.equal(input.nodes.length, 26);
-  assert.equal(input.labels.length, graph.wires.length);
-  assert.deepEqual(input.labels.map(label => label.key), graph.wires.map(wireKey));
+function sizesOf(of: Graph): Map<string, Size> {
+  const sizes = new Map<string, Size>();
+  for (const id of of.rules.keys()) sizes.set(ruleKey(id), nodeSize({ kind: 'rule', name: id, problems: 0 }, measure));
+  for (const info of of.facts.values()) sizes.set(factKey(info.name), nodeSize({ kind: 'fact', name: info.name, type: info.type, problems: 0 }, measure));
+  return sizes;
+}
+const sizes = sizesOf(graph);
+
+function assertNoOverlap(positions: ReadonlyMap<string, Point>, sizeOf: ReadonlyMap<string, Size>) {
+  const rects = [...positions].map(([key, at]) => [key, rectAt(at, sizeOf.get(key)!)] as const);
+  for (const [index, [a, first]] of rects.entries()) {
+    for (const [b, second] of rects.slice(index + 1)) assert.ok(!overlaps(first, second), `${a} overlaps ${b}`);
+  }
+}
+
+test('node size is fixed in height and fits the name within the width bounds', () => {
+  assert.deepEqual(nodeSize({ kind: 'rule', name: 'Cap', problems: 0 }, measure), { width: 160, height: 36 });
+  const long = nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 0 }, measure);
+  assert.equal(long.width, metrics.rule.lead + 24 * 7 + metrics.rule.trail);
+  // A badge widens the node; a very long name stops at the maximum.
+  assert.ok(nodeSize({ kind: 'rule', name: 'EligibleBonusAfterReview', problems: 3 }, measure).width > long.width);
+  assert.equal(nodeSize({ kind: 'rule', name: 'X'.repeat(80), problems: 0 }, measure).width, 280);
+  assert.deepEqual(nodeSize({ kind: 'fact', name: 'on', type: 'bool', problems: 0 }, measure), { width: 96, height: 26 });
+  assert.equal(nodeSize({ kind: 'fact', name: 'salaryCents', type: 'uint64', problems: 0 }, measure).width,
+    metrics.fact.lead + 11 * 7 + metrics.fact.gap + 6 * 7 + metrics.fact.trail);
 });
 
-test('a node lists reads, name, requirement, and produces, top to bottom', () => {
-  const node = buildNode(graph.rules.get('CappedBonus')!, graph, noFindings, measure);
-  assert.deepEqual(node.reads.map(row => [row.fact, row.origin]), [['eligibleBonusCents', 'rule'], ['employeeBudgetCents', 'input']]);
-  assert.deepEqual(node.produces.map(row => row.fact), ['cappedBonusCents']);
-  assert.ok(node.reads[1]!.top < node.name.top);
-  assert.ok(node.name.top < node.requirement.top);
-  assert.ok(node.requirement.top < node.produces[0]!.top);
-  assert.match(node.label, /^CappedBonus\. Reads eligibleBonusCents uint64; employeeBudgetCents uint64, an input\. Produces cappedBonusCents uint64\. No problems\.$/);
-  // Every line is accounted for in the height.
-  const requirementLines = node.requirement.lines.length;
-  assert.equal(node.height, 12 + 2 * box.row + 8 + 22 + requirementLines * box.proseLine + 8 + box.row + 6);
+test('organize lays the bonus ruleset out left to right with no overlaps', () => {
+  const positions = organize(graph, sizes);
+  assert.equal(positions.size, nodeKeys(graph).length);
+  assert.equal(positions.size, 66);
+  assertNoOverlap(positions, sizes);
+  // Every wire runs left to right: a producer ends before its fact starts, a fact before its reader.
+  for (const edge of graph.edges) {
+    const [from, to] = edge.kind === 'produce' ? [ruleKey(edge.rule), factKey(edge.fact)] : [factKey(edge.fact), ruleKey(edge.rule)];
+    assert.ok(positions.get(from)!.x + sizes.get(from)!.width < positions.get(to)!.x, `${from} left of ${to}`);
+  }
+  // Whole units, with the drawing's top-left corner at the origin.
+  assert.ok([...positions.values()].every(at => Number.isInteger(at.x) && Number.isInteger(at.y)));
+  assert.equal(Math.min(...[...positions.values()].map(at => at.x)), 0);
+  assert.equal(Math.min(...[...positions.values()].map(at => at.y)), 0);
 });
 
-test('a long name keeps its line and moves the type below it', () => {
-  const rule = { ...graph.rules.get('CappedBonus')!, reads: [{ name: 'aVeryLongFactNameThatFillsTheRow', type: 'map[string]uint64' }] };
-  const node = buildNode(rule, graph, noFindings, measure);
-  assert.equal(node.reads[0]!.typeBelow, true);
-  assert.deepEqual(node.reads[0]!.lines, ['aVeryLongFactNameThatFillsTheRow']);
-  assert.equal(node.reads[0]!.height, 2 * box.row);
-});
-
-test('the aimed read adds a pending row without changing the layout input', () => {
-  const rule = graph.rules.get('ReviewRequired')!;
-  const plain = buildNode(rule, graph, noFindings, measure);
-  const aimed = buildNode(rule, graph, noFindings, measure, undefined, { pending: { name: 'financeRequired', type: 'bool' } });
-  assert.equal(aimed.reads.length, plain.reads.length + 1);
-  assert.deepEqual(aimed.reads.at(-1)!.lines, ['+ financeRequired']);
-  assert.equal(aimed.reads.at(-1)!.pending, true);
-  assert.equal(aimed.height, plain.height + box.row);
-  const first = buildLayoutInput(graph, noFindings, measure);
-  const second = buildLayoutInput(graph, noFindings, measure);
-  assert.equal(first.signature, second.signature);
-});
-
-test('diagnostics land on rows, wires, and nodes, and change the layout input', () => {
-  const check: Check = {
-    revision: 1, ok: false, pruned: ['RetentionAward'], evaluator: 'kept',
-    diagnostics: [
-      { severity: 'error', kind: 'type_mismatch', message: 'm', rule: 'FinanceRequired', fact: 'cappedBonusCents', related: ['CappedBonus'], fixes: [{ label: 'Use uint64 in FinanceRequired', op: { op: 'set_type', rule: 'FinanceRequired', fact: 'cappedBonusCents', type: 'uint64' } }] },
-      { severity: 'error', kind: 'cycle', message: 'm', rule: 'CappedBonus', fact: 'financeRequired', related: ['CappedBonus', 'FinanceRequired'], fixes: [{ label: 'Remove cappedBonusCents from FinanceRequired', op: { op: 'remove_read', rule: 'FinanceRequired', fact: 'cappedBonusCents' } }] },
-    ],
-  };
+// The bonus model with one more rule, RetentionBonus, that reads cappedBonusCents and produces retentionCents.
+function withNewRule(): Model {
   const model: Model = structuredClone(fixtures.model);
-  model.rules.find(rule => rule.id === 'FinanceRequired')!.reads[0]!.type = 'uint32';
-  const mismatched = deriveGraph(model);
-  const findings = gatherFindings(mismatched, check.diagnostics, check.pruned);
-  const reader = buildNode(mismatched.rules.get('FinanceRequired')!, mismatched, findings, measure);
-  assert.equal(reader.reads[0]!.typeText, 'uint32 ≠ uint64');
-  assert.equal(reader.reads[0]!.error, true);
-  assert.deepEqual(reader.notes.map(note => note.lines.join(' ')), ['cappedBonusCents is uint64 from CappedBonus and uint32 here.']);
-  assert.deepEqual(reader.notes[0]!.fixes.map(fix => fix.fix.label), ['Use uint64 in FinanceRequired']);
-  assert.equal(reader.problems?.text, '2 errors'); // its mismatch, and its place on the cycle
-  // The cycle's wire carries its own Remove this wire link; the node does not repeat it.
-  const key = 'CappedBonus>cappedBonusCents>FinanceRequired';
-  assert.ok(findings.cycleWires.has(key));
-  const cycleNode = buildNode(mismatched.rules.get('CappedBonus')!, mismatched, findings, measure);
-  assert.deepEqual(cycleNode.notes.flatMap(note => note.fixes), []);
-  assert.equal(findings.pruned.has('RetentionAward'), true);
-  const pruned = buildNode(mismatched.rules.get('RetentionAward')!, mismatched, findings, measure);
-  assert.deepEqual(pruned.notes.map(note => note.lines.join(' ')), ['Not needed by any output.']);
-  assert.notEqual(buildLayoutInput(mismatched, findings, measure).signature, buildLayoutInput(mismatched, noFindings, measure).signature);
+  model.rules.push({
+    id: 'RetentionBonus', file: 'bonus.go', line: 900, requirement: '', source: '', sourceHash: '', usesContext: false, returnsError: false, stub: true,
+    reads: [{ name: 'cappedBonusCents', type: 'uint64' }], produces: [{ name: 'retentionCents', type: 'uint64' }],
+  });
+  return model;
+}
+
+test('a model change keeps every position and places new nodes beside their neighbours, clear of others', () => {
+  const positions = organize(graph, sizes);
+  const after = deriveGraph(withNewRule());
+  const afterSizes = sizesOf(after);
+  const result = reconcile({ before: graph, after, positions, memory: new Map(), pending: new Map(), sizes: afterSizes });
+  assert.ok(result.changed);
+  for (const [key, at] of positions) assert.deepEqual(result.positions.get(key), at, `${key} stays`);
+  const fact = result.positions.get('fact:cappedBonusCents')!;
+  const rule = result.positions.get('rule:RetentionBonus')!;
+  const made = result.positions.get('fact:retentionCents')!;
+  // The rule goes right of the fact it reads, its result right of the rule.
+  assert.ok(rule.x >= fact.x + afterSizes.get('fact:cappedBonusCents')!.width);
+  assert.ok(made.x >= rule.x + afterSizes.get('rule:RetentionBonus')!.width);
+  assertNoOverlap(result.positions, afterSizes);
 });
 
-test('a read with no producer is marked missing', () => {
+test('an input is placed left of the rule that reads it', () => {
   const model: Model = structuredClone(fixtures.model);
-  model.rules.find(rule => rule.id === 'EligibleBonus')!.reads[0]!.name = 'bonusEligble';
-  const broken = deriveGraph(model);
-  const node = buildNode(broken.rules.get('EligibleBonus')!, broken, noFindings, measure);
-  assert.equal(node.reads[0]!.origin, 'missing');
+  model.inputs.fields.push({ field: 'Region', fact: 'region', type: 'string', line: 1 });
+  model.rules[0]!.reads.push({ name: 'region', type: 'string' });
+  const g = deriveGraph(model);
+  const s = sizesOf(g);
+  const placed = new Map([[ruleKey(model.rules[0]!.id), { x: 400, y: 100 }]]);
+  const at = besideNeighbours(g, 'fact:region', s.get('fact:region')!, placed, s)!;
+  assert.ok(at.x + s.get('fact:region')!.width <= 400);
 });
 
-test('dagre places every rule, even on a cycle', () => {
-  const model: Model = structuredClone(fixtures.model);
-  model.rules.find(rule => rule.id === 'CappedBonus')!.reads.push({ name: 'approvalsSatisfied', type: 'bool' });
-  const cyclic = deriveGraph(model);
-  const placement = place(buildLayoutInput(cyclic, noFindings, measure));
-  assert.equal(placement.nodes.size, 26);
-  for (const rect of placement.nodes.values()) assert.ok(Number.isFinite(rect.x) && Number.isFinite(rect.y));
-  assert.ok(placement.wires.get('ApprovalsSatisfied>approvalsSatisfied>CappedBonus')!.length >= 2);
-  // Top to bottom: a producer sits above its reader outside the cycle.
-  assert.ok(placement.nodes.get('FinalBonus')!.y < placement.nodes.get('PaymentReady')!.y);
+test('a rename keeps the position, a pending position wins, and undoing a delete restores the old spot', () => {
+  const positions = organize(graph, sizes);
+  // Rule rename: same file and line, new id.
+  const renamedRuleModel: Model = structuredClone(fixtures.model);
+  renamedRuleModel.rules.find(rule => rule.id === 'CappedBonus')!.id = 'LimitedBonus';
+  const afterRule = deriveGraph(renamedRuleModel);
+  const ruleResult = reconcile({ before: graph, after: afterRule, positions, memory: new Map(), pending: new Map(), sizes: sizesOf(afterRule) });
+  assert.deepEqual(ruleResult.positions.get('rule:LimitedBonus'), positions.get('rule:CappedBonus'));
+  // Fact rename: one fact leaves, one arrives.
+  const renamedFactModel: Model = JSON.parse(JSON.stringify(fixtures.model).replaceAll('"cappedBonusCents"', '"limitedBonusCents"'));
+  const afterFact = deriveGraph(renamedFactModel);
+  const factResult = reconcile({ before: graph, after: afterFact, positions, memory: new Map(), pending: new Map(), sizes: sizesOf(afterFact) });
+  assert.deepEqual(factResult.positions.get('fact:limitedBonusCents'), positions.get('fact:cappedBonusCents'));
+  assert.ok(!factResult.positions.has('fact:cappedBonusCents'));
+
+  // A node created from the toolbar goes exactly where it was dropped.
+  const added = deriveGraph(withNewRule());
+  const dropped = { x: 1234, y: 567 };
+  const created = reconcile({ before: graph, after: added, positions, memory: new Map(), pending: new Map([['rule:RetentionBonus', dropped]]), sizes: sizesOf(added) });
+  assert.deepEqual(created.positions.get('rule:RetentionBonus'), dropped);
+
+  // Delete it, then undo: it comes back to the same spot from memory.
+  const deleted = reconcile({ before: added, after: graph, positions: created.positions, memory: created.memory, pending: new Map(), sizes });
+  assert.ok(!deleted.positions.has('rule:RetentionBonus'));
+  const restored = reconcile({ before: graph, after: added, positions: deleted.positions, memory: deleted.memory, pending: new Map(), sizes: sizesOf(added) });
+  assert.deepEqual(restored.positions.get('rule:RetentionBonus'), dropped);
+  assert.deepEqual(restored.positions.get('fact:retentionCents'), created.positions.get('fact:retentionCents'));
 });
 
-test('the anchor rule keeps its corner after a new layout', () => {
-  const before = place(buildLayoutInput(graph, noFindings, measure));
-  const model: Model = structuredClone(fixtures.model);
-  model.rules.push({ ...structuredClone(model.rules.find(rule => rule.id === 'FinanceRequired')!), id: 'Extra', produces: [{ name: 'extra', type: 'bool' }] });
-  const next = place(buildLayoutInput(deriveGraph(model), noFindings, measure));
-  const { dx, dy } = anchorShift(before, next, ['FinalBonus']);
-  const moved = shifted(next, dx, dy);
-  assert.deepEqual([moved.nodes.get('FinalBonus')!.x, moved.nodes.get('FinalBonus')!.y], [before.nodes.get('FinalBonus')!.x, before.nodes.get('FinalBonus')!.y]);
-  // With no anchor in both, the origin stays where the earlier shifts left it.
-  const again = anchorShift(moved, next, ['Missing']);
-  assert.deepEqual(again, { dx: moved.bounds.x - next.bounds.x, dy: moved.bounds.y - next.bounds.y });
-});
-
-test('a compact name breaks between its words and ends in an ellipsis when it runs out of room', () => {
-  const six = (text: string) => Array.from(text).length * 6;
-  // Ten characters a line.
-  assert.deepEqual(compactLines('CappedBonus()', 60, 2, six), ['Capped', 'Bonus()']);
-  assert.deepEqual(compactLines('RoleRate()', 60, 1, six), ['RoleRate()']);
-  // One line: as much of the name as fits, then the ellipsis.
-  assert.deepEqual(compactLines('GoodPerformance()', 60, 1, six), ['GoodPerfo…']);
-  // A word longer than a line is cut on its own line.
-  assert.deepEqual(compactLines('ExceptionalPerformance()', 60, 2, six), ['Exception…', 'Performan…']);
-  // More words than lines: the last line takes the rest.
-  assert.deepEqual(compactLines('IsBonusEligible()', 42, 2, six), ['IsBonus', 'Eligib…']);
-  // Never fewer than one line, and never more characters than fit.
-  for (const line of compactLines('PaymentReference()', 30, 0, six)) assert.ok(six(line) <= 30);
+test('a model change that adds and removes nothing reports no change', () => {
+  const positions = organize(graph, sizes);
+  const same = deriveGraph(structuredClone(fixtures.model));
+  const result = reconcile({ before: graph, after: same, positions, memory: new Map(), pending: new Map(), sizes });
+  assert.equal(result.changed, false);
+  assert.deepEqual([...result.positions], [...positions]);
 });

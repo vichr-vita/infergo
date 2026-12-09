@@ -1,20 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { factNameProblem, ruleNameProblem } from './forms';
+import { deriveGraph } from '../derive';
+import { fixtures } from '../fixtures.check';
+import { newResultProblem, newRuleProblem, placeholderOp } from './forms';
 
-test('a rule name must be an exported Go name that is not taken', () => {
-  const taken = (name: string) => name === 'CappedBonus';
-  assert.equal(ruleNameProblem('LoyaltyTopUp', taken), undefined);
-  assert.equal(ruleNameProblem('Ünder_2', taken), undefined);
-  assert.equal(ruleNameProblem('CappedBonus', taken), 'A rule named CappedBonus already exists.');
-  assert.match(ruleNameProblem('loyalty', taken)!, /not an exported Go name/);
-  assert.match(ruleNameProblem('Loyalty-TopUp', taken)!, /not an exported Go name/);
-  assert.equal(ruleNameProblem('', taken), 'Enter a rule name.');
+const graph = deriveGraph(fixtures.model);
+
+test('a new rule needs a free exported name whose bool result nobody produces', () => {
+  assert.equal(newRuleProblem('LoyaltyTopUp', graph), undefined);
+  assert.equal(newRuleProblem('CappedBonus', graph), 'A rule named CappedBonus already exists.');
+  assert.equal(newRuleProblem('loyalty', graph), 'A rule name starts with a capital letter.');
+  // The result would be cappedBonusCents, which CappedBonus already produces.
+  assert.equal(newRuleProblem('CappedBonusCents', graph), 'CappedBonus already produces cappedBonusCents.');
+  assert.equal(newRuleProblem('SalaryCents', graph), 'salaryCents is an input.');
+  assert.equal(newRuleProblem('Flag', graph, { name: 'flag', type: 'bool' }), 'It would read and produce flag.');
 });
 
-test('a fact name must be a Go name and not a keyword', () => {
-  assert.equal(factNameProblem('loyaltyTopUpCents'), undefined);
-  assert.equal(factNameProblem('_hidden'), undefined);
-  assert.match(factNameProblem('range')!, /not a Go name/);
-  assert.match(factNameProblem('2fast')!, /not a Go name/);
+test('a new result may give a dangling read its producer, but not take an input or a produced fact', () => {
+  assert.equal(newResultProblem('loyaltyTopUpCents', graph), undefined);
+  assert.equal(newResultProblem('salaryCents', graph), 'salaryCents is an input.');
+  assert.equal(newResultProblem('cappedBonusCents', graph), 'CappedBonus already produces cappedBonusCents.');
+  assert.match(newResultProblem('range', graph)!, /keyword/);
+});
+
+test('each placeholder creates its operation and names the node it makes', () => {
+  assert.deepEqual(placeholderOp('rule', graph, 'LoyaltyTopUp', '', {}), {
+    op: { op: 'add_rule', name: 'LoyaltyTopUp', reads: [], produces: [{ name: 'loyaltyTopUp', type: 'bool' }] }, key: 'rule:LoyaltyTopUp',
+  });
+  assert.deepEqual(placeholderOp('input', graph, 'region', 'string', {}), { op: { op: 'add_input', fact: 'region', type: 'string' }, key: 'fact:region' });
+  assert.deepEqual(placeholderOp('result', graph, 'capped', 'bool', { rule: 'CappedBonus' }), {
+    op: { op: 'add_produce', rule: 'CappedBonus', fact: 'capped', type: 'bool' }, key: 'fact:capped',
+  });
 });

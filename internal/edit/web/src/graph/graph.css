@@ -1,140 +1,275 @@
-/* Graph canvas. Every selector is scoped to #graph-root. Font sizes here are
-   the ones layout.ts measures with; change both together. */
-#graph-root { display: flex; flex-direction: column; min-height: 0; }
-#graph-root .graph-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-#graph-root .graph-title { font-size: 14px; font-weight: 500; margin-right: auto; overflow-wrap: anywhere; }
-#graph-root .graph-tools { display: flex; gap: 8px; flex-wrap: wrap; }
-#graph-root .graph-tools button { font-size: 13px; }
-#graph-root .graph-zoom { min-width: var(--control-height); font-size: 16px; }
-#graph-root .graph-hint { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 12px; margin: 8px 0 10px; }
+/* The canvas. DESIGN.md, "The canvas", is the specification. Node heights,
+   paddings, and font sizes here are the ones layout.ts (metrics) and
+   index.ts (canvasMeasure) compute sizes with; change them together.
+   Flat fills that are translucent in dark mode sit on an opaque base layer
+   (`linear-gradient(<fill> 0 0), <base>`), so wires never show through a node. */
 
-/* The canvas clips what is panned out of view; it is a viewport, not a page. */
-#graph-root .graph-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px dashed var(--control); background: var(--bg); touch-action: none; cursor: default; }
-#graph-root .graph-viewport.panning { cursor: grabbing; }
-#graph-root .graph-viewport[data-drop-over] { border-color: var(--teal); }
-#graph-root .graph-viewport:focus-visible { outline-offset: -2px; }
-#graph-root .graph-svg { outline: none; position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; display: block; user-select: none; -webkit-user-select: none; }
-#graph-root .graph-scene { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; pointer-events: none; }
-#graph-root .graph-ui { position: absolute; inset: 0; pointer-events: none; }
-#graph-root .graph-message { position: absolute; left: 16px; top: 16px; right: 16px; margin: 0; font-size: 13px; }
+#graph-root { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
-/* Nodes. A node moves once, over 150 ms, when the layout changes. */
-#graph-root .graph-node { transition: transform 150ms ease-out; cursor: pointer; outline: none; }
-#graph-root .graph-node .box { fill: var(--bg); stroke: var(--edge); stroke-width: 1.4; }
-#graph-root .graph-node .ring { fill: none; stroke: none; }
-#graph-root .graph-node:focus-visible .ring { stroke: var(--fg); stroke-width: 2; }
-#graph-root .graph-node text { fill: var(--fg); font: 13px var(--sans); }
-#graph-root .graph-node .name { font: 600 14px var(--mono); }
-#graph-root .graph-node .prose { font: 13px var(--sans); }
-#graph-root .graph-node .port { font: 12px var(--mono); }
-#graph-root .graph-node .ptype { font: 11px var(--mono); fill: var(--muted); text-anchor: end; }
-#graph-root .graph-node .value { font: 16px var(--sans); }
-#graph-root .graph-node .value.bad { fill: var(--red); }
-#graph-root .graph-node .note, #graph-root .graph-node .problems { font: 12px var(--sans); }
-#graph-root .graph-node .note.error, #graph-root .graph-node .problems.error { fill: var(--red); }
-#graph-root .graph-node .note.warning, #graph-root .graph-node .problems.warning, #graph-root .graph-node .note.refused { fill: var(--amber); }
-#graph-root .graph-node .divider { stroke: var(--rule-soft); }
-#graph-root .graph-node .pin.filled { fill: var(--fg); }
-#graph-root .graph-node .pin.hollow { fill: var(--bg); stroke: var(--fg); stroke-width: 1; }
-#graph-root .graph-node .pin-plus { font: 600 13px var(--mono); fill: var(--teal); }
-#graph-root .graph-node .row-hit { fill: transparent; }
-#graph-root .graph-fact { cursor: grab; outline: none; touch-action: none; }
-#graph-root .graph-fact.pending { cursor: default; }
-#graph-root .graph-fact:focus-visible .row-hit { stroke: var(--fg); stroke-width: 1; }
-#graph-root .graph-fact.lit text, #graph-root .graph-fact.pending text { fill: var(--teal); }
-#graph-root .graph-fact.lit .pin.filled { fill: var(--teal); }
-#graph-root .graph-fact.lit .pin.hollow { stroke: var(--teal); }
-#graph-root .graph-fact.bad .port, #graph-root .graph-fact.bad .ptype { fill: var(--red); }
-#graph-root .graph-fact.bad .pin.hollow, #graph-root .graph-fact.bad .pin.filled { fill: var(--bg); stroke: var(--red); }
-#graph-root .graph-fact .stub { fill: none; stroke: var(--red); stroke-width: 2; stroke-dasharray: 5 4; }
-#graph-root .graph-fact .stub-mark { font: 14px var(--sans); fill: var(--red); }
-#graph-root .graph-fact.bad .value { fill: var(--fg); }
-
-#graph-root .graph-node.selected .box { stroke: var(--teal); stroke-width: 2.5; }
-#graph-root .graph-node.selected .value:not(.bad) { fill: var(--teal); }
-#graph-root .graph-node.error .box { stroke: var(--red); stroke-width: 2; }
-#graph-root .graph-node.valid .box { stroke: var(--teal); stroke-dasharray: 5 4; }
-#graph-root .graph-node.target .box { stroke: var(--teal); stroke-width: 2.5; stroke-dasharray: none; }
-#graph-root .graph-node.refused .box, #graph-root .graph-node.on-cycle .box { stroke: var(--amber); stroke-width: 2.5; }
-#graph-root .graph-node.on-cycle .box { stroke-width: 1.6; }
-#graph-root .graph-node.pruned { opacity: .55; }
-#graph-root .graph-node.dim, #graph-root .graph-wire.dim, #graph-root .graph-label.dim, #graph-root .graph-fixes.dim { opacity: .3; }
-
-/* Wires: dashed, labelled, with an arrowhead. The wide transparent path takes the clicks. */
-#graph-root .graph-wire .line { fill: none; stroke: var(--edge); stroke-width: 1.25; stroke-dasharray: 5 4; }
-#graph-root .graph-wire .hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
-#graph-root .graph-wire.near .line, #graph-root .graph-wire.lit .line { stroke: var(--teal); }
-#graph-root .graph-wire.selected .line { stroke: var(--teal); stroke-width: 3; }
-#graph-root .graph-wire.error .line { stroke: var(--red); stroke-width: 2; }
-#graph-root .graph-wire.cycle .line { stroke: var(--amber); stroke-width: 2.5; }
-#graph-root .graph-label { cursor: grab; outline: none; touch-action: none; }
-#graph-root .graph-label .label-box { fill: var(--bg); stroke: none; }
-#graph-root .graph-label .label-text { fill: var(--muted); font: 12px var(--mono); text-anchor: middle; }
-#graph-root .graph-label.near .label-text, #graph-root .graph-label.lit .label-text, #graph-root .graph-label.selected .label-text { fill: var(--teal); }
-#graph-root .graph-label.chosen .label-box { stroke: var(--teal); stroke-width: 1.5; }
-#graph-root .graph-label:focus-visible .label-box { stroke: var(--fg); stroke-width: 2; }
-#graph-root .graph-label.error .label-text { fill: var(--red); }
-#graph-root .graph-label.cycle .label-text { fill: var(--amber); }
-
-/* While aiming: the pending wire into the target, or the loop a drop would close. */
-#graph-root .graph-pending { pointer-events: none; }
-#graph-root .pending-wire { fill: none; stroke: var(--teal); stroke-width: 2; stroke-dasharray: 5 4; }
-#graph-root .closing-wire { fill: none; stroke: var(--amber); stroke-width: 2; stroke-dasharray: 5 4; }
-#graph-root .pending-label-box, #graph-root .closing-label-box { fill: var(--bg); }
-#graph-root .pending-label { fill: var(--teal); font: 12px var(--mono); text-anchor: middle; }
-#graph-root .closing-label { fill: var(--amber); font: 12px var(--sans); text-anchor: middle; }
-
-/* Fix links, in graph units: the scene layer scales with the map. */
-#graph-root .graph-fixes { position: absolute; left: 0; top: 0; transition: transform 150ms ease-out; }
-#graph-root .graph-fix { position: absolute; pointer-events: auto; min-height: 0; max-width: none; height: 20px; line-height: 20px; font: 12px var(--sans); white-space: nowrap; text-underline-offset: 3px; }
-#graph-root .graph-fix:focus-visible { outline-offset: 1px; }
-
-/* Inline forms: square, 1 px, black, at 1:1 whatever the zoom. */
-#graph-root .graph-form { position: absolute; left: 0; top: 0; pointer-events: auto; width: 300px; max-width: calc(100% - 16px); padding: 14px; background: var(--bg); border: 1px solid var(--teal); font-size: 13px; }
-#graph-root .graph-form label { margin: 10px 0 6px; }
-#graph-root .graph-form label:first-child { margin-top: 0; }
-#graph-root .graph-form input { font: 13px var(--mono); }
-#graph-root .graph-form p { margin: 0 0 8px; }
-#graph-root .graph-form .graph-form-read { margin: 8px 0 0; }
-#graph-root .graph-form-pair { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; }
-#graph-root .graph-form-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-#graph-root .graph-form-primary { border-color: var(--teal); color: var(--teal); }
-#graph-root .graph-form-danger { border-color: var(--red); color: var(--red); }
-#graph-root .graph-form-error { margin: 8px 0 0; }
-#graph-root .graph-form-error:empty { display: none; }
-#graph-root .graph-form-keys { margin: 8px 0 0; font-size: 12px; }
-#graph-root .graph-rename { padding: 8px; }
-#graph-root .graph-rename p { margin: 6px 0 0; }
-
-/* The New rule placeholder: where the rule will go, drawn as pending. */
-#graph-root .graph-ghost { pointer-events: none; }
-#graph-root .graph-node.placeholder .box { stroke: var(--teal); stroke-width: 1.5; stroke-dasharray: 5 4; }
-#graph-root .graph-node.placeholder text { fill: var(--teal); }
-#graph-root .graph-node.placeholder .pin.filled { fill: var(--teal); }
-#graph-root .graph-node.placeholder .pin.hollow { stroke: var(--teal); }
-
-/* Semantic zoom. Below the compact threshold a node shows its name, and its
-   problem count when there is room, at screen size (index.ts scales
-   .compact-name by 1/k). The aimed node's state sits above it (.aim-label).
-   Strokes keep their screen width, fix links hide, and only the labels marked
-   .keep stay, minus those that would cover another (.crowded) or are dimmed. */
-#graph-root .compact-name { display: none; }
-#graph-root .graph-viewport.compact .compact-name { display: inline; }
-#graph-root .graph-viewport.compact .graph-node > g:not(.compact-name) { display: none; }
-#graph-root .graph-viewport.compact .graph-scene { display: none; }
-#graph-root .graph-viewport.compact .graph-label:is(:not(.keep), .crowded, .dim) { display: none; }
-#graph-root .graph-viewport.compact :is(.box, .ring, .line, .hit, .pending-wire, .closing-wire) { vector-effect: non-scaling-stroke; }
-#graph-root .graph-node .compact-text, #graph-root .aim-text { font: 600 10px var(--mono); fill: var(--fg); }
-#graph-root .aim-box { fill: var(--bg); }
-#graph-root .aim-text.pending { fill: var(--teal); }
-#graph-root .aim-text.refused { fill: var(--amber); }
-#graph-root .graph-node .compact-text.pending { fill: var(--teal); }
-#graph-root .graph-node .compact-text.error { fill: var(--red); }
-#graph-root .graph-node .compact-text.refused, #graph-root .graph-node .compact-text.warning { fill: var(--amber); }
-#graph-root .compact-name .mark { fill: none; stroke-width: 3; }
-#graph-root .compact-name .mark.error { stroke: var(--red); }
-#graph-root .compact-name .mark.warning { stroke: var(--amber); stroke-dasharray: 4 3; }
-
-@media (prefers-reduced-motion: reduce) {
-  #graph-root .graph-node, #graph-root .graph-fixes { transition: none; }
+.graph-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--background);
+  background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.25px);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  touch-action: none;
+  outline: none;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
 }
+.graph-viewport:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.graph-viewport.panning { cursor: grabbing; }
+.graph-viewport.pulling, .graph-viewport.pulling .node { cursor: crosshair; }
+.graph-viewport.moving-node, .graph-viewport.moving-node .node { cursor: grabbing; }
+:root.graph-dragging, :root.graph-dragging .graph-viewport, :root.graph-dragging .node { cursor: grabbing; }
+
+.graph-scene { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.graph-nodes { position: absolute; left: 0; top: 0; }
+
+/* Wires: thin, secondary to the nodes. Strokes keep their screen width at any zoom. */
+.graph-wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.graph-wires .wire-line { fill: none; stroke: var(--edge); stroke-width: 1.5; vector-effect: non-scaling-stroke; transition: stroke 120ms, opacity 120ms; }
+.graph-wires .wire-arrow { fill: var(--edge); stroke: none; transition: fill 120ms, opacity 120ms; }
+.graph-wires .wire-hit { fill: none; stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
+.graph-wires .wire.near .wire-line, .graph-wires .wire.lit .wire-line { stroke: var(--primary); }
+.graph-wires .wire.near .wire-arrow, .graph-wires .wire.lit .wire-arrow { fill: var(--primary); }
+.graph-wires .wire.error .wire-line { stroke: var(--error); }
+.graph-wires .wire.error .wire-arrow { fill: var(--error); }
+.graph-wires .wire.cycle .wire-line { stroke: var(--warning); stroke-width: 2; }
+.graph-wires .wire.cycle .wire-arrow { fill: var(--warning); }
+.graph-wires .wire.selected .wire-line { stroke: var(--primary); stroke-width: 2; }
+.graph-wires .wire.selected .wire-arrow { fill: var(--primary); }
+.graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow { opacity: 0.25; }
+.graph-wires .wire-pending { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 2; vector-effect: non-scaling-stroke; }
+
+/* Nodes. */
+.node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  font: 400 var(--text-xs)/16px var(--font-mono);
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  transition: border-color 120ms, box-shadow 120ms, opacity 120ms, background-color 120ms;
+}
+.node-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.node .badge { flex: none; }
+
+.node-rule {
+  height: 36px;
+  gap: 8px;
+  padding: 0 5px 0 8px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-xs);
+}
+.node-rule .node-name { font-weight: 600; }
+.node-tile {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--muted-foreground);
+}
+.node-rule .badge { margin-left: auto; }
+.node-rule .node-edit { margin-left: auto; visibility: hidden; }
+.node-rule .badge:not([hidden]) + .node-edit { margin-left: 0; }
+.node-rule:hover .node-edit, .node-rule:focus-within .node-edit, .node-rule.selected .node-edit { visibility: visible; }
+@media (pointer: coarse) { .node-rule .node-edit { visibility: visible; } }
+
+.node-fact {
+  height: 26px;
+  gap: 6px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(var(--muted) 0 0), var(--background);
+}
+.node-icon { flex: none; display: inline-flex; color: var(--muted-foreground); }
+.node-type { flex: none; margin-left: auto; color: var(--muted-foreground); font-size: var(--text-2xs); }
+.node-fact.kind-output { border-color: var(--primary-border); background: linear-gradient(var(--primary-surface) 0 0), var(--background); }
+.node-fact.kind-output .node-icon { color: var(--primary); }
+.node-fact.no-producer { border-style: dashed; border-color: var(--error); }
+.node-fact.no-producer .node-icon { color: var(--error-foreground); }
+
+/* Ports: the out port at the right edge pulls a wire. Shown on hover, focus, and selection, always on touch. */
+.port {
+  position: absolute;
+  top: 50%;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-full);
+  background: var(--background);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms, scale 120ms, background-color 120ms, border-color 120ms;
+}
+.port-in { left: -4.5px; }
+.port-out { right: -4.5px; pointer-events: auto; cursor: crosshair; }
+.port-out::before { content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; translate: -50% -50%; }
+.node:hover .port, .node:focus-visible .port, .node.selected .port, .node.source .port-out { opacity: 1; }
+.port-out:hover, .node.source .port-out { scale: 1.5; border-color: var(--primary); background: var(--primary); }
+@media (pointer: coarse) { .port { opacity: 1; } }
+
+/* States, in increasing precedence. */
+.node:hover { border-color: var(--input); }
+.node-rule.pruned { border-style: dashed; }
+.node-rule.pruned .node-name { color: var(--muted-foreground); }
+.node.has-error { border-color: var(--error); }
+.node.lit, .node.source { border-color: var(--primary); }
+.node.valid { border-style: dashed; border-color: var(--primary); }
+.node.aimed { border-style: solid; border-color: var(--primary); background: linear-gradient(var(--primary-surface) 0 0), var(--card); }
+.node.refused { border-style: solid; border-color: var(--warning); }
+.node.dim { opacity: 0.4; }
+.node.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-ring); }
+.node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.node.moving { z-index: 1; box-shadow: var(--shadow-md); cursor: grabbing; transition: none; }
+.node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md); }
+
+/* The unscaled layer over the canvas: forms, the refused note, the toolbar ghost. */
+.graph-overlay { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.graph-overlay > * { position: absolute; left: 0; top: 0; pointer-events: auto; }
+.graph-overlay > [hidden] { display: none; }
+
+.graph-note {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  box-shadow: var(--shadow-md);
+  color: var(--warning-foreground);
+  font: 400 var(--text-xs)/16px var(--font-sans);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.graph-overlay > .graph-note { pointer-events: none; }
+
+.graph-ghost { transform-origin: 0 0; border-style: dashed; border-color: var(--primary); box-shadow: var(--shadow-md); opacity: 0.9; pointer-events: none; cursor: grabbing; }
+.graph-overlay > .graph-ghost { pointer-events: none; }
+.graph-ghost.node-rule { width: 160px; }
+.graph-ghost.outside { opacity: 0.4; }
+
+/* Placeholders: a dashed node holding its name field, and the type field for a fact. */
+.placeholder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px dashed var(--primary);
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+  color: var(--foreground);
+  font: 400 var(--text-xs)/16px var(--font-mono);
+}
+.placeholder-rule { height: 36px; min-width: 200px; padding: 0 10px 0 8px; border-radius: var(--radius); }
+.placeholder-fact { height: 26px; gap: 6px; padding: 0 4px 0 8px; border-radius: var(--radius-full); }
+.placeholder:has([aria-invalid="true"]) { border-color: var(--error); }
+.placeholder .node-icon { color: var(--primary); }
+.placeholder-field {
+  appearance: none;
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 140px;
+  height: 20px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: 400 var(--text-xs)/20px var(--font-mono);
+}
+.placeholder-rule .placeholder-field { font-weight: 600; }
+.placeholder-field::placeholder { color: var(--muted-foreground); font-weight: 400; }
+.placeholder-fact .placeholder-field { width: 120px; }
+.placeholder-fact .placeholder-type { flex: none; width: 72px; padding: 0 8px; border-left: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--text-2xs); }
+@media (pointer: coarse) { .placeholder-field { font-size: 16px; } }
+.placeholder-problem {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  box-shadow: var(--shadow-md);
+  color: var(--error-foreground);
+  font: 400 var(--text-xs)/16px var(--font-sans);
+  white-space: nowrap;
+}
+.placeholder-problem[hidden] { display: none; }
+
+.graph-confirm { display: flex; align-items: center; gap: 4px; margin: 0; padding: 4px 4px 4px 12px; font: 400 var(--text-sm)/18px var(--font-sans); white-space: nowrap; }
+.graph-confirm-question { margin-right: 8px; }
+.graph-confirm .mono { font-weight: 600; font-size: var(--text-xs); }
+
+/* Floating controls: the toolbar at the left, the zoom group at the bottom left. */
+.graph-toolbar, .graph-zoom {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+}
+.graph-toolbar { left: 12px; top: 50%; flex-direction: column; translate: 0 -50%; }
+.graph-zoom { left: 12px; bottom: 12px; }
+.graph-divider { width: 24px; height: 1px; margin: 3px 0; background: var(--border); }
+
+.palette-tile {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 48px;
+  height: 52px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: 500 var(--text-3xs)/14px var(--font-sans);
+  cursor: grab;
+  touch-action: none;
+  transition: background-color 120ms, color 120ms;
+}
+.palette-tile:hover { background: var(--accent); color: var(--foreground); }
+.palette-tile:active { scale: 0.97; }
+.palette-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.palette-preview { display: flex; align-items: center; gap: 3px; box-sizing: border-box; border: 1px solid var(--input); }
+.palette-rule { width: 32px; height: 16px; padding: 0 3px; border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow-xs); }
+.palette-rule .palette-mark { width: 8px; height: 8px; border-radius: 2px; background: var(--input); }
+.palette-input { width: 32px; height: 12px; padding: 0 4px; border-radius: var(--radius-full); background: linear-gradient(var(--muted) 0 0), var(--background); }
+.palette-input .palette-mark { width: 4px; height: 4px; border-radius: var(--radius-full); background: var(--muted-foreground); }
+.palette-line { flex: 1; height: 2px; border-radius: 1px; background: var(--muted-foreground); opacity: 0.45; }

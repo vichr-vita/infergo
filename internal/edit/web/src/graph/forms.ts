@@ -1,222 +1,241 @@
-// The canvas's inline forms: New rule, rename a rule or fact, and the one
-// question before deleting a rule. One form is open at a time, in an unscaled
-// layer over the canvas, so it stays readable at any zoom. Enter submits, Esc
-// cancels, and a refusal from the server is shown where the input is.
-import { addRuleOp, suggestedResult } from '../derive';
+// The canvas's inline forms, one open at a time in the unscaled overlay so
+// they stay readable at any zoom: the placeholder of a new rule, input, or
+// result where it was dropped, the rename field over a node, and the one
+// question before deleting a rule. Enter submits, Esc cancels, leaving the
+// form cancels it, and a problem shows beside the field. index.ts sends the
+// operation, so it can remember where the new node goes.
+import { addRuleOp, factKey, ruleKey, suggestedResult, type Graph } from '../derive';
 import { h } from '../dom';
-import type { Fact, Op } from '../protocol';
+import { icon } from '../icons';
+import type { Fact, Op, Point } from '../protocol';
 import type { Store } from '../store';
+import { submitOnEnter, uniqueId } from '../widgets/inline';
+import { factNameProblem, modelTypes, ruleNameProblem, typeProblem } from '../widgets/names';
 
-type Point = { x: number; y: number };
-/** Where a form goes, given its size once it is laid out. */
-type Placer = (size: { width: number; height: number }) => Point;
+/** What a placeholder creates: a rule, an input, or a new result of a rule. */
+export type PlaceholderKind = 'rule' | 'input' | 'result';
 
-/** What the New rule form holds so far, for the placeholder node the canvas draws. */
-export type Draft = { name: string; result: string; type: string };
+/** Sends an operation that creates the node `key` at the placeholder's spot. Resolves undefined on success, else the reason. */
+export type Create = (op: Op, key: string) => Promise<string | undefined>;
 
-const goKeywords = new Set(['break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map', 'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var']);
-
-/** Why `name` cannot name a new or renamed rule, or undefined when it can. */
-export function ruleNameProblem(name: string, taken: (name: string) => boolean): string | undefined {
-  if (!name) return 'Enter a rule name.';
-  if (!/^\p{Lu}[\p{L}\p{N}_]*$/u.test(name)) return `${name} is not an exported Go name. Start with a capital letter and use only letters, digits, and _.`;
-  if (taken(name)) return `A rule named ${name} already exists.`;
+/** Why a rule placeholder's name cannot be used, or undefined. The rule produces `suggestedResult(name)` as a bool. */
+export function newRuleProblem(name: string, graph: Graph, read?: Fact): string | undefined {
+  const problem = ruleNameProblem(name, graph);
+  if (problem) return problem;
+  const result = suggestedResult(name);
+  const fact = graph.facts.get(result);
+  if (read?.name === result) return `It would read and produce ${result}.`;
+  if (fact?.input) return `${result} is an input.`;
+  if (fact?.producers.length) return `${fact.producers[0]} already produces ${result}.`;
   return undefined;
 }
 
-/** Why `name` cannot name a fact, or undefined when it can. */
-export function factNameProblem(name: string): string | undefined {
-  if (!name) return 'Enter a fact name.';
-  if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) || goKeywords.has(name)) return `${name} is not a Go name.`;
-  return undefined;
+/** Why a fact name cannot be the new result of a rule, or undefined. A read with no producer may get one. */
+export function newResultProblem(name: string, graph: Graph): string | undefined {
+  const fact = graph.facts.get(name);
+  if (fact?.input) return `${name} is an input.`;
+  if (fact?.producers.length) return `${fact.producers[0]} already produces ${name}.`;
+  return fact ? undefined : factNameProblem(name, graph);
 }
+
+/** The operation and node key a filled placeholder creates. */
+export function placeholderOp(kind: PlaceholderKind, graph: Graph, name: string, type: string, context: { read?: Fact; rule?: string }): { op: Op; key: string } {
+  if (kind === 'rule') return { op: addRuleOp(graph, name, [{ name: suggestedResult(name), type: 'bool' }], context.read), key: ruleKey(name) };
+  if (kind === 'input') return { op: { op: 'add_input', fact: name, type }, key: factKey(name) };
+  return { op: { op: 'add_produce', rule: context.rule ?? '', fact: name, type }, key: factKey(name) };
+}
+
+type Open = { element: HTMLElement; at: Point; close(returnFocus: boolean): void };
 
 export class Forms {
   readonly layer: HTMLElement;
   #store: Store;
+  #toScreen: (point: Point) => Point;
   #returnFocus: () => void;
-  #open?: { element: HTMLElement; previewed?: Op; onClose?: () => void };
+  #open?: Open;
 
-  /** `returnFocus` puts focus back on the canvas when a form that had it closes. */
-  constructor(layer: HTMLElement, store: Store, returnFocus: () => void) {
+  /**
+   * `toScreen` turns a canvas point into overlay pixels, so a form follows its
+   * spot when the view pans. `returnFocus` puts focus back on the canvas when a
+   * form that had it closes without creating anything.
+   */
+  constructor(layer: HTMLElement, store: Store, toScreen: (point: Point) => Point, returnFocus: () => void) {
     this.layer = layer;
     this.#store = store;
+    this.#toScreen = toScreen;
     this.#returnFocus = returnFocus;
   }
 
   get isOpen(): boolean { return !!this.#open; }
 
   close(returnFocus = true) {
-    const open = this.#open;
-    if (!open) return;
-    this.#open = undefined;
-    const hadFocus = open.element.contains(document.activeElement);
-    if (open.previewed) this.#store.clearPreview(open.previewed);
-    open.element.remove();
-    open.onClose?.();
-    if (hadFocus && returnFocus) this.#returnFocus();
+    this.#open?.close(returnFocus);
   }
 
-  #mount(form: HTMLElement, at: Point | Placer, focus: HTMLElement, onClose?: () => void) {
+  /** Moves the open form to its spot after the view moved. */
+  reposition() {
+    const open = this.#open;
+    if (!open) return;
+    const at = this.#toScreen(open.at);
+    open.element.style.transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)`;
+  }
+
+  #mount(element: HTMLElement, at: Point, focus: HTMLElement, closed?: () => void) {
     this.close(false);
-    this.#open = { element: form, onClose };
-    form.addEventListener('keydown', event => {
+    let open = true;
+    const entry: Open = {
+      element, at,
+      close: returnFocus => {
+        if (!open) return;
+        open = false;
+        if (this.#open === entry) this.#open = undefined;
+        const hadFocus = element.contains(document.activeElement);
+        element.remove();
+        closed?.();
+        if (hadFocus && returnFocus) this.#returnFocus();
+      },
+    };
+    this.#open = entry;
+    element.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
-      this.close();
+      entry.close(true);
     });
-    this.layer.append(form);
-    // Keep the whole form inside the canvas.
-    const width = this.layer.clientWidth, height = this.layer.clientHeight;
-    const point = typeof at === 'function' ? at({ width: form.offsetWidth, height: form.offsetHeight }) : at;
-    const x = Math.max(8, Math.min(point.x, width - form.offsetWidth - 8));
-    const y = Math.max(8, Math.min(point.y, height - form.offsetHeight - 8));
-    form.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    // Leaving the form (a click on the canvas, Tab away) cancels it.
+    element.addEventListener('focusout', event => {
+      if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return;
+      setTimeout(() => { if (!element.contains(document.activeElement) && element.getAttribute('aria-busy') !== 'true') entry.close(false); }, 0);
+    });
+    this.layer.append(element);
+    this.reposition();
     focus.focus({ preventScroll: true });
     if (focus instanceof HTMLInputElement) focus.select();
   }
 
-  #preview(op: Op | undefined) {
-    const open = this.#open;
-    if (!open) return;
-    if (open.previewed && (!op || JSON.stringify(op) !== JSON.stringify(open.previewed))) this.#store.clearPreview(open.previewed);
-    open.previewed = op;
-    if (op) this.#store.previewOp(op);
-  }
-
   /**
-   * The New rule form at `at` (canvas pixels, or a function of the form's
-   * size). A fact dropped on the canvas becomes the rule's read. The code pane
-   * previews the stub while the form is valid. `created` runs with the new
-   * rule's name after the server accepts it. `draft` hears every change to the
-   * fields and `closed` the form going away, for the placeholder node.
+   * A placeholder node at `at` (canvas units) holding the name field, and the
+   * type field for a fact. `read` is the fact a new rule will read (a wire
+   * dropped on empty canvas); `rule` is the rule a new result belongs to.
    */
-  newRule(at: Point | Placer, read: Fact | undefined, created: (name: string) => void, draft?: { changed(draft: Draft): void; closed(): void }) {
+  placeholder(kind: PlaceholderKind, at: Point, context: { read?: Fact; rule?: string }, create: Create, closed?: () => void) {
     const store = this.#store;
-    const types = [...new Set([...store.state.graph.facts.values()].map(fact => fact.type))].sort();
-    const id = `graph-new-${Date.now().toString(36)}`;
-    const name = h('input', { id: `${id}-name`, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': `${id}-error` });
-    const result = h('input', { id: `${id}-result`, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Result name', 'aria-describedby': `${id}-error` });
-    const type = h('input', { id: `${id}-type`, autocomplete: 'off', spellcheck: 'false', list: `${id}-types`, 'aria-label': 'Result type', value: read?.type ?? 'bool' });
-    const datalist = h('datalist', { id: `${id}-types` }, ...types.map(value => h('option', { value })));
-    const error = h('p', { id: `${id}-error`, class: 'graph-form-error text-error', 'aria-live': 'polite' });
-    const create = h('button', { type: 'submit', class: 'graph-form-primary' }, 'Create rule');
-    const cancel = h('button', { type: 'button' }, 'Cancel');
-    const form = h('form', { class: 'graph-form graph-new-rule', 'aria-label': 'New rule', novalidate: true },
-      h('label', { for: name.id }, 'Rule name'), name,
-      read ? h('p', { class: 'graph-form-read pending' }, 'Reads ', h('span', { class: 'mono' }, `+ ${read.name} ${read.type}`)) : false,
-      h('label', { for: result.id }, 'Produces'),
-      h('div', { class: 'graph-form-pair' }, result, type), datalist,
-      error,
-      h('div', { class: 'graph-form-actions' }, create, cancel),
-    );
-    let resultEdited = false;
-
-    const problem = (): string | undefined => {
-      const graph = store.state.graph;
-      const ruleProblem = ruleNameProblem(name.value.trim(), candidate => graph.rules.has(candidate));
-      if (ruleProblem) return ruleProblem;
-      const fact = result.value.trim();
-      const factProblem = factNameProblem(fact);
-      if (factProblem) return factProblem;
-      if (read && fact === read.name) return `The rule cannot read and produce ${fact}.`;
-      const producer = graph.facts.get(fact)?.producers[0];
-      if (producer) return `${fact} is already produced by ${producer}.`;
-      if (graph.facts.get(fact)?.input) return `${fact} is an input.`;
-      if (!type.value.trim()) return 'Enter a type.';
-      return undefined;
-    };
-    const op = (): Op => addRuleOp(store.state.graph, name.value.trim(), [{ name: result.value.trim(), type: type.value.trim() }], read);
-    const refresh = (showError: boolean) => {
-      draft?.changed({ name: name.value.trim(), result: result.value.trim(), type: type.value.trim() });
-      const why = problem();
-      error.textContent = showError && name.value ? why ?? '' : '';
-      name.setAttribute('aria-invalid', String(!!why && showError && !!name.value));
-      this.#preview(why ? undefined : op());
-    };
-
-    name.addEventListener('input', () => {
-      if (!resultEdited) result.value = name.value.trim() ? suggestedResult(name.value.trim()) : '';
-      refresh(true);
+    const id = uniqueId('graph-new');
+    const label = kind === 'rule' ? 'New rule name' : kind === 'input' ? 'New input name' : `New result of ${context.rule}`;
+    const name = h('input', {
+      id: `${id}-name`, class: 'placeholder-field mono', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
+      enterkeyhint: 'done', 'aria-label': label, 'aria-describedby': `${id}-problem`,
+      placeholder: kind === 'rule' ? 'RuleName' : 'factName',
     });
-    result.addEventListener('input', () => { resultEdited = true; refresh(true); });
-    type.addEventListener('input', () => refresh(true));
-    cancel.addEventListener('click', () => this.close());
+    const problem = h('span', { id: `${id}-problem`, class: 'placeholder-problem', role: 'status', hidden: true });
+    const form = h('form', { class: `placeholder placeholder-${kind === 'rule' ? 'rule' : 'fact'}`, 'aria-label': label, novalidate: true });
+    let type: HTMLInputElement | undefined;
+    if (kind === 'rule') {
+      form.append(h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14)), name);
+    } else {
+      const types = modelTypes(store.state.model);
+      const list = h('datalist', { id: `${id}-types` }, ...types.map(value => h('option', { value })));
+      type = h('input', {
+        id: `${id}-type`, class: 'placeholder-field placeholder-type mono', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
+        list: list.id, value: 'bool', 'aria-label': 'Type', 'aria-describedby': `${id}-problem`, enterkeyhint: 'done',
+      });
+      form.append(h('span', { class: 'node-icon', 'aria-hidden': 'true' }, icon(kind === 'input' ? 'log-in' : 'circle-dot', 14)), name, type, list);
+      submitOnEnter(type, form);
+      // A dangling read that gets a producer keeps its type.
+      name.addEventListener('input', () => {
+        const known = store.state.graph.facts.get(name.value.trim());
+        if (known && kind === 'result' && type) type.value = known.type;
+      });
+    }
+    submitOnEnter(name, form);
+    form.append(problem);
+
+    const check = (): string | undefined => {
+      const graph = store.state.graph;
+      const value = name.value.trim();
+      if (kind === 'rule') return newRuleProblem(value, graph, context.read);
+      const why = kind === 'input' ? factNameProblem(value, graph) : newResultProblem(value, graph);
+      return why ?? typeProblem(type?.value.trim() ?? '');
+    };
+    const show = (text: string | undefined) => {
+      problem.textContent = text ?? '';
+      problem.hidden = !text;
+      name.setAttribute('aria-invalid', String(!!text));
+    };
+    name.addEventListener('input', () => show(name.value.trim() ? check() : undefined));
+    type?.addEventListener('input', () => show(name.value.trim() ? check() : undefined));
+    let busy = false;
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      const why = problem();
-      if (why) { error.textContent = why; name.setAttribute('aria-invalid', 'true'); return; }
-      const request = op();
-      create.disabled = true;
-      const outcome = await store.apply(request);
-      create.disabled = false;
-      if (outcome.kind === 'ok') {
-        const ruleName = name.value.trim();
-        this.close(false);
-        created(ruleName);
-      } else {
-        error.textContent = outcome.kind === 'refused' ? outcome.refusal.message : outcome.error;
-      }
+      if (busy) return;
+      const why = check();
+      if (why) { show(why); name.focus(); return; }
+      const { op, key } = placeholderOp(kind, store.state.graph, name.value.trim(), type?.value.trim() ?? '', context);
+      busy = true;
+      form.setAttribute('aria-busy', 'true');
+      const refusal = await create(op, key);
+      busy = false;
+      form.removeAttribute('aria-busy');
+      if (refusal) { show(refusal); name.focus(); return; }
+      if (this.#open?.element === form) this.close(false);
     });
-    this.#mount(form, at, name, draft?.closed);
-    draft?.changed({ name: '', result: '', type: type.value.trim() });
+    this.#mount(form, at, name, closed);
   }
 
-  /** An input over a rule's name or a fact row. Enter applies rename_rule or rename_fact. */
+  /** The rename field over a node whose top-left is `at`, at least `width` screen pixels wide. Enter applies rename_rule or rename_fact. */
   rename(kind: 'rule' | 'fact', current: string, at: Point, width: number, renamed: (name: string) => void) {
     const store = this.#store;
-    const id = `graph-rename-${Date.now().toString(36)}`;
+    const id = uniqueId('graph-rename');
     const input = h('input', {
-      id, autocomplete: 'off', spellcheck: 'false', value: current, 'aria-describedby': `${id}-error`,
-      'aria-label': kind === 'rule' ? `Rename rule ${current}` : `Rename fact ${current}`,
+      id, class: 'placeholder-field mono', value: current, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', enterkeyhint: 'done',
+      'aria-label': `Rename ${current}`, 'aria-describedby': `${id}-problem`,
     });
-    const error = h('p', { id: `${id}-error`, class: 'graph-form-error text-error', 'aria-live': 'polite' });
-    const form = h('form', { class: `graph-form graph-rename graph-rename-${kind}`, 'aria-label': kind === 'rule' ? 'Rename rule' : 'Rename fact', novalidate: true },
-      input, error, h('p', { class: 'graph-form-keys' }, 'Enter renames everywhere. Esc cancels.'));
-    form.style.width = `${Math.max(240, Math.round(width))}px`;
+    const problem = h('span', { id: `${id}-problem`, class: 'placeholder-problem', role: 'status', hidden: true });
+    const form = h('form', { class: `placeholder placeholder-${kind}`, 'aria-label': `Rename ${current}`, novalidate: true },
+      h('span', { class: kind === 'rule' ? 'node-tile' : 'node-icon', 'aria-hidden': 'true' }, icon(kind === 'rule' ? 'square-function' : 'pencil', 14)),
+      input, problem);
+    form.style.minWidth = `${Math.round(width)}px`;
+    const show = (text: string | undefined) => {
+      problem.textContent = text ?? '';
+      problem.hidden = !text;
+      input.setAttribute('aria-invalid', String(!!text));
+    };
+    input.addEventListener('input', () => show(undefined));
     form.addEventListener('submit', async event => {
       event.preventDefault();
       const to = input.value.trim();
       if (to === current) { this.close(); return; }
-      const why = kind === 'rule' ? ruleNameProblem(to, candidate => store.state.graph.rules.has(candidate)) : factNameProblem(to);
-      if (why) { error.textContent = why; input.setAttribute('aria-invalid', 'true'); return; }
-      const op: Op = kind === 'rule' ? { op: 'rename_rule', rule: current, to } : { op: 'rename_fact', fact: current, to };
-      const outcome = await store.apply(op);
+      const graph = store.state.graph;
+      const why = kind === 'rule' ? ruleNameProblem(to, graph, current) : factNameProblem(to, graph, current);
+      if (why) { show(why); return; }
+      form.setAttribute('aria-busy', 'true');
+      const outcome = await store.apply(kind === 'rule' ? { op: 'rename_rule', rule: current, to } : { op: 'rename_fact', fact: current, to });
+      form.removeAttribute('aria-busy');
       if (outcome.kind === 'ok') { this.close(false); renamed(to); return; }
-      error.textContent = outcome.kind === 'refused' ? outcome.refusal.message : outcome.error;
-      input.setAttribute('aria-invalid', 'true');
+      show(outcome.kind === 'refused' ? outcome.refusal.message : outcome.error);
       input.focus({ preventScroll: true });
-    });
-    input.addEventListener('input', () => { error.textContent = ''; input.removeAttribute('aria-invalid'); });
-    // Leaving the field without Enter cancels, as an inline rename does elsewhere.
-    form.addEventListener('focusout', event => {
-      if (event.relatedTarget instanceof Node && form.contains(event.relatedTarget)) return;
-      queueMicrotask(() => { if (this.#open?.element === form && !form.contains(document.activeElement)) this.close(false); });
     });
     this.#mount(form, at, input);
   }
 
-  /** Asks once before delete_rule. The code pane previews the removal while the question is open. */
+  /** Asks once before delete_rule, in a popover below the node at `at`. Focus starts on Delete, so Delete then Enter removes it. */
   confirmDelete(rule: string, at: Point, deleted: () => void) {
     const store = this.#store;
-    const op: Op = { op: 'delete_rule', rule };
-    const remove = h('button', { type: 'submit', class: 'graph-form-danger' }, `Delete ${rule}`);
-    const cancel = h('button', { type: 'button' }, 'Cancel');
-    const error = h('p', { class: 'graph-form-error text-error', 'aria-live': 'polite' });
-    const form = h('form', { class: 'graph-form graph-confirm', role: 'alertdialog', 'aria-label': `Delete ${rule}` },
-      h('p', {}, `Delete ${rule}? Its doc comment and declaration are removed. Undo brings them back.`),
-      error,
-      h('div', { class: 'graph-form-actions' }, remove, cancel));
-    cancel.addEventListener('click', () => this.close());
+    const remove = h('button', { type: 'submit', class: 'btn btn-sm btn-danger' }, icon('trash'), 'Delete');
+    const keep = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, 'Keep');
+    const problem = h('span', { class: 'placeholder-problem', role: 'status', hidden: true });
+    const form = h('form', { class: 'popover graph-confirm', role: 'alertdialog', 'aria-label': `Delete ${rule}` },
+      h('span', { class: 'graph-confirm-question' }, 'Delete ', h('span', { class: 'mono' }, rule), '?'), remove, keep, problem);
+    keep.addEventListener('click', () => this.close());
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      const outcome = await store.apply(op);
-      // Focus returns to the canvas, which moves it to a remaining rule once the node is gone.
+      form.setAttribute('aria-busy', 'true');
+      const outcome = await store.apply({ op: 'delete_rule', rule });
+      form.removeAttribute('aria-busy');
       if (outcome.kind === 'ok') { this.close(); deleted(); return; }
-      error.textContent = outcome.kind === 'refused' ? outcome.refusal.message : outcome.error;
+      problem.textContent = outcome.kind === 'refused' ? outcome.refusal.message : outcome.error;
+      problem.hidden = false;
     });
     this.#mount(form, at, remove);
-    this.#preview(op);
   }
 }
