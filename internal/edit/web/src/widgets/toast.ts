@@ -1,32 +1,48 @@
-// The toast: `state.notice` at the bottom centre of the window, one at a time.
+// The toast: `state.notice` at the bottom centre of the canvas, one at a time.
 // main.ts mounts it once into #toast-host. A receipt shows its label with Undo
-// or Redo, a refusal and an error show their message with a warning or error
+// or Redo, and an info icon whose tooltip holds the receipt's note when it has
+// one; a refusal and an error show their message with a warning or error
 // look, an info notice shows its message and its optional action, and the
-// confirmation of Edit shows only the file and line it opened. It leaves after
-// 6 s (the Edit confirmation after 2 s), when the next notice replaces it, or
-// when its button is used. The same Edit confirmation again only restarts its
-// timer. The timer pauses while the pointer or keyboard focus is on it. It
-// never takes focus, and it is not a live region: main.ts announces notices
-// itself.
+// confirmation of Edit shows only the file and line it opened. A label too
+// long for the toast is cut with an ellipsis and whole in its tooltip. The
+// toast leaves after 6 s (the Edit confirmation after 2 s), when the next
+// notice replaces it, or when its button is used. The same notice again only
+// restarts its timer. The timer pauses while the pointer or keyboard focus is
+// on it. It never takes focus, and it is not a live region: main.ts announces
+// notices itself.
 import { h, holdsFocus, setText } from '../dom';
 import { icon, type IconName } from '../icons';
-import { canUndo, type Notice, type Store } from '../store';
+import { canUndo, type Notice, type State, type Store } from '../store';
 
 const lifetime = 6000;
 const openedLifetime = 2000;
 
-type Shown = { kind: string; icon: IconName; text: string; tip?: string; action?: { label: string; run: () => void } };
+/** What the toast's one button does: undo or redo the receipt, or the info notice's own action. */
+export type ToastAction = { label: 'Undo' } | { label: 'Redo' } | { label: string; run: () => void };
+
+/** What the toast shows for a notice. `note` is a receipt's remark, behind the info icon. */
+export type ToastView = { kind: string; icon: IconName; text: string; note?: string; tip?: string; action?: ToastAction };
+
+/**
+ * The slices of state the toast draws from. A receipt's Undo depends on the
+ * history as well as the notice, and the history can arrive after the notice,
+ * so the toast redraws when either changes.
+ */
+export const toastSlices = (state: State) => [state.notice, state.history] as const;
 
 export function mountToast(host: HTMLElement, store: Store) {
   const glyph = h('span', { class: 'toast-icon' });
   const message = h('span', { class: 'toast-message' });
+  const note = h('span', { class: 'toast-note', 'aria-hidden': 'true', hidden: true }, icon('info', 14));
+  const description = h('span', { id: 'toast-note', class: 'sr-only' });
   const action = h('button', { type: 'button', class: 'btn btn-sm btn-ghost toast-action', 'data-action': 'toast-action', hidden: true });
-  const toast = h('div', { class: 'toast', id: 'toast', hidden: true }, glyph, message, action);
+  const toast = h('div', { class: 'toast', id: 'toast', hidden: true }, glyph, message, note, description, action);
   host.append(toast);
 
   let run: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let shownIcon: IconName | undefined;
+  let shownNotice: Notice | undefined;
   let shownLifetime = lifetime;
   // The timer waits while the pointer rests on the toast or keyboard focus is in it.
   let hovered = false;
@@ -64,16 +80,26 @@ export function mountToast(host: HTMLElement, store: Store) {
     go?.();
   });
 
-  store.watch(s => [s.notice], () => {
-    const shown = describe(store);
+  const runOf = (chosen: ToastAction | undefined): (() => void) | undefined => {
+    if (!chosen) return undefined;
+    if ('run' in chosen) return chosen.run;
+    return chosen.label === 'Undo' ? () => void store.undo() : () => void store.redo();
+  };
+
+  store.watch(toastSlices, ([notice]) => {
+    const shown = toastView(store.state);
     if (!shown) {
       clearTimeout(timer);
+      shownNotice = undefined;
       // A keyboard user's focused button stays, inert, so focus is not dropped
       // on the page; the receipt of what it did usually replaces it at once.
       if (keyboard && holdsFocus(toast)) { action.setAttribute('aria-disabled', 'true'); run = undefined; lingering = true; return; }
       hide();
       return;
     }
+    // A history change under the same notice only updates the button: no new entrance, no new timer.
+    const sameNotice = notice === shownNotice && !toast.hidden;
+    shownNotice = notice;
     lingering = false;
     const repeat = !toast.hidden && toast.dataset.kind === shown.kind && message.textContent === shown.text;
     shownLifetime = shown.kind === 'opened' ? openedLifetime : lifetime;
@@ -83,25 +109,35 @@ export function mountToast(host: HTMLElement, store: Store) {
     if (shown.tip) glyph.dataset.tip = shown.tip;
     else delete glyph.dataset.tip;
     setText(message, shown.text);
-    run = shown.action?.run;
+    note.hidden = !shown.note;
+    setText(description, shown.note ?? '');
+    if (shown.note) { note.dataset.tip = shown.note; toast.setAttribute('aria-describedby', description.id); }
+    else { delete note.dataset.tip; toast.removeAttribute('aria-describedby'); }
+    run = runOf(shown.action);
     action.removeAttribute('aria-disabled');
     if (shown.action) setText(action, shown.action.label);
     action.hidden = !shown.action && !holdsFocus(action);
     if (!shown.action && !action.hidden) action.setAttribute('aria-disabled', 'true');
+    if (sameNotice) return;
     // Restart the entrance so a replacement reads as new, but not for the same notice again.
     if (!repeat) {
       if (!toast.hidden) { toast.classList.remove('toast-enter'); void toast.offsetWidth; }
       toast.classList.add('toast-enter');
     }
     toast.hidden = false;
+    // A label cut short by the toast's width is whole in its tooltip.
+    if (message.scrollWidth > message.clientWidth) message.dataset.tip = shown.text;
+    else delete message.dataset.tip;
     arm();
   });
 }
 
-// What the toast shows for the current notice. A receipt offers Undo while it
-// is the newest applied entry, and Redo after it was just undone.
-function describe(store: Store): Shown | undefined {
-  const state = store.state;
+/**
+ * What the toast shows for the current notice, or undefined for none. A
+ * receipt offers Undo while it is the newest applied entry, and Redo after it
+ * was just undone.
+ */
+export function toastView(state: State): ToastView | undefined {
   const notice: Notice | undefined = state.notice;
   if (!notice) return undefined;
   switch (notice.kind) {
@@ -109,10 +145,10 @@ function describe(store: Store): Shown | undefined {
       const { receipt } = notice;
       const verb = notice.action === 'undo' ? 'Undid: ' : notice.action === 'redo' ? 'Redid: ' : '';
       const { entries, cursor } = state.history;
-      let action: Shown['action'];
-      if (notice.action !== 'undo' && entries[cursor - 1]?.id === receipt.id && canUndo(state)) action = { label: 'Undo', run: () => void store.undo() };
-      else if (notice.action === 'undo' && entries[cursor]?.id === receipt.id) action = { label: 'Redo', run: () => void store.redo() };
-      return { kind: 'receipt', icon: 'circle-check', text: `${verb}${receipt.label}`, ...(action ? { action } : {}) };
+      let action: ToastAction | undefined;
+      if (notice.action !== 'undo' && entries[cursor - 1]?.id === receipt.id && canUndo(state)) action = { label: 'Undo' };
+      else if (notice.action === 'undo' && entries[cursor]?.id === receipt.id) action = { label: 'Redo' };
+      return { kind: 'receipt', icon: 'circle-check', text: `${verb}${receipt.label}`, ...(receipt.note ? { note: receipt.note } : {}), ...(action ? { action } : {}) };
     }
     case 'refusal': return { kind: 'refusal', icon: 'triangle-alert', text: notice.refusal.message };
     case 'error': return { kind: 'error', icon: 'circle-alert', text: notice.message };
@@ -120,4 +156,3 @@ function describe(store: Store): Shown | undefined {
     case 'opened': return { kind: 'opened', icon: 'square-arrow-out-up-right', text: `${notice.file}:${notice.line}`, tip: 'Opened in the code editor' };
   }
 }
-

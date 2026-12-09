@@ -54,7 +54,7 @@ with the ruleset and would run a command for anyone who clicks Edit in a clone.
 
 | Part | What it does |
 | --- | --- |
-| Canvas | Fills the window. Every rule and every fact is a node, and wires run from left to right. Drag empty canvas or scroll to pan. Pinch, or Ctrl with the wheel, zooms at the pointer. Zoomed out, rule names stay the same size on screen. A fact shows its name while you point at it or at a rule wired to it, and its port still pulls wires. Zoomed out further, every node is a plain shape. |
+| Canvas | Fills the window. Every rule and every fact is a node, and wires run from left to right. Drag empty canvas or scroll to pan. Pinch, or Ctrl with the wheel, zooms at the pointer. Zoomed out, rule names stay the same size on screen. A fact shows its name where it fits and while you point at it or a rule wired to it. Zoomed out further, every node is a plain shape. |
 | Rule node | A card with a function icon and the name in bold. A badge on its top-left corner counts its problems. Its Edit button shows on the card's top edge on hover, focus, and selection. |
 | Fact node | A pill. Its icon tells the kind: an arrow into a box for an input, a dot in a circle for a derived fact, a flag in the accent colour for a requested output. A fact nothing produces has a dashed red border and an alert icon. |
 | Toolbar | At the left: the Rule tile, the Input tile, and Organize. Zoom out, zoom in, and Fit sit at the bottom left. |
@@ -92,7 +92,7 @@ gesture writes this, with examples from the bonus ruleset:
 | Delete on a rule, or in its inspector | Removes the doc comment and the declaration. Asks first only when another rule reads its result or a requested output would lose its producer. |
 | Delete on an input, or Remove in its inspector | Removes that field from `Inputs`. |
 | `F2` on a fact, or Rename in its inspector | Renames the result in its producer, the parameter in every reader, each use inside those bodies, and the `fact` tag in `Inputs` or `Outputs`. The Go field name does not change. |
-| `F2` on a rule, or Rename in its inspector | Renames the function, the first word of its doc comment, and the references in the package and its tests. Callers in other packages are not updated, and the toast says so. |
+| `F2` on a rule, or Rename in its inspector | Renames the function, the first word of its doc comment, and the references in the package and its tests. Callers in other packages are not updated, and the toast's info icon says so. |
 | Click the requirement in the inspector | Rewrites the doc comment, wrapped at 80 columns. Enter saves, Shift+Enter adds a line, Esc cancels. |
 | `A` on a rule, or + beside Reads in its inspector | Opens a list of every fact; facts that cannot be wired are disabled with the reason. Choosing one adds the read. |
 | The Requested output switch | Adds or removes a field with a `fact` tag in the `Outputs` struct. |

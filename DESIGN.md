@@ -52,18 +52,24 @@ recipes translate directly.
 | `--success`, `--success-foreground` | emerald 500, emerald 700 | emerald 500, emerald 400 | The evaluator is current. |
 | `--edge` | `#a1a1aa` | white at 40% | Wires at rest. |
 | `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. |
+| `--edge-far` | `--muted-foreground` | white at 60% | Wires below zoom 0.35, where `--edge` would fade into the dot grid. |
+| `--shape-rule` | `--foreground` at 30% over `--card` | `--foreground` at 58% over `--card` | A rule as a plain shape below zoom 0.35. |
+| `--shape-fact` | `--muted-foreground` at 30% over `--background` | `--muted-foreground` at 36% over `--background` | A fact as a plain shape. |
+| `--shape-output` | `--primary` at 40% over `--background` | `--primary` at 75% over `--background` | A requested output as a plain shape. |
 
 Dark mode deviates from T3 Code in one value: `--accent` is 6% white, not 4%,
 because a 28 px icon button on a black canvas needs a visible hover. `--edge`
 is the canvas's own token; at 40% white a wire at rest reads on the black
-canvas about as well as `#a1a1aa` does on the light one.
+canvas about as well as `#a1a1aa` does on the light one. The shape fills are
+lighter in dark mode than a straight translation would give, so rules and facts
+stay plainly visible on black, and rules stay lighter than facts.
 
 ### Type
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--font-sans` | `-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif` | All interface text. |
-| `--font-mono` | `ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace` | Identifiers: rule names, fact names, types, file paths. |
+| `--font-sans` | `-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif` | All interface text, and rule names at weight 600 wherever they appear: the canvas, the inspector title, chips, and the rule's name fields. |
+| `--font-mono` | `ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace` | Code: fact names, types, file paths. |
 | `--text-base` | 14 px / 20 px | Inspector body, dialog text. |
 | `--text-sm` | 13 px / 18 px | Control labels, toasts. |
 | `--text-xs` | 12 px / 16 px | Node names, popover rows, tooltips. |
@@ -104,7 +110,7 @@ on their border there.
 | `.btn-ghost` | Transparent. Hover fills `--accent`. Icon in `--muted-foreground`, full `--foreground` on hover. | The default. Top bar and toolbar. |
 | `.btn-outline` | `--input` border, `--popover` fill, `--shadow-xs`. | The one emphasised action in a group, such as Edit in the inspector. |
 | `.btn-primary` | `--primary` fill, white text. | Confirm in a form. At most one per surface. |
-| `.btn-danger` | Ghost with `--error-foreground` text on hover. | Delete. |
+| `.btn-danger` | Ghost with `--error-foreground` text and the `--error-surface` fill on hover and keyboard focus. | Delete, in the inspector's action row and in the delete question. |
 | `.btn-icon` | Square, `--control` by `--control`, no padding. | Icon-only buttons. Always has `aria-label` and `data-tip`. |
 | `.btn-sm` | `--control-sm` tall, `--radius-md`, 12 px. | Inside nodes and rows. |
 
@@ -118,7 +124,7 @@ only for `:focus-visible`.
 `.field` is `--control` tall with `--radius`, an `--input` border, a `--popover`
 fill, and 13 px text. Focus swaps the border for `--ring` and adds the ring. An
 invalid field (`aria-invalid="true"`) uses `--error` for both. Placeholders are
-`--muted-foreground`. Identifier fields add `.mono`.
+`--muted-foreground`. Fact name and type fields add `.mono`; a rule name field adds `.rule-name` (sans, 600).
 
 ### Small parts
 
@@ -137,7 +143,12 @@ invalid field (`aria-invalid="true"`) uses `--error` for both. Placeholders are
   `--accent`.
 - `.toast` is a `--popover` surface with a border, `--radius-xl`,
   `--shadow-md`, 13 px text, and at most one action. Toasts appear at the
-  bottom centre, one at a time, and leave after 6 seconds or on the next one.
+  bottom centre of the canvas, one at a time, and leave after 6 seconds or on
+  the next one. A receipt shows its label only; a note that comes with it
+  sits behind a 14 px `info` icon after the label, in its tooltip. The toast
+  is at most 480 px wide and keeps 202 px clear at both sides where the
+  minimap can show, so it never runs into the minimap or the zoom group; a
+  longer label ends in an ellipsis and is whole in a tooltip.
   After Edit, a toast confirms where the code editor opened with the
   `square-arrow-out-up-right` icon and `file:line` in mono, no other words,
   and leaves after 2 seconds. Pressing Edit again restarts its timer.
@@ -160,7 +171,7 @@ A rule and a fact must be told apart at a glance and at any zoom.
 | Height | 36 px | 26 px |
 | Surface | `--card`, 1 px `--border`, `--shadow-xs` | `--muted`, 1 px `--border`, no shadow |
 | Lead | A 20 px tile, `--radius-sm`, `--accent` fill, with the `square-function` icon, findings or not | A 14 px icon, no tile: `log-in` for an input, `circle-dot` for a derived fact, `flag` for a requested output |
-| Name | Mono, 12 px, weight 600 | Mono, 12 px, weight 400 |
+| Name | Sans, 12 px, weight 600 | Mono, 12 px, weight 400 |
 | Second text | None | None. The type is in the tooltip and the inspector |
 | Trailing | Nothing. The Edit button (`.btn-outline.btn-icon.btn-sm`, `square-pen`) sits on the card's top edge near its right end, half above the card and clear of the name, on hover, focus, and selection (on touch, selection) | Problem badge when it has findings |
 | Findings | A `.badge` with the count on the card's top-left corner, half above it, in the `.badge-error` or `.badge-warning` colours over the card's surface. It takes no width and stays clear of the Edit button | The problem badge after the name |
@@ -189,7 +200,7 @@ Node states:
 | Current Find match | A 2 px dashed `--primary` outline, offset 3 px. |
 | Has errors | Border `--error`, the count badge in `.badge-error` colours. |
 | Has warnings only | The count badge in `.badge-warning` colours; the border stays. |
-| Rule no output needs | Dashed border, name in `--muted-foreground`. |
+| Rule no output needs | Dashed border, name in `--muted-foreground`. Selected, the border is solid under the ring. |
 | Placeholder for a new item | Dashed `--primary` border, holds the name field. |
 
 ### Zoom tiers
@@ -218,14 +229,23 @@ where its text can be read.
   a stacked result, starts just after the port instead, so a rule's reads and
   results are named away from it. The rule hovered last keeps its facts named
   while the pointer moves on to one of them, and leaving every node keeps the
-  names for 250 ms, so nothing flickers between a rule and its facts. The Edit
+  names for 250 ms, so nothing flickers between a rule and its facts. At rest
+  a fact is also named wherever its plate fits, as a map places its labels:
+  inputs first, then requested outputs, then facts away from their producer,
+  then docked results, each on its usual side or else the other, and only
+  where the plate stays on screen and covers no rule's grown card, no other
+  pill or plate, and no floating control. These plates are quieter: a
+  `--border` border, `--muted-foreground` text, no shadow, so the rule names
+  lead. They are placed again once the zoom, the view, or the nodes settle,
+  never during a gesture. A rule's out port sits on its grown card's right
+  edge, clear of the name. The Edit
   button and counts hide; a rule with findings keeps an 8 px dot on its
   top-right corner, `--error` or `--warning`, and errors keep the red border.
 - **Shapes**, below 0.35: names would collide, so nodes become plain
   shapes. The name, icon, badge, and Edit button hide, and the fill carries
-  the kind. Rules are `--foreground` at 30% over `--card`, facts
-  `--muted-foreground` at 30%, requested outputs `--primary` at 40%, and the
-  selected node is solid `--primary`. Tooltips add the node's name.
+  the kind: rules `--shape-rule`, facts `--shape-fact`, requested outputs
+  `--shape-output`, and the selected node solid `--primary`. Wires take
+  `--edge-far`. Tooltips add the node's name.
 
 A naming form (new rule, new input, new result, rename) and the delete
 question are drawn at screen size at any zoom and never move the view. A new
@@ -254,13 +274,17 @@ where it was dropped.
   is clean: at least 12 units from every node it does not connect and from
   every other rule's elbow trunk along its whole length, so it never runs along
   a card's edge or a trunk, and at most 1.35 times as long as the plain curve.
-  Otherwise the plain curve stays and runs under the nodes.
-- A wire spanning more than 480 units across (about two steps) rests as its
-  two ends: its first and last 32 units and the arrowhead at full strength,
-  the run between at 15%, so it says where it leaves and arrives without a line
-  across the graph. It is whole while either end is hovered, focused,
-  selected, or lit, while it is selected, and always when it is on a cycle or
-  in error. It can be clicked anywhere along its run.
+  Otherwise the plain curve stays, and the wire rests as its two ends.
+- A wire whose path is longer than 480 units (about two steps), or that runs
+  under a node it does not connect, rests as its two ends: its stretch within
+  32 units of each port (at least 16 px on screen) and the arrowhead, and
+  nothing between, so it says where it leaves and arrives without a line
+  across the graph or through a node. Only its ends take the pointer. It is
+  whole, and can be clicked all along, while either end node is hovered,
+  focused, selected, or lit, while the pointer is on one of its ends, while it
+  is selected, and always when it is on a cycle or in error.
+- The arrowhead has a 1.5 px outline in its own colour, so it stays visible
+  however far the canvas is zoomed out.
 - A wire into a result that sits below, above, or left of its rule but is not
   docked leaves the rule's bottom (or top) edge at the trunk, runs through the
   gap between the two (16 units below or above both when the result sits
@@ -270,6 +294,10 @@ where it was dropped.
   right, turns with 8 px rounded corners, runs through the gap between the two
   nodes when one is stacked above the other, else 16 units above or below both,
   and enters the in port from the left. It never crosses the nodes it joins.
+  When that lane would pass under another node, the lane moves above or below
+  the nodes in the way, 16 units clear, as long as the route stays 12 units
+  from every node and at most 1.6 times as long; otherwise it rests as its two
+  ends.
 - A wire touching the selected node, or carrying the hovered fact, is
   `--primary`. The selected wire is `--primary` at 2 px. A wire on a cycle or
   with a type mismatch is `--error`.
@@ -302,7 +330,8 @@ Organize.
   step after the last thing it reads, unless it produces a requested output:
   those end the flow together in the last column. A result that arrives later
   (from the inspector or the code editor) goes under its rule, below its
-  other results; one pulled out of a rule's port goes where it was dropped.
+  other results; one pulled out of a rule's port goes where it was dropped, or
+  to the nearest free spot above or below when that is on a node.
 
 Zoom in, zoom out, and Fit sit in a second floating group at the bottom left,
 built the same way.

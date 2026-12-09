@@ -33,6 +33,8 @@ export function ruleView(store: Store, shell: Shell): RuleView {
   const head = header(store);
   setGlyph(head.glyph, 'square-function');
   head.glyph.classList.add('inspector-tile');
+  // A rule's name is set in the interface font, as on the canvas; fact names stay mono.
+  head.title.classList.remove('mono');
   const readOnly = h('span', { class: 'badge badge-warning', tabindex: '0' }, icon('lock'), 'Read-only');
   head.trailing.append(readOnly);
   const titleHost = h('div', { class: 'inspector-title-host' });
@@ -179,6 +181,7 @@ export function ruleView(store: Store, shell: Shell): RuleView {
         else if (how !== 'left') renameButton.focus();
       },
     });
+    form.input.classList.replace('mono', 'rule-name');
     head.element.hidden = true;
     titleHost.append(form.element);
     open = { rule: rule.id, element: form.element, close: form.close };

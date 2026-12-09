@@ -35,6 +35,12 @@
   --primary-border: color-mix(in srgb, var(--primary) 32%, transparent);
   --edge: #a1a1aa;
   --canvas-dot: #e4e4e7;
+  /* The canvas's plain shapes below zoom 0.35: rules darker than facts, requested outputs in the accent. */
+  --shape-rule: color-mix(in srgb, var(--foreground) 30%, var(--card));
+  --shape-fact: color-mix(in srgb, var(--muted-foreground) 30%, var(--background));
+  --shape-output: color-mix(in srgb, var(--primary) 40%, var(--background));
+  /* Wires below zoom 0.35, where the shapes are small and a wire at --edge would fade into the dot grid. */
+  --edge-far: var(--muted-foreground);
   /* The dimmed page behind a modal dialog. */
   --overlay: rgb(0 0 0 / 24%);
 
@@ -96,6 +102,10 @@
     --primary-border: color-mix(in srgb, var(--primary) 48%, transparent);
     --edge: rgb(255 255 255 / 40%);
     --canvas-dot: rgb(255 255 255 / 9%);
+    --shape-rule: color-mix(in srgb, var(--foreground) 58%, var(--card));
+    --shape-fact: color-mix(in srgb, var(--muted-foreground) 36%, var(--background));
+    --shape-output: color-mix(in srgb, var(--primary) 75%, var(--background));
+    --edge-far: rgb(255 255 255 / 60%);
     --overlay: rgb(0 0 0 / 60%);
 
     --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);

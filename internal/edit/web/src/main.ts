@@ -302,7 +302,8 @@ function bindKeysDialog(): HTMLDialogElement {
 }
 
 // While the inspector is a sheet at the bottom of the window, the toast sits
-// above it rather than over it. The canvas reads what the inspector covers of
+// above it rather than over it; while it is a panel at the right, the toast
+// centres on the canvas beside it. The canvas reads what the inspector covers of
 // it from --canvas-cover-right and --canvas-cover-bottom on #app, to reveal a
 // node where it can be seen.
 function liftToastAboveSheet(host: HTMLElement, inspector: HTMLElement) {
@@ -311,6 +312,7 @@ function liftToastAboveSheet(host: HTMLElement, inspector: HTMLElement) {
   const sync = () => {
     const sheet = !inspector.hidden && getComputedStyle(inspector).position !== 'static';
     host.style.setProperty('--toast-lift', sheet ? `${inspector.offsetHeight}px` : '0px');
+    host.style.setProperty('--toast-right', !inspector.hidden && !sheet ? `${inspector.offsetWidth}px` : '0px');
     const over = sheet ? inspector.getBoundingClientRect() : undefined;
     const box = canvas.getBoundingClientRect();
     // A sheet spanning the canvas covers its bottom; a panel beside the bottom covers its right.
@@ -328,7 +330,10 @@ function liftToastAboveSheet(host: HTMLElement, inspector: HTMLElement) {
 function announceChanges(store: Store, shell: Shell) {
   store.watch(s => s.notice, notice => {
     if (!notice) return;
-    if (notice.kind === 'receipt') shell.announce(`${notice.action === 'undo' ? 'Undid: ' : notice.action === 'redo' ? 'Redid: ' : ''}${notice.receipt.label}`);
+    if (notice.kind === 'receipt') {
+      const { label, note } = notice.receipt;
+      shell.announce(`${notice.action === 'undo' ? 'Undid: ' : notice.action === 'redo' ? 'Redid: ' : ''}${label}${note ? `. ${note}` : ''}`);
+    }
     else if (notice.kind === 'opened') shell.announce(`Opened ${notice.file}:${notice.line} in the code editor`);
     else shell.announce(notice.kind === 'refusal' ? notice.refusal.message : notice.message);
   }, { immediate: false });

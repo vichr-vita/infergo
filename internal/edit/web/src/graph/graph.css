@@ -35,24 +35,28 @@
 /* Wires: thin, secondary to the nodes. Strokes keep their screen width at any zoom. */
 .graph-wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .graph-wires .wire-line { fill: none; stroke: var(--edge); stroke-width: 1.5; vector-effect: non-scaling-stroke; transition: stroke 120ms, opacity 120ms; }
-.graph-wires .wire-arrow { fill: var(--edge); stroke: none; transition: fill 120ms, opacity 120ms; }
+/* The arrowhead is drawn in canvas units, so it shrinks with the zoom; its 1.5 px outline is the floor that keeps it
+   visible when zoomed far out. */
+.graph-wires .wire-arrow { fill: var(--edge); stroke: var(--edge); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; transition: fill 120ms, stroke 120ms, opacity 120ms; }
 .graph-wires .wire-hit { fill: none; stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
 .graph-wires .wire.near .wire-line, .graph-wires .wire.lit .wire-line { stroke: var(--primary); }
-.graph-wires .wire.near .wire-arrow, .graph-wires .wire.lit .wire-arrow { fill: var(--primary); }
+.graph-wires .wire.near .wire-arrow, .graph-wires .wire.lit .wire-arrow { fill: var(--primary); stroke: var(--primary); }
 .graph-wires .wire.error .wire-line { stroke: var(--error); }
-.graph-wires .wire.error .wire-arrow { fill: var(--error); }
+.graph-wires .wire.error .wire-arrow { fill: var(--error); stroke: var(--error); }
 .graph-wires .wire.cycle .wire-line { stroke: var(--warning); stroke-width: 2; }
-.graph-wires .wire.cycle .wire-arrow { fill: var(--warning); }
+.graph-wires .wire.cycle .wire-arrow { fill: var(--warning); stroke: var(--warning); }
 .graph-wires .wire.selected .wire-line { stroke: var(--primary); stroke-width: 2; }
-.graph-wires .wire.selected .wire-arrow { fill: var(--primary); }
+.graph-wires .wire.selected .wire-arrow { fill: var(--primary); stroke: var(--primary); }
 .graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow, .graph-wires .wire.dim .wire-ends { opacity: 0.25; }
-/* A long wire (more than about two steps across) rests as its two ends: the copy clipped to its first and last
-   32 units and the arrowhead at full strength, the run between at 15%. It is whole again while an end is hovered,
-   focused, selected, or lit, while it is selected, and always when it is in error or on a cycle. The hit path
-   stays whole, so it can be clicked anywhere along its run. */
+/* A long wire (its path longer than about two steps), or one that runs under a node it does not connect, rests as its
+   two ends: the copy clipped to discs around them (index.ts sets --ends to that clip) and the arrowhead, nothing
+   between. Only the ends take the pointer. It is whole, and clickable all along, while an end node is hovered,
+   focused, selected, or lit, while the pointer is on one of its ends (`.open`), while it is selected, and always
+   when it is in error or on a cycle. */
 .graph-wires .wire-ends { display: none; fill: none; stroke: var(--edge); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.graph-wires .wire.long:not(.near, .lit, .selected, .error, .cycle) .wire-ends { display: inline; }
-.graph-wires .wire.long:not(.near, .lit, .selected, .error, .cycle, .dim) .wire-line { opacity: 0.15; }
+.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) .wire-ends { display: inline; }
+.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) .wire-line { display: none; }
+.graph-wires .wire.long:not(.near, .lit, .selected, .open, .error, .cycle) .wire-hit { clip-path: var(--ends); }
 .graph-wires .wire-pending { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 2; vector-effect: non-scaling-stroke; }
 
 /* Nodes. */
@@ -84,7 +88,8 @@
   background: var(--card);
   box-shadow: var(--shadow-xs);
 }
-.node-rule .node-name { font-weight: 600; }
+/* Rule names are set in the interface font, fact names and types in mono: one more difference between the two. */
+.node-rule .node-name { font-family: var(--font-sans); font-weight: 600; }
 .node-tile {
   flex: none;
   display: inline-flex;
@@ -152,6 +157,8 @@
 .node:hover { border-color: var(--input); }
 .node-rule.pruned { border-style: dashed; }
 .node-rule.pruned .node-name { color: var(--muted-foreground); }
+/* Selected, the ring says enough: a dashed border under it would read as a second border. */
+.node-rule.pruned.selected { border-style: solid; }
 .node.has-error { border-color: var(--error); }
 .node.lit, .node.source { border-color: var(--primary); }
 .node.valid { border-style: dashed; border-color: var(--primary); }
@@ -193,7 +200,7 @@
   border-radius: calc(var(--radius-sm) / var(--zoom, 1));
   background: inherit;
   color: var(--foreground);
-  font: 600 calc(var(--text-2xs) / var(--zoom, 1))/1.2 var(--font-mono);
+  font: 600 calc(var(--text-2xs) / var(--zoom, 1))/1.2 var(--font-sans);
   white-space: normal;
   overflow-wrap: normal;
 }
@@ -210,7 +217,7 @@
    pulled. */
 .graph-viewport.overview .graph-nodes .node-fact.named { z-index: 2; }
 .graph-viewport.overview .graph-nodes .node-fact.named .port-out { z-index: 2; }
-.graph-viewport.overview .graph-nodes .node-fact.named .node-label {
+.graph-viewport.overview .graph-nodes .node-fact:is(.named, .rest) .node-label {
   display: block;
   position: absolute;
   z-index: 1;
@@ -228,8 +235,12 @@
   pointer-events: none;
 }
 .graph-viewport.overview .graph-nodes .node-fact.named.plate-after .node-label { left: calc(100% + 6px / var(--zoom, 1)); right: auto; }
-.graph-viewport.overview .graph-nodes .node-fact.kind-output.named .node-label { border-color: var(--primary-border); }
-.graph-viewport.overview .graph-nodes .node-fact.no-producer.named .node-label { border-style: dashed; border-color: var(--error); }
+/* At rest, a fact is named wherever its plate fits (`.rest`, decluttered by index.ts as a map places its labels, on
+   the side `.rest-after` says). Its plate is quieter than one shown on demand, so the rule names lead. */
+.graph-viewport.overview .graph-nodes .node-fact.rest:not(.named) .node-label { border-color: var(--border); box-shadow: none; color: var(--muted-foreground); }
+.graph-viewport.overview .graph-nodes .node-fact.rest.rest-after:not(.named) .node-label { left: calc(100% + 6px / var(--zoom, 1)); right: auto; }
+.graph-viewport.overview .graph-nodes .node-fact.kind-output:is(.named, .rest) .node-label { border-color: var(--primary-border); }
+.graph-viewport.overview .graph-nodes .node-fact.no-producer:is(.named, .rest) .node-label { border-style: dashed; border-color: var(--error); }
 .graph-viewport.overview .graph-nodes .node.moving { z-index: 4; }
 /* Ports keep their screen size, so they can be seen and hit. */
 .graph-viewport.overview .graph-nodes .port {
@@ -240,6 +251,8 @@
 }
 .graph-viewport.overview .graph-nodes .port-in { left: calc(-4.5px / var(--zoom, 1)); }
 .graph-viewport.overview .graph-nodes .port-out { right: calc(-4.5px / var(--zoom, 1)); }
+/* A rule's out port sits on its grown card's right edge (--grown, set by index.ts once the zoom settles), off the name. */
+.graph-viewport.overview .graph-nodes .node-rule .port-out { right: auto; left: calc(var(--grown, 100%) - 5.5px / var(--zoom, 1)); }
 .graph-viewport.overview .graph-nodes .port-out::before { width: calc(20px / var(--zoom, 1)); height: calc(20px / var(--zoom, 1)); }
 /* The problem mark: an 8 px dot on the card's top-right corner, clear of the label, in the badge's colour; errors also keep the red border. */
 .graph-viewport.overview .graph-nodes .node-rule.has-error::after, .graph-viewport.overview .graph-nodes .node-rule.has-warning::after {
@@ -264,10 +277,12 @@
 /* Below zoom 0.35 every node is a plain shape. Nothing moves, only text and icons hide. */
 .graph-viewport.far .graph-nodes :is(.node-name, .node-icon, .node-tile, .node-badge, .node-count, .node-edit) { visibility: hidden; }
 /* A 1 px border scaled this far is a hairline, so the shapes carry a fill: rules darker than facts, as in the minimap. */
-.graph-viewport.far .graph-nodes .node-rule { background: color-mix(in srgb, var(--foreground) 30%, var(--card)); }
-.graph-viewport.far .graph-nodes .node-fact { background: color-mix(in srgb, var(--muted-foreground) 30%, var(--background)); }
-.graph-viewport.far .graph-nodes .node-fact.kind-output { background: color-mix(in srgb, var(--primary) 40%, var(--background)); }
+.graph-viewport.far .graph-nodes .node-rule { background: var(--shape-rule); }
+.graph-viewport.far .graph-nodes .node-fact { background: var(--shape-fact); }
+.graph-viewport.far .graph-nodes .node-fact.kind-output { background: var(--shape-output); }
 .graph-viewport.far .graph-nodes .node.selected { background: var(--primary); }
+/* The shapes are small this far out, so wires at rest take a stronger colour to stay visible. */
+.graph-viewport.far .graph-wires { --edge: var(--edge-far); }
 .node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md); }
 
 /* The unscaled layer over the canvas: forms, the refused note, the toolbar ghost. */
@@ -295,7 +310,7 @@
 .graph-ghost.placeholder-rule { width: 200px; }
 .graph-ghost.placeholder-fact { width: 160px; padding-right: 12px; }
 .graph-ghost-name { color: var(--muted-foreground); }
-.graph-ghost.placeholder-rule .graph-ghost-name { font-weight: 600; }
+.graph-ghost.placeholder-rule .graph-ghost-name { font-family: var(--font-sans); font-weight: 600; }
 .graph-ghost.refused { border-color: var(--muted-foreground); box-shadow: var(--shadow-xs); opacity: 0.5; }
 .graph-ghost.refused :is(.node-tile, .node-icon) { color: var(--muted-foreground); }
 
@@ -333,7 +348,7 @@
   color: var(--foreground);
   font: 400 var(--text-xs)/20px var(--font-mono);
 }
-.placeholder-rule .placeholder-field { font-weight: 600; }
+.placeholder-rule .placeholder-field { font-family: var(--font-sans); font-weight: 600; }
 .placeholder-field::placeholder { color: var(--muted-foreground); font-weight: 400; }
 .placeholder-fact .placeholder-field { width: 120px; }
 .placeholder-fact .placeholder-type { flex: none; width: 72px; padding: 0 8px; border-left: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--text-2xs); }

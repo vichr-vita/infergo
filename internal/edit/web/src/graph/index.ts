@@ -33,10 +33,11 @@ import { Forms, type Place, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, boundsOf, dockedResults, freeSpot, isLong, metrics, nameLines, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, trunks, wireEnds, wirePath,
+  arrowPath, boundsOf, dockedResults, freeSpot, longWire, metrics, nameLines, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, restsAsEnds, trunks, wireEnds, wireRoute,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { Parts, round, setAttributes, svg } from './paint';
+import { restPlates, type PlateFact, type PlateSide } from './plates';
 import { besideBox, clampBox, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 
 declare global {
@@ -72,16 +73,17 @@ const grab = { rule: { x: 26, y: 18 }, fact: { x: 18, y: 13 } };
 const placeholderSize = { rule: { width: 200, height: metrics.rule.height }, fact: { width: 220, height: metrics.fact.height } };
 
 /**
- * Canvas text measurement in the fonts graph.css draws node text in: names in
- * --font-mono at 12 px, badge counts in --font-sans at 11 px. Cached: each
- * text is measured once per font load.
+ * Canvas text measurement in the fonts graph.css draws node text in: rule
+ * names in --font-sans at 12 px and weight 600, fact names in --font-mono at
+ * 12 px, badge counts in --font-sans at 11 px. Cached: each text is measured
+ * once per font load.
  */
 function canvasMeasure(): Measure {
   const context = document.createElement('canvas').getContext('2d');
   const style = getComputedStyle(document.documentElement);
   const mono = style.getPropertyValue('--font-mono').trim() || 'monospace';
   const sans = style.getPropertyValue('--font-sans').trim() || 'sans-serif';
-  const fonts = { rule: `600 12px ${mono}`, fact: `400 12px ${mono}`, badge: `500 11px ${sans}` };
+  const fonts = { rule: `600 12px ${sans}`, fact: `400 12px ${mono}`, badge: `500 11px ${sans}` };
   const cache = new Map<string, number>();
   return (text, font) => {
     const key = `${font}\u0000${text}`;
@@ -264,12 +266,20 @@ class Canvas {
   #named = new Set<string>();
   #after = new Set<string>();
   #showing = new Set<string>();
+  /** Facts named at rest in the overview tier, and the side of each plate: see #drawRestPlates. */
+  #rest = new Map<string, PlateSide>();
+  /** Waits for the view and the nodes to settle before placing the rest plates again. */
+  #restTimer?: ReturnType<typeof setTimeout>;
   /** Results docked under or over their rule, from the last full wire drawing. */
   #docked = new Set<string>();
   /** The node focus was on and what it was wired to, kept while a model change may delete it. */
   #leaving?: { key: string; rect: Rect; wired: string[] };
   /** Unique ids for the clip paths of long wires. */
   #clipIds = 0;
+  /** The radius of a resting wire's end discs, in canvas units: `longWire.end`, or more when that is under `longWire.screen` pixels on screen. */
+  #endRadius = longWire.end;
+  /** The resting wire whose end the pointer is on, shown whole. */
+  #openWire?: string;
   /** A node to focus and select once a model that has it is drawn. */
   #focusWhenDrawn?: string;
   /** The current Find match, marked with data-find-current. */
@@ -302,6 +312,16 @@ class Canvas {
     store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight], () => this.#render());
     store.watch(s => [s.query, s.graph], () => this.#syncFind(), { immediate: false });
     store.watch(s => s.selection, () => this.#revealSelected(), { immediate: false });
+    // A fact dropped on a rule selects the rule (store.drop); focus follows it there, wherever the gesture started.
+    let aimed: string | undefined;
+    store.watch(s => s.held, held => {
+      if (held) { aimed = held.over && held.verdict?.ok ? held.over : undefined; return; }
+      const target = aimed;
+      aimed = undefined;
+      const active = document.activeElement;
+      if (!target || store.state.selection.rule !== target || (active && active !== document.body && !root.contains(active))) return;
+      if (this.#nodes.get(ruleKey(target))) this.#moveTo(ruleKey(target));
+    }, { immediate: false });
     document.addEventListener('infergo:find-step', event => this.#syncFind((event as CustomEvent<{ delta: 1 | -1 }>).detail.delta));
     document.addEventListener('infergo:find-close', event => {
       if (!this.#findCurrent || !this.#nodes.get(this.#findCurrent)) return;
@@ -374,6 +394,8 @@ class Canvas {
     this.#viewport.style.backgroundSize = `${round(step)}px ${round(step)}px`;
     this.#viewport.style.backgroundPosition = `${round(x - step / 2)}px ${round(y - step / 2)}px`;
     this.#drawTier(k);
+    this.#drawEndRadius(k);
+    this.#scheduleRestPlates();
     this.#forms.reposition();
     this.#drawNote(this.#store.state);
     this.#minimap.view({ x, y, k }, this.#view?.size ?? { width: this.#viewport.clientWidth, height: this.#viewport.clientHeight });
@@ -397,6 +419,14 @@ class Canvas {
     this.#viewport.classList.toggle('overview', tier === 'overview');
     this.#viewport.classList.toggle('far', tier === 'shapes');
     if (this.#ready) this.#drawNodes(this.#store.state);
+  }
+
+  /** Keeps a resting wire's two ends at least `longWire.screen` pixels long on screen when zoomed out. */
+  #drawEndRadius(k: number) {
+    const radius = round(Math.max(longWire.end, longWire.screen / k));
+    if (radius === this.#endRadius) return;
+    this.#endRadius = radius;
+    for (const circle of this.#wireLayer.querySelectorAll('clipPath > circle')) circle.setAttribute('r', String(radius));
   }
 
   /** Remembers the view for this ruleset a moment after it stops moving. Storage may be unavailable; the page works without it. */
@@ -645,6 +675,7 @@ class Canvas {
     this.#view.setBounds(this.#bounds());
     this.#openView();
     this.#drawMinimap(state);
+    this.#scheduleRestPlates();
     const waiting = this.#focusWhenDrawn;
     if (waiting && this.#nodes.get(waiting)) {
       this.#focusWhenDrawn = undefined;
@@ -737,6 +768,76 @@ class Canvas {
     this.#showing = showing;
   }
 
+  /**
+   * Places the rest plates once the view and the nodes have stood still for a
+   * moment, never on every frame of a zoom, a pan, or a move. Outside the
+   * overview tier they go at once.
+   */
+  #scheduleRestPlates() {
+    clearTimeout(this.#restTimer);
+    if (this.#tier !== 'overview') { this.#setRest(new Map()); return; }
+    this.#restTimer = setTimeout(() => this.#drawRestPlates(), 150);
+  }
+
+  /**
+   * In the overview tier, names the facts whose plates fit at rest (see
+   * restPlates): inputs first, then requested outputs, then facts away from
+   * their producer, then docked results, each clear of the rules' grown
+   * cards, the other pills and plates, and the floating controls. It also
+   * gives each rule the width of its grown card, where its out port goes.
+   */
+  #drawRestPlates() {
+    if (this.#tier !== 'overview' || !this.#ready) return;
+    const graph = this.#store.state.graph;
+    const { k } = this.#view.transform;
+    const unit = 1 / k;
+    const blocked: Rect[] = [];
+    for (const id of graph.rules.keys()) {
+      const key = ruleKey(id), at = this.#positions.get(key), element = this.#nodes.get(key);
+      const label = element?.querySelector<HTMLElement>('.node-label');
+      if (!at || !element || !label) continue;
+      blocked.push({ x: at.x - unit, y: at.y - unit, width: label.offsetWidth, height: label.offsetHeight });
+      // The out port sits on the grown card's right edge, clear of the name (graph.css reads --grown).
+      const grown = `${label.offsetWidth}px`;
+      if (element.style.getPropertyValue('--grown') !== grown) element.style.setProperty('--grown', grown);
+    }
+    for (const control of [this.#toolbar, this.#zoom, this.#minimap.element]) {
+      if (!control.offsetParent || getComputedStyle(control).visibility === 'hidden') continue;
+      const rect = control.getBoundingClientRect();
+      const corner = this.#view.toGraph({ x: rect.left, y: rect.top });
+      blocked.push({ x: corner.x, y: corner.y, width: rect.width * unit, height: rect.height * unit });
+    }
+    const box = this.#viewport.getBoundingClientRect();
+    const facts: PlateFact[] = [];
+    for (const info of graph.facts.values()) {
+      const key = factKey(info.name), pill = this.#rect(key);
+      if (!pill) continue;
+      const docked = this.#docked.has(key);
+      // The plate's size on screen, as graph.css draws it: 11 px mono (12 px scaled), 6 px padding and a 1 px border each side.
+      const text = this.#measure(info.name, 'fact') * 11 / 12;
+      facts.push({
+        key, pill, side: docked ? 'after' : 'before',
+        priority: info.input ? 0 : info.requested ? 1 : docked ? 3 : 2,
+        plate: { width: (text + 14 + 1) * unit, height: 18 * unit },
+      });
+    }
+    const corner = this.#view.toGraph({ x: box.left, y: box.top });
+    const free = this.#uncovered();
+    this.#setRest(restPlates(facts, blocked, unit, { x: corner.x, y: corner.y, width: free.width * unit, height: free.height * unit }));
+  }
+
+  /** Puts `rest` and `rest-after` on the facts named at rest, touching only the nodes that change. */
+  #setRest(rest: Map<string, PlateSide>) {
+    for (const [key, side] of this.#rest) if (rest.get(key) !== side) this.#nodes.get(key)?.classList.remove('rest', 'rest-after');
+    for (const [key, side] of rest) {
+      if (this.#rest.get(key) === side) continue;
+      const element = this.#nodes.get(key);
+      element?.classList.add('rest');
+      element?.classList.toggle('rest-after', side === 'after');
+    }
+    this.#rest = rest;
+  }
+
   /** The pointer is over node `key`, or over no node. Leaving every node lingers a moment before it counts. */
   #hover(key: string | undefined) {
     clearTimeout(this.#hoverTimer);
@@ -815,6 +916,8 @@ class Canvas {
         this.#isMoving(key) && 'moving',
         this.#named.has(key) && 'named',
         this.#after.has(key) && 'plate-after',
+        this.#rest.has(key) && 'rest',
+        this.#rest.get(key) === 'after' && 'rest-after',
       ].filter(Boolean).join(' ');
       setAttributes(element, {
         'data-node': key, 'data-fact': info.name, 'data-kind': kind, role: 'group', 'aria-roledescription': 'fact',
@@ -903,13 +1006,16 @@ class Canvas {
     this.#drawPending(state);
     this.#drawNote(state);
     this.#drawMinimap(state);
+    this.#scheduleRestPlates();
   }
 
   /**
    * Every wire's path, then its state. A forward wire bends around the nodes
-   * and the elbow trunks it does not connect when it can do so cleanly. A long
-   * wire also draws a copy clipped to discs around its two ends, which is all
-   * that shows at full strength while it rests.
+   * and the elbow trunks it does not connect when it can do so cleanly, and a
+   * backward wire goes around the nodes in its way when it can. A wire that is
+   * long, or that still runs under a node it does not connect, rests as its
+   * two ends: a copy clipped to discs around them is all that shows, and all
+   * that takes the pointer, until it is shown whole (#drawWireStates).
    */
   #drawWires(state: State) {
     const { graph } = state;
@@ -933,23 +1039,24 @@ class Canvas {
           svg('clipPath', { id, clipPathUnits: 'userSpaceOnUse' }, undefined),
           svg('path', { class: 'wire-ends', 'clip-path': `url(#${id})` }), svg('path', { class: 'wire-arrow' }));
         g.children[2]!.append(svg('circle'), svg('circle'));
+        g.style.setProperty('--ends', `url(#${id})`);
       });
       const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
-      const obstacles = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
-      for (const [unit, trunk] of trunkOf) if (!own.has(unit)) obstacles.push(trunk);
-      const d = wirePath(source, target, edge.kind === 'produce', obstacles);
+      const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
+      const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
+      const route = wireRoute(source, target, edge.kind === 'produce', nodes, others);
       const [hit, line, clip, ends, head] = group.children;
-      setAttributes(hit!, { d });
-      setAttributes(line!, { d });
+      setAttributes(hit!, { d: route.d });
+      setAttributes(line!, { d: route.d });
       setAttributes(head!, { d: arrowPath(target) });
-      const long = isLong(source, target);
+      const long = restsAsEnds(route);
       group.classList.toggle('long', long);
-      setAttributes(ends!, { d: long ? d : false });
+      setAttributes(ends!, { d: long ? route.d : false });
       if (long) {
-        const { start, tip, radius } = wireEnds(d, target);
+        const { start, tip } = wireEnds(route.d, target);
         const [first, last] = clip!.children;
-        setAttributes(first!, { cx: round(start.x), cy: round(start.y), r: radius });
-        setAttributes(last!, { cx: round(tip.x), cy: round(tip.y), r: radius });
+        setAttributes(first!, { cx: round(start.x), cy: round(start.y), r: this.#endRadius });
+        setAttributes(last!, { cx: round(tip.x), cy: round(tip.y), r: this.#endRadius });
       }
       setAttributes(group, { 'data-edge': key });
     }
@@ -983,6 +1090,7 @@ class Canvas {
         this.#findings.errorEdges.has(key) && 'error',
         cycle.has(key) && 'cycle',
         selectedEdge === key && 'selected',
+        this.#openWire === key && 'open',
         touches(selectedKey) && 'near',
         touches(lit) && 'lit',
         dim && 'dim',
@@ -1144,6 +1252,20 @@ class Canvas {
       const wire = target.closest<SVGGElement>('[data-edge]');
       const edge = wire && store.state.graph.edges.find(candidate => edgeKey(candidate) === wire.dataset.edge);
       store.select(edge ? { edge } : {});
+    });
+
+    // The pointer on a resting wire's end shows it whole, and it stays whole while the pointer is on it.
+    this.#wireLayer.addEventListener('pointerover', event => {
+      const key = (event.target as Element).closest<SVGGElement>('[data-edge]')?.dataset.edge;
+      if (key === this.#openWire) return;
+      this.#openWire = key;
+      this.#drawWireStates(store.state);
+    });
+    this.#wireLayer.addEventListener('pointerout', event => {
+      const next = event.relatedTarget instanceof Element ? event.relatedTarget.closest<SVGGElement>('[data-edge]')?.dataset.edge : undefined;
+      if (next === this.#openWire) return;
+      this.#openWire = next;
+      this.#drawWireStates(store.state);
     });
 
     // Wires of the hovered or focused node light up, and in the overview tier the facts it is wired to show their names.
@@ -1375,7 +1497,9 @@ class Canvas {
     }
     if (this.#overChrome(client.x, client.y)) return;
     const at = this.#view.toGraph(client);
-    this.#openPlaceholder('result', { x: at.x, y: at.y - metrics.fact.height / 2 }, { rule });
+    // The new result goes where it was dropped, or the nearest free spot when that is on a node.
+    const spot = freeSpot({ x: at.x, y: at.y - metrics.fact.height / 2 }, placeholderSize.fact, [...this.#rects().values()]);
+    this.#openPlaceholder('result', spot, { rule });
   }
 
   #onPointerCancel(event: PointerEvent) {

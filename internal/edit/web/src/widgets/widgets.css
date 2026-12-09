@@ -5,6 +5,8 @@
 
 .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .inline-form .inline-input { flex: 1 1 120px; }
+/* A rule's name, in a field as on the canvas: the interface font at 600. */
+.field.rule-name { font-family: var(--font-sans); font-weight: 600; }
 .inline-form .field, .combo .field, .inspector-form .field {
   height: var(--control-sm);
   border-radius: var(--radius-md);
