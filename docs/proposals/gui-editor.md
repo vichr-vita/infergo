@@ -143,7 +143,8 @@ the result name from it. The stub compiles and fails loudly:
 ```go
 // LoyaltyTopUp TODO: state the requirement.
 func LoyaltyTopUp(cappedBonusCents uint64) (loyaltyTopUpCents uint64, err error) {
-	return loyaltyTopUpCents, errors.New("LoyaltyTopUp is not implemented")
+	err = errors.New("LoyaltyTopUp is not implemented")
+	return
 }
 ```
 

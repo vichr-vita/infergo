@@ -39,12 +39,13 @@ test('add_rule inserts a failing stub after the producer and delete_rule removes
   assert.equal(stub.source, [
     '// LoyaltyTopUp TODO: state the requirement.',
     'func LoyaltyTopUp(cappedBonusCents uint64) (loyaltyTopUpCents uint64, err error) {',
-    '\treturn loyaltyTopUpCents, errors.New("LoyaltyTopUp is not implemented")',
+    '\terr = errors.New("LoyaltyTopUp is not implemented")',
+    '\treturn',
     '}',
   ].join('\n'));
   assert.ok(stub.stub && stub.returnsError);
-  // The next rule moved down by the stub's four lines and a blank line.
-  assert.equal(rule(added, 'FinanceRequired').line, rule(fixtures.model, 'FinanceRequired').line + 5);
+  // The next rule moved down by the stub's five lines and a blank line.
+  assert.equal(rule(added, 'FinanceRequired').line, rule(fixtures.model, 'FinanceRequired').line + 6);
   assert.deepEqual(applied(added, { op: 'delete_rule', rule: 'LoyaltyTopUp' }).rules, fixtures.model.rules);
 });
 
