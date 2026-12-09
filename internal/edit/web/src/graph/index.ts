@@ -1087,7 +1087,11 @@ class Canvas {
     toggle(this.#showing, showing, 'showing');
     this.#named = named;
     this.#showing = showing;
-    const grown = [...changed].filter(key => key.startsWith('fact:') && !this.#overview?.facts.get(key)?.rest);
+    // A fact named at rest keeps its box when named on demand, unless its name at rest is shortened.
+    const grown = [...changed].filter(key => {
+      const look = this.#overview?.facts.get(key);
+      return key.startsWith('fact:') && (!look?.rest || look.text !== undefined);
+    });
     if (this.#overview && grown.length) this.#drawWires(state, new Set(grown));
   }
 
