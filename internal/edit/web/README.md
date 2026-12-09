@@ -76,9 +76,9 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   `main.ts` sets `--canvas-cover-bottom` (and `--canvas-cover-right` for a
   panel beside the canvas) on `#app`, and the canvas reveals a selected node,
   a focused node, and a Find match in the part left free. The toolbar, the
-  zoom group, and the minimap sit in `.graph-chrome`, a box over that part,
-  whose container queries move the toolbar up and then hide what no longer
-  fits.
+  zoom group, and the minimap sit in `.graph-chrome`, a box over that part.
+  As it gets shorter, its container queries move the toolbar to the top, then
+  hide the zoom group, then the toolbar, so no control is half covered.
 - The inspector is 280 px wide and shows while a rule, fact, or edge is
   selected. Under 720 px it is a sheet at the bottom, at most half the height,
   over the canvas.
@@ -100,10 +100,15 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   plate shows while it has `.named`, and ends at its out port unless it also
   has `.plate-after`; a rule whose facts are named has `.showing`. The canvas
   toggles those classes on the nodes that change (`#drawNames`), never
-  restyling every node on a pointer move. At rest a fact whose plate fits has
-  `.rest` (and `.rest-after` for a plate after its port): `restPlates` in
-  `src/graph/plates.ts` declutters them, and the canvas places them again
-  150 ms after the view, the nodes, or the model last changed. It also sets
+  restyling every node on a pointer move. Leaving every node keeps the names
+  for `hoverLinger` (250 ms), so they do not flicker between a rule and its
+  facts. At rest a fact whose plate fits has `.rest` (and `.rest-after` for a
+  plate after its port): `restPlates` in `src/graph/plates.ts` places them as a
+  map places labels. Inputs go first, then requested outputs, then other
+  facts, then docked results, each on its usual side or else the other, and
+  only where the plate stays on screen and covers no rule card, other pill or
+  plate, or floating control. The canvas places them again 150 ms after the
+  view, the nodes, or the model last changed, never during a gesture. It also sets
   `--grown` on each rule, the width of its grown card, where the out port
   goes. Below 0.35 it puts `.far` there, and
   nodes become plain shapes: text and icons hide and the fill shows the kind.
@@ -113,7 +118,9 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   unscaled `.graph-overlay` and never move the view. `Forms` (in
   `src/graph/forms.ts`) asks a `Place` function for each form's top-left on
   every view change; `clampBox` and `besideBox` in `view.ts` keep it inside the
-  part of the canvas the inspector leaves free.
+  part of the canvas the inspector leaves free. A new node's form opens where
+  it was dropped, a rename over its node, and the delete question right of its
+  node, else left.
 - Organize keeps the zoom: `placeKeeper` picks the selected node, else the one
   nearest the middle of the view, and `keepPlace` pans so it stays put on
   screen while the nodes move. Its Undo glides back to the view from before.
@@ -122,15 +129,32 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   a fact to its reader, 16 between stacked units, and 12 of clearance between
   packed ones. Its ranks are dagre's longest-path, except that a unit nothing
   reads and holding no requested output comes one step after what it reads
-  (`sinksAfterReads`).
-- Moving a rule moves the results docked under it (`dockedResults` in
-  `src/graph/layout.ts`), and the move saves every position once, when it
-  ends.
+  (`sinksAfterReads`), and units that produce requested outputs end the flow
+  together in the last column. An input moves right until it sits right before
+  its first reader. Outside Organize, a result that arrives from the inspector
+  or the code editor goes under its rule, below its other results, and one
+  pulled out of a rule's port goes where it was dropped, or to the nearest free
+  spot above or below when that is on a node.
+- Moving a rule, by dragging or with Alt and an arrow key, moves the results
+  docked under or over it that only it produces (`dockedResults` in
+  `src/graph/layout.ts`). Dragging a result moves only that result. The move
+  saves every position once, when it ends.
+- Wire routes are computed in `src/graph/layout.ts`. A wire into a docked
+  result is an elbow down a trunk 6 units inside the rule's left edge
+  (`elbow`). A forward wire whose curve would cross a node bends to a level
+  lane 16 units clear of it, but only if the route stays 12 units from every
+  other node and trunk and is at most 1.35 times as long (`avoidSpacing`). A
+  backward wire leaves to the right, turns with 8 px corners, and runs through
+  the gap between the two nodes or 16 units above or below both
+  (`detourSpacing`); a route around nodes in its way may be up to 1.6 times as
+  long (`detourStretch`). A wire that is too long, or still runs under a node,
+  rests as its two ends (`longWire`, the `.long` class).
 - The last pan and zoom are kept in `localStorage` under
   `infergo.view:<package>:<files>`, read inside `try`, and used on load only
   while they still show a node; otherwise the canvas opens on its first view
   (`firstView` in `src/graph/view.ts`): Fit when Fit is in the detail tier,
-  else Actual size at the graph's left end.
+  else Actual size at the graph's left end, centred on the graph's height when
+  that fits, else on the band of that left part that holds the most nodes.
 
 ## Regions
 
@@ -284,7 +308,8 @@ caret, the open picker, and the keyboard user's place.
   one element whose label changes.
 - When something hides the element that has focus, move focus somewhere
   sensible: the inspector moves it to the new view's heading or to
-  `#graph-root`.
+  `#graph-root`. After a delete, the canvas focuses the nearest node the
+  deleted one was wired to, else the nearest node.
 
 ## Styles
 
