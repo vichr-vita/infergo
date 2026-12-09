@@ -4,7 +4,8 @@
 // files in internal/edit/web/fixtures.
 //
 // HTTP: GET /api/model, GET /api/events (server-sent events), POST
-// /api/preview, /api/apply, /api/undo, /api/redo and /api/values. Every
+// /api/preview, /api/apply, /api/undo, /api/redo, /api/values and /api/open,
+// and GET and PUT /api/layout. Every
 // request carries the session token as the query parameter "token". Success is
 // status 200 with the reply as JSON. A Refusal is status 409 with the Refusal
 // as the body. Any other failure is a 4xx or 5xx status with an ErrorReply.
@@ -18,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 )
 
 // Route paths of the HTTP API, relative to the server root.
@@ -29,6 +31,8 @@ const (
 	PathUndo    = "/api/undo"
 	PathRedo    = "/api/redo"
 	PathValues  = "/api/values"
+	PathLayout  = "/api/layout"
+	PathOpen    = "/api/open"
 )
 
 // TokenParam is the query parameter that carries the session token on every
@@ -422,6 +426,58 @@ type ApplyReply struct {
 // or off for the session.
 type ValuesRequest struct {
 	Enabled bool `json:"enabled"`
+}
+
+// LayoutVersion is the only Layout.Version this server reads and writes.
+const LayoutVersion = 1
+
+// Point is a position on the canvas, in canvas units (CSS pixels at zoom 1).
+type Point struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// Layout is the saved node positions, the body of GET and PUT /api/layout and
+// the content of infergo.layout.json. Keys of Nodes are "rule:<id>" or
+// "fact:<name>" and values are the nodes' top-left corners.
+type Layout struct {
+	Version int              `json:"version"`
+	Nodes   map[string]Point `json:"nodes"`
+}
+
+// MarshalJSON encodes a nil Nodes as an empty object.
+func (l Layout) MarshalJSON() ([]byte, error) {
+	type plain Layout
+	if l.Nodes == nil {
+		l.Nodes = map[string]Point{}
+	}
+	return json.Marshal(plain(l))
+}
+
+// OpenRequest is the body of POST /api/open. Exactly one of Rule and Fact is
+// set, and it names the rule or the fact to show in the code editor.
+type OpenRequest struct {
+	Rule *string `json:"rule,omitempty"`
+	Fact *string `json:"fact,omitempty"`
+}
+
+// Validate reports whether exactly one of Rule and Fact is set and non-empty.
+func (r OpenRequest) Validate() error {
+	switch {
+	case r.Rule != nil && r.Fact != nil:
+		return errors.New(`open takes either "rule" or "fact", not both`)
+	case r.Rule != nil && *r.Rule != "", r.Fact != nil && *r.Fact != "":
+		return nil
+	default:
+		return errors.New(`open needs a non-empty "rule" or "fact"`)
+	}
+}
+
+// OpenReply is the reply to POST /api/open: the file, relative to the ruleset
+// directory, and the 1-based line the code editor was pointed at.
+type OpenReply struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
 }
 
 // ErrorReply is the body of every failure that is not a Refusal.

@@ -15,10 +15,15 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/vichr-vita/infergo/internal/edit/layout"
 	"github.com/vichr-vita/infergo/internal/edit/protocol"
 	"github.com/vichr-vita/infergo/internal/edit/web"
 	"github.com/vichr-vita/infergo/internal/edit/workspace"
@@ -42,13 +47,16 @@ const keepAlive = 20 * time.Second
 // wants to see, such as an updated evaluator; nil discards them. Token is the
 // session token; empty means a random one. Scenarios names the function that
 // returns the saved scenarios; it is kept for the scenario runner, which is
-// not built yet.
+// not built yet. Editor is the command template that POST /api/open runs, with
+// the placeholders {file}, {line} and {column}; empty means no editor is set
+// and the route answers an error that says so.
 type Options struct {
 	Workspace *workspace.Workspace
 	Assets    fs.FS
 	Log       io.Writer
 	Token     string
 	Scenarios string
+	Editor    string
 }
 
 // Server is the editor's HTTP server. New creates it on a listener, URL gives
@@ -63,8 +71,13 @@ type Server struct {
 	hub      *hub
 	// scenarios is Options.Scenarios, unused until live values exist.
 	scenarios string
+	// editor is Options.Editor.
+	editor string
 	// check is generate.Check, replaced in tests.
 	check func(generate.Config) (generate.Report, error)
+	// startEditor is startProcess, replaced in tests so that none launches a
+	// real editor. It starts argv in dir without waiting for it to finish.
+	startEditor func(argv []string, dir string) error
 
 	checkMu      sync.Mutex
 	checkWanted  bool
@@ -98,7 +111,10 @@ func New(listener net.Listener, options Options) (*Server, error) {
 		log:       options.Log,
 		hub:       newHub(),
 		scenarios: options.Scenarios,
+		editor:    options.Editor,
 		check:     generate.Check,
+
+		startEditor: startProcess,
 	}
 	if s.token == "" {
 		s.token = rand.Text()
@@ -203,6 +219,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc(protocol.PathUndo, s.only(http.MethodPost, s.serveUndo))
 	api.HandleFunc(protocol.PathRedo, s.only(http.MethodPost, s.serveRedo))
 	api.HandleFunc(protocol.PathValues, s.only(http.MethodPost, s.serveValues))
+	api.HandleFunc(protocol.PathLayout, s.methods(map[string]http.HandlerFunc{
+		http.MethodGet: s.serveLayout,
+		http.MethodPut: s.saveLayout,
+	}))
+	api.HandleFunc(protocol.PathOpen, s.only(http.MethodPost, s.serveOpen))
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such API route: "+r.URL.Path)
 	})
@@ -244,9 +265,22 @@ func (s *Server) requireToken(next http.Handler) http.Handler {
 
 // only refuses methods other than method with an ErrorReply.
 func (s *Server) only(method string, handler http.HandlerFunc) http.HandlerFunc {
+	return s.methods(map[string]http.HandlerFunc{method: handler})
+}
+
+// methods runs the handler for the request's method and refuses any other
+// method with an ErrorReply and an Allow header that lists the methods served.
+func (s *Server) methods(handlers map[string]http.HandlerFunc) http.HandlerFunc {
+	allowed := make([]string, 0, len(handlers))
+	for method := range handlers {
+		allowed = append(allowed, method)
+	}
+	slices.Sort(allowed)
+	allow := strings.Join(allowed, ", ")
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != method {
-			w.Header().Set("Allow", method)
+		handler, ok := handlers[r.Method]
+		if !ok {
+			w.Header().Set("Allow", allow)
 			writeError(w, http.StatusMethodNotAllowed, r.Method+" is not allowed on "+r.URL.Path)
 			return
 		}
@@ -337,6 +371,127 @@ func (s *Server) serveValues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeError(w, http.StatusNotImplemented, "live values are not built yet")
+}
+
+// serveLayout answers the saved node positions, or an empty layout when the
+// ruleset has no layout file.
+func (s *Server) serveLayout(w http.ResponseWriter, r *http.Request) {
+	saved, err := layout.Load(s.ws.Dir())
+	if err != nil {
+		s.writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+// saveLayout validates the layout in the body, writes it to the layout file,
+// and answers an empty object.
+func (s *Server) saveLayout(w http.ResponseWriter, r *http.Request) {
+	var request protocol.Layout
+	if !readJSON(w, r, &request) {
+		return
+	}
+	if err := layout.Validate(request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := layout.Save(s.ws.Dir(), request); err != nil {
+		s.writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// serveOpen finds the rule or fact in the model, starts the editor command at
+// its place, and answers where it pointed the editor. It does not wait for the
+// editor to exit.
+func (s *Server) serveOpen(w http.ResponseWriter, r *http.Request) {
+	var request protocol.OpenRequest
+	if !readJSON(w, r, &request) {
+		return
+	}
+	if err := request.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	where, err := locate(s.ws.Model(), request)
+	if err != nil {
+		s.writeFailure(w, err)
+		return
+	}
+	argv, err := editorArguments(s.editor, filepath.Join(s.ws.Dir(), where.File), where)
+	if err == nil {
+		err = s.startEditor(argv, s.ws.Dir())
+	}
+	if err != nil {
+		s.writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, protocol.OpenReply{File: where.File, Line: where.Line})
+}
+
+// locate finds where the code editor should open for the requested rule or
+// fact. A rule opens at its function. A fact opens at its field in the inputs
+// contract, then in the outputs contract, and otherwise at the first rule in
+// source order that produces it. A name the model does not have is a not_found
+// Refusal.
+func locate(model protocol.Model, request protocol.OpenRequest) (protocol.Position, error) {
+	if request.Rule != nil {
+		for _, rule := range model.Rules {
+			if rule.ID == *request.Rule {
+				return protocol.Position{File: rule.File, Line: rule.Line, Column: 1}, nil
+			}
+		}
+		return protocol.Position{}, protocol.Refusal{Reason: protocol.ReasonNotFound, Message: fmt.Sprintf("there is no rule named %q", *request.Rule)}
+	}
+	fact := *request.Fact
+	for _, contract := range []protocol.Contract{model.Inputs, model.Outputs} {
+		for _, field := range contract.Fields {
+			if field.Fact == fact && contract.File != "" && field.Line > 0 {
+				return protocol.Position{File: contract.File, Line: field.Line, Column: 1}, nil
+			}
+		}
+	}
+	for _, rule := range model.Rules {
+		for _, produced := range rule.Produces {
+			if produced.Name == fact {
+				return protocol.Position{File: rule.File, Line: rule.Line, Column: 1}, nil
+			}
+		}
+	}
+	return protocol.Position{}, protocol.Refusal{Reason: protocol.ReasonNotFound, Message: fmt.Sprintf("there is no input, output, or rule that declares the fact %q", fact)}
+}
+
+// editorArguments splits the command template on whitespace and then fills
+// {file}, {line} and {column} inside each argument, so that a path with spaces
+// stays one argument. file is the absolute path.
+func editorArguments(template, file string, where protocol.Position) ([]string, error) {
+	argv := strings.Fields(template)
+	if len(argv) == 0 {
+		return nil, errors.New("no editor command is set; set --editor or INFERGEN_EDITOR")
+	}
+	fill := strings.NewReplacer("{file}", file, "{line}", strconv.Itoa(where.Line), "{column}", strconv.Itoa(where.Column))
+	for i := range argv {
+		argv[i] = fill.Replace(argv[i])
+	}
+	return argv, nil
+}
+
+// startProcess starts argv in dir without a shell and without waiting for it.
+// A goroutine reaps the process when it exits, so that it leaves no zombie. A
+// command that cannot start is an error that names it and says how to change it.
+func startProcess(argv []string, dir string) error {
+	command := exec.Command(argv[0], argv[1:]...)
+	command.Dir = dir
+	if err := command.Start(); err != nil {
+		var execErr *exec.Error
+		if errors.As(err, &execErr) {
+			err = execErr.Err
+		}
+		return fmt.Errorf("could not start %q: %v; set --editor or INFERGEN_EDITOR", argv[0], err)
+	}
+	go command.Wait()
+	return nil
 }
 
 // readOp decodes and validates the operation in the body, and refuses an
