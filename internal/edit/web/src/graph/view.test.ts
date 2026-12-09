@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compactZoom, edgePan, edgePanning, edgeSpeed, fitTransform, isCompact, openingView, revealShift } from './view';
+import { edgePan, edgePanning, edgeSpeed, firstView, fitTransform, readableZoom, revealShift } from './view';
 
 const size = { width: 700, height: 600 };
 const node = { x: 100, y: 100, width: 280, height: 150 };
@@ -54,35 +54,27 @@ test('edge pan stops once the graph edge is in view, and off the canvas', () => 
   assert.deepEqual(edgePan({ x: 350, y: 300 }, size, graph, 1 / 60), { dx: 0, dy: 0 });
 });
 
-test('nodes go compact where 12 px rows would fall under 9 px', () => {
-  assert.equal(compactZoom, 0.75);
-  assert.equal(isCompact(0.75), false);
-  assert.equal(isCompact(0.749), true);
-  assert.equal(isCompact(0.2), true);
-  assert.equal(isCompact(1), false);
-});
-
-test('the opening view fits the neighbourhood, centred on the rule, between the floor and Actual size', () => {
-  const focus = { x: 400, y: 1000, width: 280, height: 150 };
-  const near = [{ x: 400, y: 800, width: 280, height: 140 }, { x: 250, y: 1200, width: 280, height: 140 }];
-  // Small neighbourhood: Actual size.
-  const roomy = openingView(focus, near, { width: 1200, height: 1000 });
-  assert.equal(roomy.k, 1);
-  assert.equal(roomy.x, 600 - 540);
-  assert.equal(roomy.y, 500 - 1075);
-  // Fits only below Actual size.
-  const tight = openingView(focus, near, { width: 1200, height: 500 });
-  assert.equal(tight.k, (250 - 24) / 275);
-  // Needs less than the floor: held at the floor, still centred on the rule.
-  const far = openingView(focus, [{ x: 400, y: -200, width: 280, height: 140 }], size);
-  assert.equal(far.k, compactZoom);
-  assert.equal(far.x + 540 * far.k, 350);
-  assert.equal(far.y + 1075 * far.k, 300);
-});
-
-test('fit centres the whole graph and never zooms past Actual size', () => {
+test('fit centres the whole graph in the room the controls leave, never past Actual size', () => {
   assert.deepEqual(fitTransform({ x: 0, y: 0, width: 200, height: 100 }, 700, 600), { x: 250, y: 250, k: 1 });
   const fitted = fitTransform({ x: 0, y: 0, width: 2000, height: 3000 }, 700, 600);
   assert.equal(fitted.k, 568 / 3000);
   assert.ok(Math.abs(fitted.y - 16) < 1e-9);
+  // A toolbar 80 px wide at the left: the graph centres in the 604 px right of it.
+  const inset = fitTransform({ x: 0, y: 0, width: 200, height: 100 }, 700, 600, { top: 16, right: 16, bottom: 16, left: 80 });
+  assert.deepEqual(inset, { x: 80 + (604 - 200) / 2, y: 250, k: 1 });
+});
+
+test('the first view fits when names stay readable, else starts at the left edge at the readable zoom', () => {
+  const insets = { top: 24, right: 24, bottom: 24, left: 88 };
+  const small = { x: 0, y: 0, width: 1000, height: 600 };
+  assert.deepEqual(firstView(small, 1440, 856, insets), fitTransform(small, 1440, 856, insets));
+  const wide = { x: -50, y: 10, width: 3000, height: 800 };
+  const view = firstView(wide, 1440, 856, insets);
+  assert.equal(view.k, readableZoom);
+  // The left edge of the drawing sits at the inset, and the drawing is centred vertically.
+  assert.equal(view.x + wide.x * view.k, 88);
+  assert.equal(view.y + (wide.y + wide.height / 2) * view.k, 24 + (856 - 48) / 2);
+  // Too tall to fit: its top shows.
+  const tall = { x: 0, y: 0, width: 3000, height: 3000 };
+  assert.equal(firstView(tall, 1440, 856, insets).y, 24);
 });

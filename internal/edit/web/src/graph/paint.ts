@@ -1,6 +1,6 @@
-// Small SVG helpers for the canvas. The focus rule applies to SVG too: keyed
-// parts keep their elements across renders and are rebuilt only when what
-// they draw changed, so a focused node or fact row is never replaced.
+// Small DOM and SVG helpers for the canvas. The focus rule applies here too:
+// keyed parts keep their elements across renders and are rebuilt only when
+// what they draw changed, so a focused node is never replaced.
 const ns = 'http://www.w3.org/2000/svg';
 
 type Attributes = Record<string, string | number | boolean | undefined>;
@@ -23,12 +23,6 @@ export function setAttributes(element: Element, attributes: Attributes) {
     const text = value === true ? '' : String(value);
     if (element.getAttribute(name) !== text) element.setAttribute(name, text);
   }
-}
-
-/** Sets `transform` as a CSS translate, so a change can transition. */
-export function moveTo(element: SVGElement | HTMLElement, x: number, y: number) {
-  const transform = `translate(${round(x)}px, ${round(y)}px)`;
-  if (element.style.transform !== transform) element.style.transform = transform;
 }
 
 export const round = (value: number) => Math.round(value * 100) / 100;
