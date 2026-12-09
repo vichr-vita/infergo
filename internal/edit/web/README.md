@@ -118,8 +118,9 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   again 150 ms after the view, the nodes, or the model last changed, never
   during a gesture, and draws them through per-node custom properties.
 - A fact hovered, focused, selected, pulled, or found has `.named` and shows
-  its whole name above its neighbours, and a rule whose facts are named has
-  `.showing`. The canvas toggles those classes on the nodes that change
+  its whole name above its neighbours. A hovered, focused, or selected rule
+  has `.showing` and names those of its facts whose whole names touch no other
+  node (`#roomForName`). The canvas toggles those classes on the nodes that change
   (`#drawNames`), never restyling every node on a pointer move. Leaving every
   node keeps the names for `hoverLinger` (250 ms), so they do not flicker
   between a rule and its facts.

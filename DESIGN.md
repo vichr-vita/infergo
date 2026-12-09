@@ -219,8 +219,9 @@ zooming out is one look that loses detail gradually, never a second mode.
   and requested outputs first. A pill without a name is a plain pill filled with `--shape-fact`, or
   `--shape-output` for a requested output, quieter than a named one. No two
   nodes overlap at any zoom.
-  Pointing at, focusing, or selecting a fact or a rule wired to it shows the
-  whole name at once. Parts drop out as they become too small to read or
+  Pointing at, focusing, or selecting a fact shows its whole name at once,
+  above its neighbours. Doing so to a rule names those of its facts whose
+  whole names have room. Parts drop out as they become too small to read or
   press: kind icons, then the icon tile, and below 0.8 the Edit button and the
   finding count, which leaves a small `--error` or `--warning` dot.
 - **Shapes**, below 0.35, draws plain shapes filled with `--shape-rule`,
