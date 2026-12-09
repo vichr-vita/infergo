@@ -1,7 +1,7 @@
-// The inspector's rule view: the header, Edit with the file and line, the
-// requirement (edited in place), the rule's problems, Reads and Results as
-// chips with the Add read picker and the Add result form, and Rename and
-// Delete in the footer.
+// The inspector's rule view: the header, the action row (Edit, Rename, Delete,
+// and the file and line), the requirement (edited in place), the rule's
+// problems, and Reads and Results as chips with the Add read picker and the
+// Add result form.
 import { addReadOp, deleteNote } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
 import { icon } from '../icons';
@@ -14,7 +14,7 @@ import { inlineConfirm, inlineName, submitOnEnter, uniqueId } from '../widgets/i
 import { factNameProblem, modelTypes, requirementIsEmpty, ruleNameProblem, typeProblem, withLeadingName } from '../widgets/names';
 import { readOptions } from '../widgets/pickers';
 import {
-  disable, factGlyph, footer, header, iconButton, renderChips, renderProblems, section, selectFact, setGlyph, type ChipItem,
+  actionBar, disable, factGlyph, header, iconButton, renderChips, renderProblems, section, selectFact, setGlyph, type ChipItem,
 } from './parts';
 
 type Kind = 'read' | 'produce';
@@ -37,18 +37,15 @@ export function ruleView(store: Store, shell: Shell): RuleView {
   head.trailing.append(readOnly);
   const titleHost = h('div', { class: 'inspector-title-host' });
 
-  const edit = h('button', {
-    type: 'button', class: 'btn btn-outline', 'data-action': 'edit', 'data-tip': 'Open in code editor', 'data-tip-kbd': 'Enter',
-  }, icon('square-pen'), 'Edit');
-  const where = h('span', { class: 'inspector-where mono' });
-  const primary = h('div', { class: 'inspector-primary' }, edit, where);
+  const bar = actionBar('Delete rule');
+  const { edit, where, rename: renameButton, remove: deleteButton } = bar;
 
   const typesId = uniqueId('inspector-types');
   const types = h('datalist', { id: typesId });
   const requirementHint = h('span', { class: 'sr-only', id: uniqueId('requirement-hint') }, 'Enter saves, Shift Enter adds a line, Esc cancels.');
   const requirement = h('div', { class: 'inspector-requirement', role: 'button', tabindex: '0' });
   const requirementHost = h('div', { class: 'inspector-requirement-host' });
-  const about = h('div', { class: 'inspector-about' }, primary, requirement, requirementHost, requirementHint, types);
+  const about = h('div', { class: 'inspector-about' }, bar.element, requirement, requirementHost, requirementHint, types);
 
   const problems = section('Problems');
   const problemList = h('ul', { class: 'inspector-problems' });
@@ -68,12 +65,9 @@ export function ruleView(store: Store, shell: Shell): RuleView {
   const resultHost = h('div', { class: 'inspector-host' });
   results.body.append(resultHost, resultChips);
 
-  const renameButton = iconButton('text-cursor-input', 'Rename', 'rename', { kbd: 'F2' });
-  const deleteButton = iconButton('trash', 'Delete rule', 'delete', { danger: true, kbd: 'Delete' });
-  const foot = footer(renameButton, deleteButton);
 
   const element = h('div', { class: 'inspector-view inspector-rule' },
-    head.element, titleHost, about, problems.element, reads.element, results.element, foot.element);
+    head.element, titleHost, about, problems.element, reads.element, results.element);
 
   // The rule shown. Open editors belong to the rule they were opened for.
   let current: Rule | undefined;
@@ -207,12 +201,12 @@ export function ruleView(store: Store, shell: Shell): RuleView {
       announce: text => shell.announce(text),
       closed: how => {
         open = undefined;
-        foot.actions.hidden = false;
+        bar.actions.hidden = false;
         if (how !== 'applied') deleteButton.focus();
       },
     });
-    foot.actions.hidden = true;
-    foot.host.append(confirm.element);
+    bar.actions.hidden = true;
+    bar.host.append(confirm.element);
     open = { rule: rule.id, element: confirm.element, close: confirm.close };
     confirm.keep.focus();
   }

@@ -1,6 +1,6 @@
 // The inspector's fact view: the kind icon and name, the type, the Requested
 // output switch, the rules that produce and read the fact, its problems, and
-// Edit, Rename, and (for an input) Delete in the footer.
+// Edit, Rename, and (for an input) Delete in the action row at the top.
 import { deleteNote, type FactInfo } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
 import type { Shell } from '../region';
@@ -9,7 +9,7 @@ import { applyAndSettle, failureText } from '../widgets/actions';
 import { inlineConfirm, inlineName, uniqueId } from '../widgets/inline';
 import { factNameProblem } from '../widgets/names';
 import {
-  factGlyph, factKindLabel, footer, header, iconButton, renderChips, renderProblems, ruleChips, section, selectRule, setGlyph, type ChipItem,
+  actionBar, factGlyph, factKindLabel, header, renderChips, renderProblems, ruleChips, section, selectRule, setGlyph, type ChipItem,
 } from './parts';
 
 export type FactView = {
@@ -41,14 +41,12 @@ export function factView(store: Store, shell: Shell): FactView {
   const problemList = h('ul', { class: 'inspector-problems' });
   problems.body.append(problemList);
 
-  const edit = iconButton('square-pen', 'Open in code editor', 'edit', { kbd: 'Enter' });
-  const renameButton = iconButton('text-cursor-input', 'Rename', 'rename', { kbd: 'F2' });
-  const deleteButton = iconButton('trash', 'Remove input', 'delete', { danger: true, kbd: 'Delete' });
-  const foot = footer(edit, renameButton, deleteButton);
+  const bar = actionBar('Remove input');
+  const { edit, rename: renameButton, remove: deleteButton } = bar;
 
-  const about = h('div', { class: 'inspector-about' }, requestedRow);
+  const about = h('div', { class: 'inspector-about' }, bar.element, requestedRow);
   const element = h('div', { class: 'inspector-view inspector-fact' },
-    head.element, titleHost, about, problems.element, produced.element, read.element, foot.element);
+    head.element, titleHost, about, problems.element, produced.element, read.element);
 
   let current: FactInfo | undefined;
   let open: { fact: string; close(): void; element: HTMLElement; busy?: boolean } | undefined;
@@ -110,12 +108,12 @@ export function factView(store: Store, shell: Shell): FactView {
       announce: text => shell.announce(text),
       closed: how => {
         open = undefined;
-        foot.actions.hidden = false;
+        bar.actions.hidden = false;
         if (how !== 'applied') deleteButton.focus();
       },
     });
-    foot.actions.hidden = true;
-    foot.host.append(confirm.element);
+    bar.actions.hidden = true;
+    bar.host.append(confirm.element);
     open = { fact, element: confirm.element, close: confirm.close };
     confirm.keep.focus();
   });

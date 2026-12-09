@@ -1,10 +1,10 @@
 // The inspector's edge view: one line, "fact → rule" for a read or
-// "rule → fact" for a result, each end a chip that selects it, and Remove.
+// "rule → fact" for a result, each end a chip that selects it, and Remove above it in the action row.
 import { h, setText } from '../dom';
 import type { Edge, State, Store } from '../store';
 import { applyAndSettle } from '../widgets/actions';
 import { icon } from '../icons';
-import { factGlyph, footer, header, iconButton, renderChips, ruleChips, selectFact, selectRule, setGlyph, type ChipItem } from './parts';
+import { factGlyph, header, iconButton, renderChips, ruleChips, selectFact, selectRule, setGlyph, type ChipItem } from './parts';
 
 export type EdgeView = { element: HTMLElement; title: HTMLElement; render(state: State, edge: Edge): void };
 
@@ -15,8 +15,8 @@ export function edgeView(store: Store): EdgeView {
   const to = h('ul', { class: 'chips', 'aria-label': 'To' });
   const line = h('div', { class: 'inspector-edge' }, from, h('span', { class: 'inspector-edge-arrow', 'aria-hidden': 'true' }, icon('arrow-right', 14)), to);
   const remove = iconButton('trash', 'Remove wire', 'delete', { danger: true, kbd: 'Delete' });
-  const foot = footer(remove);
-  const element = h('div', { class: 'inspector-view inspector-edge-view' }, head.element, h('div', { class: 'inspector-about' }, line), foot.element);
+  const element = h('div', { class: 'inspector-view inspector-edge-view' }, head.element,
+    h('div', { class: 'inspector-about' }, h('div', { class: 'inspector-actions' }, remove), line));
 
   let current: Edge | undefined;
   remove.addEventListener('click', async () => {
