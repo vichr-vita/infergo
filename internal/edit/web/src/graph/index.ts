@@ -692,9 +692,9 @@ class Canvas {
 
   // A rule card: the icon tile (which shows the problem count instead of the
   // icon when there is one), the name, the overview label, the Edit button
-  // that overlays the end of the card, and the ports.
+  // on the card's top edge near its right end, and the ports.
   #buildRule(node: HTMLDivElement) {
-    const edit = h('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm node-edit', 'data-action': 'edit', 'data-tip': 'Edit', tabindex: -1 }, icon('square-pen'));
+    const edit = h('button', { type: 'button', class: 'btn btn-outline btn-icon btn-sm node-edit', 'data-action': 'edit', 'data-tip': 'Edit', tabindex: -1 }, icon('square-pen'));
     node.replaceChildren(
       h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14), h('span', { class: 'node-count' })),
       h('span', { class: 'node-name' }),

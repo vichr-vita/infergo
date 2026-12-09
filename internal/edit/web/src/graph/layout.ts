@@ -29,7 +29,7 @@ export const metrics = {
     height: 36, minWidth: 120, maxWidth: 320,
     /** Border, left padding, the 20 px icon tile (which shows the problem count when there is one), and the gap after it. */
     lead: 1 + 8 + 20 + 8,
-    /** Right padding and border. The Edit button overlays the end of the card, so it takes no room. */
+    /** Right padding and border. The Edit button sits on the card's top edge, so it takes no room. */
     trail: 12 + 1,
   },
   fact: {
@@ -60,7 +60,7 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
 /**
  * The size of a node: fixed height, width fitted to its whole name between the
  * bounds, rounded up to whole pixels. A rule's problem count takes the place
- * of its icon tile and its Edit button overlays the end of the card, so a
+ * of its icon tile and its Edit button sits on the card's top edge, so a
  * finding appearing or the pointer arriving never changes its width (only a
  * count above 99 widens the tile). A fact makes room for a badge only while it
  * has one.

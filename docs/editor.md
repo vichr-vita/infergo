@@ -75,7 +75,7 @@ reason.
 | Part | What it does |
 | --- | --- |
 | Canvas | Fills the window. Every rule and every fact is a node, and wires run from left to right. Drag empty canvas or scroll to pan. Pinch, or Ctrl with the wheel, zooms at the pointer. Zoomed out, rule names stay the same size on screen and fact names hide. Zoomed out further, every node is a plain shape. |
-| Rule node | A card with a function icon and the rule's name in bold. When the rule has problems, the icon turns into their count. Its Edit button shows over the end of the card on hover, focus, and selection. |
+| Rule node | A card with a function icon and the rule's name in bold. When the rule has problems, the icon turns into their count. Its Edit button shows on the top edge of the card, near its right end, on hover, focus, and selection. |
 | Fact node | A pill, flatter and smaller than a rule. Its icon tells the kind: an arrow into a box for an input, a dot in a circle for a derived fact, and a flag for a requested output, which also takes the accent colour. A fact that nothing produces has a dashed red border and an alert icon. |
 | Toolbar | Floats at the left. It holds the Rule tile, the Input tile, and Organize. |
 | Zoom buttons | Bottom left: zoom out, zoom in, and Fit, which shows the whole graph. |

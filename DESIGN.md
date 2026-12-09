@@ -157,7 +157,7 @@ A rule and a fact must be told apart at a glance and at any zoom.
 | Lead | A 20 px tile, `--radius-sm`, `--accent` fill, with the `square-function` icon. With findings the tile shows their count instead, in the `.badge-error` or `.badge-warning` colours | A 14 px icon, no tile: `log-in` for an input, `circle-dot` for a derived fact, `flag` for a requested output |
 | Name | Mono, 12 px, weight 600 | Mono, 12 px, weight 400 |
 | Second text | None | None. The type is in the tooltip and the inspector |
-| Trailing | Nothing. The Edit button (`.btn-icon.btn-sm`, `square-pen`) overlays the end of the card on a `--card` plate on hover, focus, and selection, and always on touch | Problem badge when it has findings |
+| Trailing | Nothing. The Edit button (`.btn-outline.btn-icon.btn-sm`, `square-pen`) sits on the card's top edge near its right end, half above the card and clear of the name, on hover, focus, and selection (on touch, selection) | Problem badge when it has findings |
 | Width | Fits the whole name, 120 to 320 px, and never changes when a finding appears or the pointer arrives. Only a longer name gets an ellipsis | Fits the whole name, 72 to 320 px, plus the badge while there is one. Only a longer name gets an ellipsis |
 
 Fact kinds:

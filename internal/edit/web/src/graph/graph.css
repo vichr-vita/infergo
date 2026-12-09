@@ -95,11 +95,13 @@
 .node-count { display: none; padding: 0 3px; font: 500 var(--text-2xs)/16px var(--font-sans); }
 .node-tile.has-count > svg { display: none; }
 .node-tile.has-count > .node-count { display: inline; }
-/* The Edit button overlays the end of the card on a plate of the card's surface, so the card's width never changes. */
-.node-rule .node-edit { position: absolute; right: 5px; top: 5px; visibility: hidden; background: var(--card); }
-.node-rule .node-edit:hover { background: linear-gradient(var(--accent) 0 0), var(--card); }
+/* The Edit button sits on the card's top edge near its right end, half above the card: its lower edge stays above
+   the name's line, it is clear of the ports and the results under the card, and it fits in the 16 units Organize
+   leaves above a card. The card's width never changes, and the pointer reaches it without leaving the card. The
+   rule showing it paints over its neighbours. */
+.node-rule .node-edit { position: absolute; right: 6px; top: -16px; visibility: hidden; }
 .node-rule:hover .node-edit, .node-rule:focus-within .node-edit, .node-rule.selected .node-edit { visibility: visible; }
-@media (pointer: coarse) { .node-rule .node-edit { visibility: visible; } }
+.node-rule:hover, .node-rule:focus-within, .node-rule.selected { z-index: 1; }
 .node-label { display: none; }
 
 .node-fact {
