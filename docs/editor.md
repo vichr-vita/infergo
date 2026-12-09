@@ -52,9 +52,13 @@ clone.
 
 Rules are cards and facts are pills, with wires flowing left to right. Drag
 empty canvas or scroll to pan, and pinch or use Ctrl with the wheel to zoom.
-Zoomed out, the canvas draws less detail and names facts where there is room
-and while you point at them. Selecting a rule, fact, or wire opens the
-inspector. Each change shows a toast with Undo. A crossed-out signal icon in
+Zoomed out, rules stay cards and facts stay pills. Rule names stay readable,
+and a fact shows its name where there is room and whenever you point at it.
+A long wire rests as two short ends with a dot and shows whole when you point
+at either end. Selecting a rule, fact, or wire opens the inspector. Each change
+shows a toast with Undo, and Undo gives back the selection the change took
+away. When a change leaves something to finish in the body, the toast says
+what, stays until you dismiss it, and offers Edit. A crossed-out signal icon in
 the top bar means the page cannot reach the command. Hover over a control for
 its name and key.
 
@@ -118,7 +122,8 @@ will warn about the file on its next save.
 ## Arrange the canvas
 
 Drag a node to move it, or press Alt with an arrow key. Moving a rule also
-moves the results stacked under it that only it produces. Organize lays out the
+moves the results stacked under it that only it produces. A new node dropped
+onto another lands in the nearest free spot. Organize lays out the
 whole graph left to right, keeps the zoom, and offers Undo. The page remembers
 your last pan and zoom for each ruleset.
 

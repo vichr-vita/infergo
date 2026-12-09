@@ -149,9 +149,11 @@ control is 50% opaque. A press scales the button to 0.97. The focus ring is
   `--shadow-lg`, and 4 px padding. Its rows are `.menu-row`: 28 px,
   `--radius-md`, `--accent` on hover.
 - `.toast` is a `--popover` surface with a border, `--radius-xl`,
-  `--shadow-md`, 13 px text, and at most one action. One toast shows at a
-  time, at the bottom centre of the canvas, clear of the floating controls. A
-  note that comes with a receipt sits behind an `info` icon after the label.
+  `--shadow-md`, and 13 px text. One toast shows at a time, at the bottom
+  centre of the canvas, clear of the floating controls, with at most one
+  action. The exception is a change that leaves something for the author to
+  finish: that toast takes the warning icon, shows the remark as a second line
+  in `--muted-foreground`, offers Edit and Undo, and stays until dismissed.
 - Icons are Lucide at 16 px (14 px in `.btn-sm`) with a 2 px stroke in
   `currentColor`.
 
@@ -205,17 +207,20 @@ not on the node.
 
 ### Zoom tiers
 
-Nodes never move between tiers. Only what they draw changes, and each tier
-starts where its text can be read.
+Nodes never move when the zoom changes. Only what they draw changes, and
+zooming out is one look that loses detail gradually, never a second mode.
 
-- **Detail**, from zoom 0.8, draws everything above. At 0.8 a 12 px name is
-  9.6 px on screen, the smallest a name may be.
-- **Overview**, from 0.35 to 0.8, is still a working view. Rule names keep a
-  readable size on screen, on up to two lines. Facts are bare pills: derived
-  ones filled, inputs hollow, requested outputs in the accent. A fact shows its
-  name on a plate while it or a wired rule is pointed at or selected, and at
-  rest where the plate fits. The Edit button and counts hide, and a rule with
-  findings keeps a small `--error` or `--warning` dot.
+- **Detail**, from zoom 0.92, draws everything above at its natural size.
+- **Overview**, from 0.35 to 0.92, keeps the same cards and pills and stops
+  shrinking their text. Rule names hold 11 px on screen, centred, on one line
+  or on two broken at a capital, and the card grows to hold them. A fact's
+  name holds 10 px inside its own pill, which grows where it has room. Where
+  the whole name does not fit, the pill shows a shortened name or none, inputs
+  and requested outputs first. A pill without a name is still a solid pill.
+  Pointing at, focusing, or selecting a fact or a rule wired to it shows the
+  whole name at once. Parts drop out as they become too small to read or
+  press: kind icons, then the icon tile, and below 0.8 the Edit button and the
+  finding count, which leaves a small `--error` or `--warning` dot.
 - **Shapes**, below 0.35, draws plain shapes filled with `--shape-rule`,
   `--shape-fact`, and `--shape-output`, the selected node in `--primary`. Text,
   icons, badges, and Edit hide, and wires take `--edge-far`.
@@ -233,10 +238,13 @@ screen size at any zoom. The delete question opens beside its node.
 - A wire is a 1.5 px `--edge` line from the source's right edge to the target's
   left edge, with a small arrowhead and no label. Forward wires are horizontal
   curves. A wire into a result stacked under its rule is an elbow, like a
-  branch in a tree view. Backward wires turn with rounded corners. Wires paint
-  under the nodes and never cross the nodes they join.
-- A long wire, or one that would run under a node, rests as its two ends and
-  shows whole while one of its nodes is pointed at or selected.
+  branch in a tree view. Backward wires turn with rounded corners. Wires at rest
+  paint under the nodes and never cross the nodes they join.
+- A long wire, or one that would run under a node, rests as its two ends:
+  a short straight stub beside each port that finishes in a 3 px dot. It
+  shows whole while one of its nodes or stubs is pointed at, focused, or
+  selected. A wire shown whole is drawn above the nodes, at 60% where it
+  passes over a node it does not join, so it never disappears under one.
 - A wire touching the selected node or the hovered fact is `--primary`, and the
   selected wire is `--primary` at 2 px. A wire on a cycle or with a type
   mismatch is `--error`. While a dragged fact is refused because it would close
@@ -257,7 +265,8 @@ Zoom in, zoom out, and Fit form a second group at the bottom left, built the
 same way. The minimap sits at the bottom right while part of the graph is out
 of view: a `--card` surface with a border, `--radius`, and `--shadow-xs`, with
 the part in view in `--primary`. All three stay in the part of the canvas the
-inspector leaves free and hide rather than sit half covered.
+inspector leaves free and hide rather than sit half covered. The minimap also
+hides while the selected or newly made node would lie under it.
 
 ## Top bar and inspector
 
