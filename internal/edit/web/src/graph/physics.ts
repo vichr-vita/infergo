@@ -369,6 +369,8 @@ export class Simulation {
    * on and cannot keep the graph awake. Bodies that made room for the held
    * one (`parted`) stay where that put them; the other of the pair backs up.
    */
+  // shortcut: every pair is looked at on every step, here and in #makeRoom and setWorld, which is a few thousand
+  // box tests for the tens of nodes a ruleset has; bucket the bodies in a grid when rulesets reach a thousand nodes.
   #keepApart(parted?: ReadonlySet<number>) {
     const bodies = this.#bodies, states = this.#states, count = bodies.length, margin = motion.margin;
     for (let low = 0; low < count; low++) {
