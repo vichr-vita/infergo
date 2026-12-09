@@ -151,7 +151,7 @@ handles a key calls `event.preventDefault()` and wins.
 | `Esc` | Shell: puts a held fact down. The canvas: puts a held fact down and focuses it. The inspector: closes itself. Popovers, pickers, and forms: close |
 | `?` | Shell: the keys dialog |
 | `F2`, `A` | Inspector, when focus is in it: rename, add a read |
-| `N`, `I`, `W`, arrows, `Enter`, `Delete`, `+`, `-`, `0` | Canvas |
+| `N`, `I`, `W`, arrows, `Enter`, `Delete`, `+`, `-`, `0` | Canvas. While nothing has focus (focus on `<body>`, no dialog or popover open), the shell focuses `#graph-root` and hands it `N`, `I`, `+`, `-`, `0`, and the arrows |
 
 ### Selection
 
@@ -206,8 +206,10 @@ Never use `title`.
 **Toast.** One at a time, bottom centre. A receipt shows its label with Undo
 (the newest applied entry) or Redo (just undone). A refusal has the warning
 look, an error the error look, and an info notice shows its message and its
-optional action. It leaves after 6 s, on the next notice, or when its button
-is used. The timer waits while the pointer rests on it or keyboard focus is in
+optional action. After Edit, an `opened` notice shows only `file:line` with
+the `square-arrow-out-up-right` icon and leaves after 2 s; pressing Edit again
+restarts its timer without a new entrance. A toast leaves after 6 s, on the
+next notice, or when its button is used. The timer waits while the pointer rests on it or keyboard focus is in
 it. It never takes focus and is not a live region.
 
 **Popover.** `popover(button, element)` toggles a hidden `.popover` element
@@ -233,7 +235,7 @@ Browser tests rely on these. Keep them stable.
 | `#connection` | shown while the connection is lost |
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
 | `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output`; `edit`, `rename`, and `delete` sit in `.inspector-actions` at the top of the rule and fact views |
-| `#toast` | `data-kind` is the notice kind; `[data-action="toast-action"]` is its button |
+| `#toast` | `data-kind` is the notice kind (`receipt`, `refusal`, `error`, `info`, or `opened` after Edit); `[data-action="toast-action"]` is its button |
 | `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, and `tier()`, the zoom tier: `detail`, `overview`, or `shapes` |
 
 ## Focus rule
