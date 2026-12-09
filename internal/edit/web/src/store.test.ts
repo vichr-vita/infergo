@@ -25,10 +25,10 @@ async function until(store: Store, predicate: (state: State) => boolean): Promis
   }
 }
 
-test('connects, selects the first output producer, and loads history and check', async () => {
+test('connects with nothing selected, and loads history and check', async () => {
   const store = await connect(mockApi(instant));
   assert.equal(store.state.model.rules.length, 26);
-  assert.equal(store.state.selection.rule, 'FinalBonus');
+  assert.deepEqual(store.state.selection, {});
   assert.equal(store.state.check?.ok, true);
   assert.deepEqual(store.state.history, { entries: [], cursor: 0 });
   store.dispose();
@@ -148,7 +148,7 @@ test('watch calls a listener only when its slices change', async () => {
   store.setQuery('bonus');
   store.select({ rule: 'CappedBonus' });
   store.select({ rule: 'CappedBonus' });
-  assert.deepEqual(seen, ['FinalBonus', 'CappedBonus']);
+  assert.deepEqual(seen, [undefined, 'CappedBonus']);
   store.dispose();
 });
 

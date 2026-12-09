@@ -4,14 +4,14 @@
 // click, keyboard) and every server call. README.md has a worked example.
 import type { Api, Connection, Result } from './api';
 import {
-  addReadOp, deriveGraph, opRule, renamedRule, sameOp, verdict, verdictMessage, verdicts, wireKey,
-  type Graph, type Verdict, type Wire,
+  addReadOp, deriveGraph, edgeKey, opRule, renamedFact, renamedRule, sameOp, verdict, verdictMessage, verdicts,
+  type Edge, type Graph, type Verdict, type Wire,
 } from './derive';
 import type {
   ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Rule, Values,
 } from './protocol';
 
-export type { Graph, Verdict, Wire } from './derive';
+export type { Edge, Graph, Verdict, Wire } from './derive';
 
 /**
  * The diff shown before anything is written. `loading` until the server
@@ -44,12 +44,6 @@ export type Notice =
   | { kind: 'error'; message: string }
   /** Something that changed no Go file, such as Organize. `action` is its one button. */
   | { kind: 'info'; message: string; action?: { label: string; run: () => void } };
-
-/**
- * A wire between a rule node and a fact node. `read`: the fact flows into the
- * rule (a parameter). `produce`: the rule produces the fact (a named result).
- */
-export type Edge = { kind: 'read' | 'produce'; rule: string; fact: string };
 
 /**
  * What the user selected: a rule node, a fact node, or an edge. Callers pass
@@ -136,7 +130,7 @@ export class Store {
     const graph = deriveGraph(model);
     this.#state = {
       model, graph, valuesEnabled: false, history: { entries: [], cursor: 0 },
-      selection: { rule: defaultRule(model) }, connection: 'connecting', backend: api.kind, writing: 0,
+      selection: {}, connection: 'connecting', backend: api.kind, writing: 0,
       query: '', layout: 'canvas', narrow: false, listChosen: false, collapsed: { facts: false, rule: false }, sideTab: 'facts',
     };
   }
@@ -200,9 +194,12 @@ export class Store {
 
   // ---- Selection and highlight ------------------------------------------
 
-  /** Merges into the selection. Pass `{ rule: undefined }` to clear a part. */
+  /** Replaces the selection: `{ rule }`, `{ fact }`, `{ edge }`, or `{}` for nothing. */
   select(selection: Selection) {
-    this.#set({ selection: { ...this.#state.selection, ...selection } });
+    const current = this.#state.selection;
+    const same = current.rule === selection.rule && current.fact === selection.fact && current.wire === selection.wire
+      && (current.edge && selection.edge ? edgeKey(current.edge) === edgeKey(selection.edge) : current.edge === selection.edge);
+    if (!same) this.#set({ selection: { ...selection } });
   }
 
   /** Lights one fact everywhere, or clears the light. */
@@ -261,7 +258,7 @@ export class Store {
     }
     const op = preview && sameOp(preview.op, expected) ? preview.op : expected;
     this.#previewSeq++;
-    this.#set({ held: undefined, preview: undefined, selection: { ...this.#state.selection, rule: target } });
+    this.#set({ held: undefined, preview: undefined, selection: { rule: target } });
     await this.apply(op);
   }
 
@@ -452,14 +449,9 @@ export class Store {
   #onModel(model: Model) {
     const graph = deriveGraph(model);
     const { selection, highlight, held, preview } = this.#state;
-    const wire = selection.wire && graph.wires.find(candidate => wireKey(candidate) === wireKey(selection.wire!));
     const next: Partial<State> = {
       model, graph,
-      selection: {
-        rule: (selection.rule && renamedRule(this.#state.graph, graph, selection.rule)) ?? defaultRule(model),
-        ...(selection.fact && graph.facts.has(selection.fact) ? { fact: selection.fact } : {}),
-        ...(wire ? { wire } : {}),
-      },
+      selection: followSelection(selection, this.#state.graph, graph),
       highlight: highlight && graph.facts.has(highlight) ? highlight : undefined,
     };
     let previewOp = preview?.op;
@@ -486,10 +478,25 @@ function noticeFor(result: Exclude<Result<unknown>, { kind: 'ok' }>): Notice {
   return result.kind === 'refused' ? { kind: 'refusal', refusal: result.refusal } : { kind: 'error', message: result.error };
 }
 
-/** The rule selected at start and after the selected rule disappears: the first output's producer, as the viewer does. */
-function defaultRule(model: Model): string | undefined {
-  const first = model.outputs.fields[0]?.fact;
-  return model.rules.find(rule => rule.produces.some(fact => fact.name === first))?.id ?? model.rules[0]?.id;
+/**
+ * The selection after a model change: a renamed rule or fact stays selected,
+ * an edge stays selected while it exists, and anything that went away leaves
+ * nothing selected. Returns the same object when nothing changed.
+ */
+function followSelection(selection: Selection, before: Graph, after: Graph): Selection {
+  if (selection.rule) {
+    const rule = renamedRule(before, after, selection.rule);
+    return rule === selection.rule ? selection : rule ? { rule } : {};
+  }
+  if (selection.fact) {
+    const fact = renamedFact(before, after, selection.fact);
+    return fact === selection.fact ? selection : fact ? { fact } : {};
+  }
+  if (selection.edge) {
+    const key = edgeKey(selection.edge);
+    return after.edges.some(edge => edgeKey(edge) === key) ? selection : {};
+  }
+  return selection.wire ? {} : selection;
 }
 
 // ---- Selectors. Pure functions of State that several regions need. ---------

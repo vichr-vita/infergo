@@ -38,7 +38,9 @@
 //   CSS. A press the browser takes over for scrolling ends in pointercancel,
 //   which puts down only what this press picked up.
 // - beginDragOnly is for a source whose click already means something else
-//   (a wire label selects its wire): a drag picks the fact up, a click does not.
+//   (a fact node's out port): a drag picks the fact up, a click does not. With
+//   `{ label: false }` no label follows the pointer, because the canvas draws
+//   the pending wire to the pointer instead.
 // - A region that moves its targets under a still pointer (the graph pans
 //   while a drag rests near its edge) reads dragPoint() and calls reaim(), so
 //   what passes under the pointer is aimed at as if the pointer had moved.
@@ -79,6 +81,8 @@ type Session = {
   pickedUp: boolean;
   /** The newest pointer position. */
   last: Point;
+  /** Whether a label follows the pointer during the drag. */
+  label: boolean;
 };
 
 // Module state. There is one pointer wiring per page; installPointerWiring
@@ -95,20 +99,25 @@ let savedStyles: { userSelect: string; webkitUserSelect: string; cursor: string;
 
 /** Call from a source's pointerdown handler to pick the fact up by click or drag. */
 export function beginDrag(event: PointerEvent, fact: string, store: Store): void {
-  start(event, fact, store, true);
+  start(event, fact, store, true, true);
 }
 
 /** Like beginDrag, for a source whose click does something else: only a drag picks the fact up. */
-export function beginDragOnly(event: PointerEvent, fact: string, store: Store): void {
-  start(event, fact, store, false);
+export function beginDragOnly(event: PointerEvent, fact: string, store: Store, options: { label?: boolean } = {}): void {
+  start(event, fact, store, false, options.label ?? true);
 }
 
-function start(event: PointerEvent, fact: string, store: Store, clickHolds: boolean) {
+function start(event: PointerEvent, fact: string, store: Store, clickHolds: boolean, label: boolean) {
   if (!event.isPrimary) return;
   if (event.pointerType === 'mouse' && (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey)) return;
   void store; // the store installPointerWiring was given carries the gesture
   const at = { x: event.clientX, y: event.clientY };
-  session = { pointerId: event.pointerId, fact, start: at, clickHolds, dragging: false, pickedUp: false, last: at };
+  session = { pointerId: event.pointerId, fact, start: at, clickHolds, dragging: false, pickedUp: false, last: at, label };
+}
+
+/** Whether a pointer press is carrying a fact right now, past the threshold. */
+export function dragging(): boolean {
+  return !!session?.dragging;
 }
 
 /** The client point of the pointer drag in progress, or undefined when no fact is being dragged. */
@@ -150,7 +159,7 @@ export function installPointerWiring(store: Store): void {
           current.pickedUp = true;
         }
         heldByClick = false;
-        startVisuals(store, current.fact);
+        startVisuals(store, current.fact, current.label);
       }
       if (!store.state.held) return; // Esc during the drag: wait for the release
       event.preventDefault();
@@ -259,14 +268,15 @@ async function release(store: Store, target: Target, clientX: number, clientY: n
   target.zone.dispatchEvent(new CustomEvent<ZoneDrop>('infergo:drop', { bubbles: true, detail }));
 }
 
-function startVisuals(store: Store, fact: string) {
+function startVisuals(store: Store, fact: string, withLabel: boolean) {
   const root = document.documentElement;
   savedStyles = { userSelect: root.style.userSelect, webkitUserSelect: root.style.getPropertyValue('-webkit-user-select'), cursor: root.style.cursor, touchAction: root.style.touchAction };
   root.style.userSelect = 'none';
   root.style.setProperty('-webkit-user-select', 'none');
-  root.style.cursor = 'grabbing';
+  root.style.cursor = withLabel ? 'grabbing' : 'crosshair';
   root.style.touchAction = 'none';
   document.getSelection()?.removeAllRanges();
+  if (!withLabel) return;
   const type = store.state.graph.facts.get(fact)?.type ?? '';
   label = document.createElement('div');
   label.className = 'drag-label';
@@ -275,8 +285,9 @@ function startVisuals(store: Store, fact: string) {
   // Inline styles: the label lives on <body>, outside every region's root.
   Object.assign(label.style, {
     position: 'fixed', left: '0', top: '0', zIndex: '1000', pointerEvents: 'none',
-    background: 'var(--bg, #000)', color: 'var(--teal, #74dfd0)', border: '1px solid var(--teal, #74dfd0)',
-    font: '12px/1 var(--mono, monospace)', padding: '7px 10px', whiteSpace: 'nowrap',
+    background: 'var(--popover)', color: 'var(--foreground)', border: '1px solid var(--primary)',
+    borderRadius: 'var(--radius-full)', boxShadow: 'var(--shadow-md)',
+    font: '400 var(--text-xs)/16px var(--font-mono)', padding: '4px 10px', whiteSpace: 'nowrap',
   } satisfies Partial<CSSStyleDeclaration>);
   document.body.append(label);
 }

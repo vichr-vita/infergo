@@ -100,8 +100,12 @@ export function mockApi(options: MockOptions = {}): MockApi {
     return value();
   }
 
-  /** The saved positions. They last as long as the page, like the mock's files. */
-  let layout: Layout = { version: 1, nodes: {} };
+  /**
+   * The saved positions. In a browser they last for the tab (sessionStorage),
+   * so a reload of the dev page shows what a restart of the server would;
+   * elsewhere, as long as the mock.
+   */
+  let layout: Layout = storedLayout() ?? { version: 1, nodes: {} };
 
   function step(direction: 'undo' | 'redo'): Result<ApplyReply> {
     const entry = direction === 'undo' ? entries[cursor - 1] : entries[cursor];
@@ -138,6 +142,7 @@ export function mockApi(options: MockOptions = {}): MockApi {
     layout: () => respond(() => ({ kind: 'ok', value: structuredClone(layout) })),
     saveLayout: next => respond(() => {
       layout = structuredClone(next);
+      storeLayout(layout);
       return { kind: 'ok', value: undefined };
     }),
     open: target => respond<OpenReply>(() => {
@@ -811,3 +816,22 @@ function editDistance(a: string, b: string): number {
   return previous[b.length]!;
 }
 
+const layoutStorageKey = 'infergo.mock.layout';
+
+/** The layout the dev page saved earlier in this tab, if storage is available. */
+function storedLayout(): Layout | undefined {
+  try {
+    const text = typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(layoutStorageKey);
+    return text ? JSON.parse(text) as Layout : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function storeLayout(layout: Layout) {
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(layoutStorageKey, JSON.stringify(layout));
+  } catch {
+    // Storage is off (a private window): the layout lasts as long as the page.
+  }
+}
