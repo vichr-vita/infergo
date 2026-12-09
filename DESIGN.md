@@ -183,6 +183,12 @@ Node states:
 | Rule no output needs | Dashed border, name in `--muted-foreground`. |
 | Placeholder for a new item | Dashed `--primary` border, holds the name field. |
 
+At zoom 0.35 or below, names cannot be read, so nodes become plain shapes:
+the name, icon, badge, and Edit button hide, and the fill carries the kind.
+Rules are `--foreground` at 30% over `--card`, facts `--muted-foreground` at
+30%, requested outputs `--primary` at 40%, and the selected node is solid
+`--primary`. Nothing moves.
+
 ### Ports and wires
 
 - A port is an 8 px circle on the middle of a node's left edge (in) or right
@@ -193,6 +199,10 @@ Node states:
 - A wire is a 1.5 px solid curve in `--edge` from the source's right edge to
   the target's left edge, a horizontal cubic Bézier with a small arrowhead at
   the target. Wires have no labels.
+- A wire whose target sits left of its source leaves the out port to the
+  right, turns with 8 px rounded corners, runs through the gap between the two
+  nodes when one is stacked above the other, else 16 units above or below both,
+  and enters the in port from the left. It never crosses the nodes it joins.
 - A wire touching the selected node, or carrying the hovered fact, is
   `--primary`. The selected wire is `--primary` at 2 px. A wire on a cycle or
   with a type mismatch is `--error`.
@@ -210,10 +220,25 @@ Organize.
   miniature fact pill, each over a 10 px label. A tile is 48 px wide, has
   cursor `grab`, and fills with `--accent` on hover.
 - **Organize** is a `.btn-icon.btn-ghost` with the `workflow` icon and the
-  tooltip "Organize".
+  tooltip "Organize". It lays the graph out left to right with these gaps in
+  canvas units: 24 between a rule and a result it produces, 56 between a fact
+  and a rule that reads it, 16 between nodes stacked in a column, and 12 of
+  clear space between nodes packed side by side. An input moves right until
+  it sits just before its first reader.
 
 Zoom in, zoom out, and Fit sit in a second floating group at the bottom left,
 built the same way.
+
+### Minimap
+
+The minimap sits at the bottom right of the canvas while part of the graph is
+out of view and the canvas is at least 720 px wide. It is 180 px wide and 48 to
+100 px tall: a `--card` surface with a border, `--radius`, and `--shadow-xs`.
+Every node is a small rectangle, rules in `--foreground` and facts in
+`--muted-foreground`, both at 55%, the selected node in `--primary`. The part
+in view is a `--primary` outline over a `--primary` tint. A press or drag in it
+pans the view there. It takes no focus: the arrow keys and Fit are the
+keyboard path.
 
 ### Top bar
 
@@ -230,6 +255,13 @@ border, shown while a rule, fact, or wire is selected. Under 720 px it is a
 sheet at the bottom of the window, at most 50% of the height. It has a header
 (kind icon, name, close button) and short sections separated by 1 px borders.
 Section headings are 11 px, weight 500, `--muted-foreground`.
+
+### Deleting
+
+A delete, from the canvas or the inspector, asks first only when more than
+the node goes with it (rules left reading a fact nobody produces, or a
+requested output left without a producer), with focus on Keep, and otherwise
+deletes at once, because Undo brings it back.
 
 ## Do not
 

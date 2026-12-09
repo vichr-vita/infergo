@@ -24,7 +24,7 @@ any static server. Playwright can drive it the same way. The page exposes
 console or a test can call actions directly:
 
 ```js
-infergoStore.select({ fact: 'active', rule: undefined, edge: undefined, wire: undefined });
+infergoStore.select({ fact: 'active', rule: undefined, edge: undefined });
 infergoStore.apply({ op: 'add_input', fact: 'loyaltyMonths', type: 'uint64' });
 infergoStore.notify({ kind: 'info', message: 'Organized', action: { label: 'Undo', run: () => {} } });
 infergoMock.simulateConnection('lost');
@@ -83,6 +83,14 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 - Problems and History open popovers under their buttons. The keys dialog is
   a modal `<dialog>`.
 - The toast at the bottom centre shows `state.notice`.
+- The minimap (`src/graph/minimap.ts`) sits at the canvas's bottom right
+  while part of the graph is out of view and the canvas is at least 720 px
+  wide. It is `aria-hidden` and takes no focus. A press or drag in it pans.
+- At zoom 0.35 or below the canvas puts `.far` on `.graph-viewport`, and
+  nodes become plain shapes: text and icons hide and the fill shows the kind.
+- Organize's gaps are `spacing` in `src/graph/layout.ts`: 24 canvas units
+  after a rule to its result, 56 from a fact to its reader, 16 between stacked
+  nodes, and 12 of clearance between packed ones.
 
 ## Regions
 
@@ -131,7 +139,7 @@ handles a key calls `event.preventDefault()` and wins.
 set. Always pass every field, so a stale one is cleared:
 
 ```ts
-store.select({ rule: 'FinalBonus', fact: undefined, edge: undefined, wire: undefined });
+store.select({ rule: 'FinalBonus', fact: undefined, edge: undefined });
 ```
 
 The inspector shows the edge, else the fact, else the rule, and hides when
@@ -156,16 +164,16 @@ Bubbling `CustomEvent`s on `document`:
 | `toast.ts` | `mountToast(host, store)`, called once by `main.ts` |
 | `popover.ts` | `popover(button, element, options)`: an anchored popover |
 | `combobox.ts` | the ARIA combobox picker: the field keeps focus, arrows move `aria-activedescendant`, disabled options stay listed with their reason |
-| `inline.ts` | `inlineName` (rename in place) and `inlineConfirm` (delete asks once, focus starts on Keep) |
+| `inline.ts` | `inlineName` (rename in place) and `inlineConfirm`, the one delete question the inspector and the canvas share (focus starts on Keep) |
 | `actions.ts` | `applyAndSettle`, `stepAndSettle`, `previewWhileAimed`, `fixButton`, `plainKey`, `typingTarget` |
 | `names.ts`, `pickers.ts` | pure checks for names and types, and the Add read options with reasons; unit tested |
 
 **Tooltips.** Give any element, HTML or SVG, `data-tip="Text"` and optionally
 `data-tip-kbd="Ctrl Z"` (keys split on spaces). Its tooltip shows after a
 400 ms rest under a mouse or pen, and at once on keyboard focus. It hides on
-leave, press, Esc, scroll, wheel, and blur, and stays inside the viewport. It
-never takes focus or pointer events and is `aria-hidden`, so the control
-needs its own `aria-label`. Changing `data-tip` while it shows updates it.
+leave, press, Esc, scroll, wheel, and blur, never shows while a fact is
+dragged, and stays inside the viewport. It never takes focus or pointer
+events and is `aria-hidden`, so the control needs its own `aria-label`. Changing `data-tip` while it shows updates it.
 Never use `title`.
 
 **Toast.** One at a time, bottom centre. A receipt shows its label with Undo
@@ -197,6 +205,7 @@ Browser tests rely on these. Keep them stable.
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
 | `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output` |
 | `#toast` | `data-kind` is the notice kind; `[data-action="toast-action"]` is its button |
+| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, and `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right |
 
 ## Focus rule
 
