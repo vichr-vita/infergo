@@ -4,6 +4,7 @@
 // placed. Moving never touches a Go file or the history.
 const {
   test, expect, bonusNodes, bonusRules, node, ruleNode, factNode, positions, transform, fit, toast, moveTowardCentre, settled, ready, viewAtRest, tier,
+  nodesOnScreen, emptySpot,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -159,7 +160,8 @@ test('at Fit every rule name is whole and at least 10.5 px tall on screen, in th
       const text = element.querySelector('.node-label-text');
       const box = text.getBoundingClientRect();
       return {
-        name: element.dataset.rule, shown: text.textContent, height: box.height,
+        // The label breaks at invisible U+200B points, which are not part of the name.
+        name: element.dataset.rule, shown: text.textContent.replaceAll('\u200b', ''), height: box.height,
         // The name is wider than its slim card on screen, and it may overhang it. It must not be cut off at the canvas's edge.
         inside: box.left >= view.left - 0.5 && box.right <= view.right + 0.5 && box.top >= view.top - 0.5 && box.bottom <= view.bottom + 0.5,
       };
@@ -181,6 +183,7 @@ test('the view is remembered: after a reload the zoom and the pan are where they
   await page.mouse.wheel(120, 80);
   const left = await viewAtRest(page);
   expect(left.k).toBeGreaterThan(0.6);
+  const tierBefore = await tier(page);
   // The page keeps the view a moment after it stops moving: wait until storage holds this one.
   await expect.poll(() => page.evaluate(() => {
     const key = Object.keys(localStorage).find(name => name.startsWith('infergo.view:'));
@@ -193,11 +196,11 @@ test('the view is remembered: after a reload the zoom and the pan are where they
     const now = await transform(page);
     return Math.max(Math.abs(now.k - left.k) * 1000, Math.abs(now.x - left.x), Math.abs(now.y - left.y));
   }).toBeLessThan(1);
-  expect(await tier(page)).toBe('detail');
+  expect(await tier(page)).toBe(tierBefore);
 });
 
 test('a layout that puts one node far from the rest still opens on a view that shows nodes', async ({ page, editor }) => {
-  // Fit to this graph would be far below the smallest readable zoom, so the first view is that zoom at the left end.
+  // Fit to this graph would be far below the detail tier, so the first view is Actual size at the left end.
   await page.goto(editor.url);
   await ready(page);
   const nodes = Object.fromEntries(Object.entries(rounded(await positions(page))).filter(([key]) => key !== 'rule:TenureAward'));
@@ -215,5 +218,68 @@ test('a layout that puts one node far from the rest still opens on a view that s
     }).length;
   });
   await expect.poll(shown).toBeGreaterThan(0);
-  expect((await viewAtRest(page)).k).toBeGreaterThanOrEqual(0.35 - 0.001);
+  expect((await viewAtRest(page)).k).toBeCloseTo(1, 3);
+});
+
+test('the first view with nothing remembered is Actual size in the detail tier with nodes in view, and Fit then shows every node', async ({ page, editor }) => {
+  // A new browser context starts with empty storage, so nothing is remembered for this ruleset.
+  await page.goto(editor.url);
+  await ready(page);
+  const first = await viewAtRest(page);
+  expect(first.k).toBeCloseTo(1, 3);
+  expect(await tier(page)).toBe('detail');
+  // The bonus ruleset at 1440 x 900 is wider than the canvas at that zoom: the flow starts in view and the right end does not.
+  const shown = await nodesOnScreen(page);
+  expect(shown.length).toBeGreaterThan(0);
+  expect(shown.length).toBeLessThan(bonusNodes);
+
+  await fit(page);
+  expect(await tier(page)).toBe('overview');
+  expect(await nodesOnScreen(page, { whole: true })).toHaveLength(bonusNodes);
+});
+
+test('at zoom 0.8, the first zoom of the detail tier, every node name is at least 9.5 px tall on screen', async ({ app: page }) => {
+  // Zoom out once from the first view, which is Actual size: one step is 1 / 1.25.
+  await viewAtRest(page);
+  await page.locator('[data-action="zoom-out"]').click();
+  await expect.poll(async () => (await transform(page)).k).toBeCloseTo(0.8, 3);
+  expect(await tier(page)).toBe('detail');
+  const { k } = await viewAtRest(page);
+  const names = await page.locator('[data-node] .node-name').evaluateAll(elements => elements.map(element => {
+    const style = getComputedStyle(element);
+    return { node: element.closest('[data-node]').dataset.node, size: parseFloat(style.fontSize), visible: style.visibility === 'visible' };
+  }));
+  expect(names).toHaveLength(bonusNodes);
+  for (const { node: key, size, visible } of names) {
+    expect(visible, `${key}'s name shows`).toBe(true);
+    expect(size * k, `${key}'s name on screen`).toBeGreaterThanOrEqual(9.5);
+  }
+});
+
+test('at Fit, pointing at a rule names the facts it reads and produces, and pointing at a fact names it', async ({ app: page }) => {
+  await fit(page);
+  expect(await tier(page)).toBe('overview');
+  const named = () => page.locator('[data-node].named').evaluateAll(nodes => nodes.map(element => element.dataset.node).sort());
+  expect(await named()).toEqual([]);
+
+  const ids = await page.locator('[data-edge]').evaluateAll(edges => edges.map(edge => edge.dataset.edge));
+  const reads = ids.filter(id => id.startsWith('read:') && id.endsWith('>FinalBonus')).map(id => `fact:${id.slice('read:'.length, id.indexOf('>'))}`);
+  const results = ids.filter(id => id.startsWith('produce:FinalBonus>')).map(id => `fact:${id.slice(id.indexOf('>') + 1)}`);
+  expect(reads.length + results.length).toBeGreaterThan(1);
+
+  await ruleNode(page, 'FinalBonus').hover();
+  await expect.poll(named).toEqual([...reads, ...results].sort());
+  await expect(ruleNode(page, 'FinalBonus')).toHaveClass(/showing/);
+  for (const key of reads) await expect(node(page, key).locator('.node-label')).toBeVisible();
+
+  // Pointing at empty canvas lets the names go, after the short linger.
+  const empty = await emptySpot(page);
+  await page.mouse.move(empty.x, empty.y);
+  await expect.poll(named).toEqual([]);
+  await expect(ruleNode(page, 'FinalBonus')).not.toHaveClass(/showing/);
+
+  // An input has no rule above it: pointing at it names it, and only it.
+  await factNode(page, 'tenureMonths').hover();
+  await expect.poll(named).toEqual(['fact:tenureMonths']);
+  await expect(factNode(page, 'tenureMonths').locator('.node-label')).toHaveText('tenureMonths');
 });

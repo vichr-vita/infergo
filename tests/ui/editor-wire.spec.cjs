@@ -3,7 +3,7 @@
 // disk as well as the page.
 const {
   test, expect, changedLines, commentLines, ruleNode, factNode, readWire, produceWire, toast, centre, emptySpot, toCanvas, positions,
-  showNodes, pullFrom, wirePoint, nameField, typeField, settled,
+  showNodes, pullFrom, wirePoint, nameField, typeField, settled, fit, tier,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
@@ -30,6 +30,29 @@ test('pulling a fact\'s out port onto a rule adds the parameter, draws the wire,
   expect(commentLines(after)).toEqual(commentLines(before));
   await expect(readWire(page, 'financeRequired', 'ReviewRequired')).toHaveCount(1);
   await expect(problems(page)).toHaveAttribute('data-errors', '0');
+  await settled(page);
+});
+
+test('at Fit, in the overview, pulling a fact\'s out port onto a rule adds the parameter and the fact stays where it is', async ({ app: page, editor }) => {
+  const before = editor.read();
+  await fit(page);
+  expect(await tier(page)).toBe('overview');
+  const placed = await positions(page);
+
+  // An input has no rule drawn over it, and ConductClear does not read it yet.
+  await pullFrom(page, 'fact:tenureMonths', await centre(ruleNode(page, 'ConductClear')));
+  expect(editor.read()).toBe(before);
+  await page.mouse.up();
+
+  await expect(toast(page)).toContainText('Added read tenureMonths uint16 to ConductClear');
+  expect(changedLines(before, editor.read())).toEqual([{
+    line: editor.lineOf('func ConductClear('),
+    before: 'func ConductClear(disciplinaryHold bool) (conductClear bool) {',
+    after: 'func ConductClear(disciplinaryHold bool, tenureMonths uint16) (conductClear bool) {',
+  }]);
+  expect(editor.gofmtList('bonus.go')).toBe('');
+  await expect(readWire(page, 'tenureMonths', 'ConductClear')).toHaveCount(1);
+  expect(await positions(page)).toEqual(placed);
   await settled(page);
 });
 

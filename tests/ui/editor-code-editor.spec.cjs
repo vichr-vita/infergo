@@ -92,3 +92,17 @@ test('an editor command that cannot start shows an error that names --editor, an
     expect(await editor.stop()).toBe(0);
   }
 });
+
+test('a successful Edit shows one toast with the file and line, a repeat does not stack another, and it leaves after about two seconds', async ({ app: page, editor }) => {
+  await inspect(page, 'rule:TenureAward');
+  expect(await page.locator('#toast:not([hidden])').count()).toBe(0);
+  for (let press = 1; press <= 3; press++) {
+    await shownEdit(page).click();
+    await lastCall(editor, press);
+  }
+  await expect(toast(page)).toHaveAttribute('data-kind', 'opened');
+  await expect(toast(page)).toHaveText(`bonus.go:${editor.lineOf('func TenureAward(')}`);
+  await expect(page.locator('.toast')).toHaveCount(1);
+  // An error and a receipt wait six seconds; this one does not.
+  await expect(toast(page)).toHaveCount(0, { timeout: 4000 });
+});

@@ -11,12 +11,13 @@ const popover = page => page.locator('#problems-popover');
 const evaluator = page => page.locator('#evaluator');
 /**
  * The problem count of a rule: its errors, or its warnings when it has no
- * errors, in the rule's icon tile (`.node-tile.has-count`). Tiles show from
- * zoom 0.6 up, so the view zooms in on the rule first.
+ * errors, in the badge on the card's top-left corner (`.node-count`). The
+ * badge shows in the detail tier, from zoom 0.8 up, so the view zooms in on the
+ * rule first.
  */
 const count = async (page, key) => {
-  await showNode(page, key, 0.65);
-  return node(page, key).locator('.node-tile.has-count');
+  await showNode(page, key, 0.85);
+  return node(page, key).locator('.node-count');
 };
 const inspectorProblems = page => page.locator('#inspector .inspector-view:not([hidden]) .inspector-problem');
 
@@ -61,6 +62,24 @@ test('a missing producer shows on the rule, the inspector, and the popover, and 
   await expect(ruleNode(page, 'FinalBonus')).not.toHaveClass(/has-error/);
   expect(editor.read()).toBe(good);
   editor.run('go', ['build', './...']);
+});
+
+test('a rule with a finding keeps its kind icon and shows the count on its corner, and one without shows none', async ({ app: page, editor }) => {
+  editor.editOutside('bonus.go', 'return performanceScore >= 90', 'return "oops"');
+  await expect(problems(page)).toHaveAttribute('data-errors', '1');
+
+  const badge = await count(page, 'rule:ExceptionalPerformance');
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText('1');
+  await expect(badge).toHaveClass(/badge-error/);
+  // The count no longer replaces the icon: the tile keeps its function icon, and the badge sits on the card's top-left corner.
+  const card = node(page, 'rule:ExceptionalPerformance');
+  await expect(card.locator('.node-tile svg')).toBeVisible();
+  await expect(card.locator('.node-tile.has-count')).toHaveCount(0);
+  const [cardBox, badgeBox] = [await card.boundingBox(), await badge.boundingBox()];
+  expect(Math.abs(badgeBox.x - cardBox.x)).toBeLessThan(12);
+  expect(Math.abs(badgeBox.y - cardBox.y)).toBeLessThan(12);
+  await expect(node(page, 'rule:GoodPerformance').locator('.node-count')).toBeHidden();
 });
 
 test('a type mismatch shows on the wire and the reader, and the inspector\'s fix button repairs it', async ({ app: page, editor }) => {

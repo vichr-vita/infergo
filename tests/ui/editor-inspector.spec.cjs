@@ -3,7 +3,7 @@
 // bytes it leaves behind when it is undone or taken back.
 const {
   test, expect, changedLines, node, ruleNode, factNode, readWire, produceWire, toast, positions, inspect, inspector, inspectorTitle,
-  settled, emptySpot, nameField, showNode,
+  settled, emptySpot, nameField, showNode, showNodes, wirePoint, fit, nodeBoxes,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
@@ -345,4 +345,79 @@ test('Delete on the canvas asks when a rule reads the result, starts on Keep, an
   await expect(toast(page)).toContainText('Deleted rule TenureAward');
   await expect(ruleNode(page, 'TenureAward')).toHaveCount(0);
   expect(editor.read()).not.toContain('TenureAward');
+});
+
+/** The names in a list of chips in the wire inspector ("From" or "To"). */
+const edgeChips = (page, list) => view(page).locator(`ul[aria-label="${list}"] .chip-name`);
+
+/** Selects a wire by clicking it, after zooming in on the nodes it joins, and checks the inspector shows it. */
+async function selectWire(page, id, keys) {
+  await showNodes(page, keys);
+  const at = await wirePoint(page, id);
+  await page.mouse.click(at.x, at.y);
+  await expect(inspector(page)).toHaveAttribute('data-kind', 'edge');
+}
+
+test('a read wire\'s inspector names it Read, shows the fact\'s type, and lists the fact then the rule, and a chip selects its node', async ({ app: page }) => {
+  await selectWire(page, 'read:approvalsSatisfied>ReviewRequired', ['fact:approvalsSatisfied', 'rule:ReviewRequired']);
+  await expect(inspectorTitle(page)).toHaveText('Read');
+  await expect(view(page).locator('.inspector-type')).toHaveText('bool');
+  await expect(edgeChips(page, 'From')).toHaveText(['approvalsSatisfied']);
+  await expect(view(page).locator('.inspector-edge-to ul[aria-label="To"] .chip-name')).toHaveText(['ReviewRequired']);
+  // Flow order: the fact the wire leaves comes before the rule it enters.
+  expect(await view(page).locator('.inspector-edge').evaluate(line => {
+    const [from, to] = [line.querySelector('ul[aria-label="From"]'), line.querySelector('.inspector-edge-to ul[aria-label="To"]')];
+    return !!(from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING);
+  })).toBe(true);
+  // A wire without findings has no problems section, and Remove sits in the action row.
+  await expect(view(page).locator('.inspector-section:has(.inspector-problems)')).toBeHidden();
+  await expect(view(page).locator('.inspector-actions [data-action="delete"]')).toBeVisible();
+
+  await view(page).locator('ul[aria-label="To"] .chip-main').click();
+  await expect(inspector(page)).toHaveAttribute('data-kind', 'rule');
+  await expect(inspectorTitle(page)).toHaveText('ReviewRequired');
+  await expect(node(page, 'rule:ReviewRequired')).toHaveClass(/selected/);
+});
+
+test('a result wire\'s inspector names it Result and lists the rule then the fact, and a chip selects its node', async ({ app: page }) => {
+  // A second result gives a wire with room on screen: the first result of a rule sits stacked right under it.
+  await showNodes(page, ['rule:TenureEligible', 'fact:tenureEligible']);
+  await inspect(page, 'rule:TenureEligible');
+  await view(page).locator('[data-action="add-result"]').click();
+  await page.getByRole('textbox', { name: 'Result name' }).fill('tenureBand');
+  await page.getByLabel('Go type').fill('string');
+  await page.keyboard.press('Enter');
+  await expect(produceWire(page, 'TenureEligible', 'tenureBand')).toHaveCount(1);
+  await selectWire(page, 'produce:TenureEligible>tenureBand', ['rule:TenureEligible', 'fact:tenureBand']);
+
+  await expect(inspectorTitle(page)).toHaveText('Result');
+  await expect(view(page).locator('.inspector-type')).toHaveText('string');
+  await expect(edgeChips(page, 'From')).toHaveText(['TenureEligible']);
+  await expect(view(page).locator('.inspector-edge-to ul[aria-label="To"] .chip-name')).toHaveText(['tenureBand']);
+  await expect(view(page).locator('.inspector-section:has(.inspector-problems)')).toBeHidden();
+
+  await view(page).locator('ul[aria-label="To"] .chip-main').click();
+  await expect(inspector(page)).toHaveAttribute('data-kind', 'fact');
+  await expect(inspectorTitle(page)).toHaveText('tenureBand');
+});
+
+test('after a delete, focus goes to the nearest node the deleted rule was wired to', async ({ app: page }) => {
+  await fit(page);
+  const ids = await page.locator('[data-edge]').evaluateAll(edges => edges.map(edge => edge.dataset.edge));
+  const wired = [
+    ...ids.filter(id => id.startsWith('read:') && id.endsWith('>TenureAward')).map(id => `fact:${id.slice('read:'.length, id.indexOf('>'))}`),
+    ...ids.filter(id => id.startsWith('produce:TenureAward>')).map(id => `fact:${id.slice(id.indexOf('>') + 1)}`),
+  ];
+  expect(wired.length).toBeGreaterThan(1);
+  // The rule's result stays on the canvas, read by another rule, so every wired fact is left to take focus.
+  const boxes = await nodeBoxes(page);
+  const centre = key => ({ x: boxes[key].x + boxes[key].width / 2, y: boxes[key].y + boxes[key].height / 2 });
+  const distance = key => Math.hypot(centre(key).x - centre('rule:TenureAward').x, centre(key).y - centre('rule:TenureAward').y);
+  const nearest = [...wired].sort((a, b) => distance(a) - distance(b))[0];
+
+  await ruleNode(page, 'TenureAward').focus();
+  await page.keyboard.press('Delete');
+  await page.locator('.graph-confirm .inline-confirm').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(ruleNode(page, 'TenureAward')).toHaveCount(0);
+  await expect(page.locator('[data-node]:focus')).toHaveAttribute('data-node', nearest);
 });
