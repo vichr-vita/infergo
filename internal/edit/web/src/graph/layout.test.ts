@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, besideNeighbours, detourAround, restsAsEnds, wireRoute, longWire, trunks, wireStubs, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, besideNeighbours, detourAround, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -328,50 +328,12 @@ test('a detour is taken only when it stays clear of every node and trunk and is 
   assert.ok(taken.segments[1]![2].y > card.y + card.height);
 });
 
-test('a resting wire ends in straight horizontal stubs beside its ports, never a hook', () => {
-  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 700, y: 200, width: 80, height: 26 };
-  const ends = wireStubs(wireRoute(from, to), from, to, 32, 1);
-  const level = [...ends.d.matchAll(/M(-?[\d.]+),(-?[\d.]+) L(-?[\d.]+),(-?[\d.]+)/g)].map(match => match.slice(1).map(Number) as [number, number, number, number]);
-  assert.equal(level.length, 2);
-  for (const [x1, y1, x2, y2] of level) assert.ok(y1 === y2 && x2 > x1, `level and pointing right: ${ends.d}`);
-  assert.equal(level[0]![0], 100);
-  assert.equal(level[1]![2], 700 - 6, 'the arrival stub ends at the arrowhead');
-  assert.match(ends.dots, /^M[\d.]+,18 l0,0 M[\d.]+,213 l0,0$/);
-  // A result's branch leaves its rule's bottom edge: the start stub comes out of the out port instead.
-  const rule = { x: 0, y: 0, width: 120, height: 36 }, result = { x: -200, y: 100, width: 80, height: 26 };
-  const branch = wireStubs(wireRoute(rule, result, true), rule, result, 32, 1);
-  assert.match(branch.d, /^M120,18 L152,18 /);
-});
-
-test('a resting stub stops short of an unrelated node on its line, so its dot keeps clear of it', () => {
-  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 700, y: 200, width: 80, height: 26 };
-  // A pill 20 units right of the out port and one 24 units left of the arrival: each stub stops 10 units short.
-  const nodes = [{ x: 120, y: 5, width: 60, height: 26 }, { x: 600, y: 200, width: 76, height: 26 }];
-  const ends = wireStubs(wireRoute(from, to), from, to, 32, 1, nodes, 10);
-  assert.match(ends.d, /^M100,18 L110,18 M686,213 L694,213$/);
-  assert.match(ends.dots, /^M110,18 l0,0 M686,213 l0,0$/);
-  // A node off the stub's line does not shorten it.
-  assert.equal(wireStubs(wireRoute(from, to), from, to, 32, 1, [{ x: 120, y: 60, width: 60, height: 26 }], 10).d, wireStubs(wireRoute(from, to), from, to, 32, 1).d);
-});
-
 test('the trunk of a rule runs from its edge to its farthest docked result', () => {
   const positions = organize(graph, sizes);
   const rects = new Map([...positions].map(([key, at]) => [key, rectAt(at, sizes.get(key)!)] as const));
   const rule = rects.get('rule:CappedBonus')!, result = rects.get('fact:cappedBonusCents')!;
   assert.deepEqual(trunks(graph, rects).get('rule:CappedBonus'),
     { x: rule.x + elbow.trunk - 1, y: rule.y + rule.height, width: 2, height: result.y + result.height / 2 - rule.y - rule.height });
-});
-
-test('a wire rests as its two ends when its path is long or it runs under a node', () => {
-  const from = { x: 0, y: 0, width: 100, height: 36 };
-  const near = wireRoute(from, { x: 400, y: 0, width: 80, height: 26 });
-  assert.ok(!restsAsEnds(near), 'a short level wire is whole');
-  const to = { x: 700, y: 200, width: 80, height: 26 };
-  const far = wireRoute(from, to);
-  assert.ok(far.length > longWire.length && restsAsEnds(far));
-  // Short, but no clean bend past the node between: it runs under it, so it rests as its ends too.
-  const blocked = wireRoute(from, { x: 300, y: 0, width: 80, height: 36 }, false, [{ x: 150, y: -200, width: 100, height: 440 }]);
-  assert.ok(blocked.crosses && blocked.length < longWire.length && restsAsEnds(blocked));
 });
 
 test('a backward wire goes around a node in its way when the way round is short', () => {

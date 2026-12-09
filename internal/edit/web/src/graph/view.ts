@@ -45,8 +45,8 @@ export function fitTransform(bounds: Rect, width: number, height: number, insets
  * shrinking (rule names at 11 px, fact names at 10 px once they reach it) and
  * the nodes grow to hold it, with fact names shown where they fit
  * (overview.ts). The floor is where rule names reach 11 px, so nothing jumps
- * there. Below `overview`, every node is a plain shape: on the bonus ruleset,
- * rule names start to collide at about 0.32.
+ * there. Below `overview`, every node is an outline without text: on the
+ * bonus ruleset, rule names start to collide at about 0.32.
  */
 export const zoomTiers = { detail: 0.92, overview: 0.35 };
 

@@ -53,10 +53,6 @@ recipes translate directly.
 | `--error-surface`, `--warning-surface`, `--success-surface`, `--info-surface` | the colour at 8% | the colour at 16% | Badge fills, danger hover. |
 | `--edge` | `#a1a1aa` | white at 40% | Wires at rest. |
 | `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. |
-| `--edge-far` | `--muted-foreground` | white at 60% | Wires in the shapes tier. |
-| `--shape-rule` | `--foreground` at 30% over `--card` | `--foreground` at 58% over `--card` | A rule as a plain shape. |
-| `--shape-fact` | `--muted-foreground` at 30% over `--background` | `--muted-foreground` at 36% over `--background` | A fact as a plain shape. |
-| `--shape-output` | `--primary` at 40% over `--background` | `--primary` at 75% over `--background` | A requested output as a plain shape. |
 | `--overlay` | black at 24% | black at 60% | The page behind a modal dialog. |
 
 The status colours have a base for fills, borders, and dots, and a
@@ -70,8 +66,8 @@ foreground for text and icons:
 | `--info`, `--info-foreground` | `#2b7fff` | `#1447e6` | `#51a2ff` | Neutral notices. |
 
 Dark mode departs from T3 Code in one value: `--accent` is 6% white, not 4%,
-so a hover shows on black. `--edge` and the shape fills are the canvas's own
-tokens, tuned so wires and shapes stay visible on black.
+so a hover shows on black. `--edge` is the canvas's own token, tuned so wires
+stay visible but quiet on black.
 
 ### Type
 
@@ -217,17 +213,20 @@ zooming out is one look that loses detail gradually, never a second mode.
   or on two broken at a capital, and the card grows to hold them. A fact's
   name holds 10 px inside its own pill, which grows where it has room. Where
   the whole name does not fit, the pill shows a shortened name or none, inputs
-  and requested outputs first. A pill without a name is a plain pill filled with `--shape-fact`, or
-  `--shape-output` for a requested output, quieter than a named one. No two
-  nodes overlap at any zoom.
+  and requested outputs first. A pill with no room for a name keeps its
+  detail size and look and shows a `--muted-foreground` ellipsis at 10 px, so
+  it never reads as a placeholder. No two nodes overlap at any zoom, and the
+  looks never change while panning.
   Pointing at, focusing, or selecting a fact shows its whole name at once,
   above its neighbours. Doing so to a rule names those of its facts whose
   whole names have room. Parts drop out as they become too small to read or
   press: kind icons, then the icon tile, and below 0.8 the Edit button and the
   finding count, which leaves a small `--error` or `--warning` dot.
-- **Shapes**, below 0.35, draws plain shapes filled with `--shape-rule`,
-  `--shape-fact`, and `--shape-output`, the selected node in `--primary`. Text,
-  icons, badges, and Edit hide, and wires take `--edge-far`.
+- **Shapes**, below 0.35, draws each node as a small outline of itself: its
+  own fill and a border kept at 1 px on screen, `--muted-foreground` for a
+  rule, `--edge` for a fact, and `--primary` for a requested output and for
+  the selected, lit, or aimed node. Text, icons, badges, and Edit hide, and the
+  tooltip names the node.
 
 Naming forms, the delete question, and the toolbar's drag ghost are drawn at
 screen size at any zoom. The delete question opens beside its node.
@@ -244,13 +243,12 @@ screen size at any zoom. The delete question opens beside its node.
   curves. A wire into a result stacked under its rule is an elbow, like a
   branch in a tree view. Backward wires turn with rounded corners. Wires at rest
   paint under the nodes and never cross the nodes they join.
-- A long wire, or one that would run under a node, rests as its two ends:
-  a short straight stub beside each port that finishes in a 3 px dot and
-  stops at least 8 px short of any other node. It
-  shows whole while one of its nodes or stubs is pointed at, focused, or
-  selected. A wire shown whole is drawn above the nodes, at 60% where it
-  passes over a node it does not join, so it never disappears under one.
-- A wire touching the selected node or the hovered fact is `--primary`, and the
+- Every wire is drawn whole, from port to port, at every zoom and during every
+  drag: never cut into ends, never hidden. A wire that runs under a node it
+  does not join, and a wire that is lit, selected, pointed at, or in error, is
+  also drawn above the nodes at 60%, so it never disappears under one.
+- A wire under the pointer, touching the selected node, or touching the hovered
+  node is `--primary`, and the
   selected wire is `--primary` at 2 px. A wire on a cycle or with a type
   mismatch is `--error`. While a dragged fact is refused because it would close
   a cycle, that loop is `--warning` at 2 px.

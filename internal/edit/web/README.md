@@ -108,11 +108,11 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   both ways to a place that overlaps nothing, with tighter padding and, last
   of all, a shortened name when nothing else fits. Facts follow in order of
   priority (inputs, requested outputs, facts away from their producer, docked
-  results). A fact is named at rest (`.rest`) when its grown pill stays on
-  screen, clear of every other node and floating control, and inside the room
-  its wires leave. When the whole name has no room it is shortened with an
-  ellipsis (`.shortened`, at least six characters, and for a docked result at
-  least three quarters of the name), and otherwise the pill stays plain.
+  results). A fact is named at rest (`.rest`) when its grown pill stays clear
+  of every other node and inside the room its wires leave. When the whole name
+  has no room it is shortened with an ellipsis (`.shortened`, at least six
+  characters), and otherwise the pill keeps its detail size and shows only an
+  ellipsis. The looks do not depend on the pan, so panning never changes them.
   `.grow-right` marks a pill that grows from its in port, and `.dock-under`
   and `.dock-over` a result stacked on its rule. The canvas decides the looks
   again 150 ms after the view, the nodes, or the model last changed, never
@@ -124,8 +124,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   (`#drawNames`), never restyling every node on a pointer move. Leaving every
   node keeps the names for `hoverLinger` (250 ms), so they do not flicker
   between a rule and its facts.
-- Below 0.35 the viewport has `.far`, and nodes become plain shapes: text and
-  icons hide and the fill shows the kind. The overview and shapes rules are
+- Below 0.35 the viewport has `.far`, and nodes become small outlines of
+  themselves: text and icons hide, and a border kept at 1 px on screen shows
+  the kind (`--muted-foreground` for a rule, `--edge` for a fact, `--primary`
+  for a requested output). `--zoom` is set in this tier too. The overview and shapes rules are
   scoped to `.graph-nodes`, so the forms and the drag ghost in the overlay
   look the same at any zoom.
 - Naming forms, the delete question, and the toolbar drag ghost live in the
@@ -161,11 +163,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   backward wire leaves to the right, turns with 8 px corners, and runs through
   the gap between the two nodes or 16 units above or below both
   (`detourSpacing`); a route around nodes in its way may be up to 1.6 times as
-  long (`detourStretch`). A wire that is too long, or still runs under a node,
-  rests as its two ends (`longWire`, the `.long` class). `wireStubs` cuts each
-  end as a straight stub beside its port, finished with a dot (`.wire-dots`),
-  and stops it short of any unrelated node on its line. A wire shown whole is
-  copied into `svg.graph-wires-top`, above the nodes.
+  long (`detourStretch`). Every wire is drawn whole at every zoom and during
+  every gesture. A wire that still runs under a node it does not join has
+  `.crosses`; it, and a wire that is lit, selected, pointed at, in error, or on
+  a cycle, is copied into `svg.graph-wires-top`, above the nodes.
 - The last pan and zoom are kept in `localStorage` under
   `infergo.view:<package>:<files>`, read inside `try`, and used on load only
   while they still show a node; otherwise the canvas opens on its first view
@@ -308,7 +309,7 @@ Browser tests rely on these. Keep them stable.
 | `.node-rule .node-name` | a rule's name, in `.name-part` spans so it can break at a capital; `.two-lines` on the node when it does |
 | `.graph-viewport` | `.overview` or `.far` by zoom tier; `.no-icons`, `.no-tiles`, and `.no-controls` as parts drop out |
 | `.graph-minimap.yield` | the minimap hidden because the selected or new node lies under it |
-| `.graph-wires [data-edge]` | one wire, its key from `edgeKey`; `.long` when it is long or runs under a node, so it rests as its two ends until shown whole; `.open` while the pointer is on it. Copies in `svg.graph-wires-top` carry no `data-edge` |
+| `.graph-wires [data-edge]` | one wire, its key from `edgeKey`; `.crosses` when it runs under a node it does not join; `.open` while the pointer is on it. Copies in `svg.graph-wires-top` carry no `data-edge` |
 | `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |

@@ -54,10 +54,12 @@ Rules are cards and facts are pills, with wires flowing left to right. Drag
 empty canvas or scroll to pan, and pinch or use Ctrl with the wheel to zoom.
 Zoomed out, rules stay cards and facts stay pills, and their names stay a
 readable size. A name with too little room is shortened with an ellipsis, a
-rule's only as a last resort, and some facts show no name. Point at a node for
-its whole name.
-A long wire rests as two short ends with a dot and shows whole when you point
-at either end. Selecting a rule, fact, or wire opens the inspector. Each change
+rule's only as a last resort, and a fact with no room at all shows just an
+ellipsis. Point at a node for its whole name. Zoomed out furthest, nodes are
+small outlines without names.
+Every wire is drawn whole, from its source to its target, at every zoom and
+while you drag. Wires rest in a quiet grey and take the accent colour when you
+point at a wire or one of its nodes. Selecting a rule, fact, or wire opens the inspector. Each change
 shows a toast with Undo, and Undo gives back the selection the change took
 away. When a change leaves something to finish in the body, the toast says
 what, stays until you dismiss it, and offers Edit. A crossed-out signal icon in

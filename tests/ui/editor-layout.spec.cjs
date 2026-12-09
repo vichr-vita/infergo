@@ -4,7 +4,7 @@
 // placed. Moving never touches a Go file or the history.
 const {
   test, expect, bonusNodes, bonusRules, node, ruleNode, factNode, positions, transform, fit, toast, moveTowardCentre, settled, ready, viewAtRest, tier,
-  nodesOnScreen, emptySpot, nodeBoxesAtRest, overlappingBoxes,
+  nodesOnScreen, emptySpot, nodeBoxesAtRest, overlappingBoxes, centre,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -270,50 +270,83 @@ test('at zoom 0.8, one step out from the first view, every rule name and every f
   }));
   expect(names).toHaveLength(bonusNodes);
   for (const { node: key, size, visible } of names) {
-    // Every rule is named; a fact shows its name where it fits, else it is a plain pill.
+    // Every rule is named; a fact shows its name where it fits, else only an ellipsis.
     if (key.startsWith('rule:')) expect(visible, `${key}'s name shows`).toBe(true);
     if (visible) expect(size * k, `${key}'s name on screen`).toBeGreaterThanOrEqual(9.5);
   }
 });
 
-test('a resting wire shows its two ends as straight stubs, each ending in a dot at least 8 px clear of every other node', async ({ app: page }) => {
-  // The first view is Actual size; long wires there rest as their ends.
-  await viewAtRest(page);
-  await page.mouse.move(2, 2);
-  await nodeBoxesAtRest(page);
-  const ends = await page.locator('.graph-wires .wire.long').evaluateAll(groups => groups.map(group => {
-    const shown = part => getComputedStyle(group.querySelector(part)).display !== 'none';
-    const matrix = group.querySelector('.wire-ends').getScreenCTM();
-    const screen = (x, y) => ({ x: x * matrix.a + y * matrix.c + matrix.e, y: x * matrix.b + y * matrix.d + matrix.f });
-    const numbers = path => [...group.querySelector(path).getAttribute('d').matchAll(/-?[\d.]+/g)].map(Number);
-    const stubs = numbers('.wire-ends'), dots = numbers('.wire-dots');
-    return {
-      edge: group.dataset.edge, line: shown('.wire-line'), ends: shown('.wire-ends'), dots: shown('.wire-dots'),
-      // "M x1,y1 L x2,y2 M x3,y3 L x4,y4": two segments; the dots are each segment's far end.
-      segments: [[screen(stubs[0], stubs[1]), screen(stubs[2], stubs[3])], [screen(stubs[4], stubs[5]), screen(stubs[6], stubs[7])]],
-      marks: [screen(dots[0], dots[1]), screen(dots[4], dots[5])],
-    };
-  }));
-  expect(ends.length).toBeGreaterThan(0);
-  const boxes = await nodeBoxesAtRest(page);
-  const ownNodes = edge => {
-    const [kind, rest] = edge.split(':');
-    const [first, second] = rest.split('>');
-    return kind === 'read' ? [`fact:${first}`, `rule:${second}`] : [`rule:${first}`, `fact:${second}`];
-  };
-  const distance = (point, box) => Math.hypot(Math.max(box.x - point.x, 0, point.x - box.x - box.width), Math.max(box.y - point.y, 0, point.y - box.y - box.height));
-  for (const end of ends) {
-    expect([end.line, end.ends, end.dots], `${end.edge} rests as its ends`).toEqual([false, true, true]);
-    for (const [from, to] of end.segments) expect(Math.abs(from.y - to.y), `${end.edge}'s stubs are level`).toBeLessThan(0.5);
-    const own = ownNodes(end.edge);
-    for (const [key, box] of Object.entries(boxes)) {
-      if (own.includes(key)) continue;
-      // The dot is 3 px across: its centre stays 9.5 px from the box, so its edge is 8 px clear.
-      for (const mark of end.marks) expect(distance(mark, box), `${end.edge}'s dot is clear of ${key}`).toBeGreaterThanOrEqual(9);
+/** The bonus ruleset's wires: 45 reads and 26 results. */
+const bonusWires = 71;
+
+/**
+ * Every wire in the layer under the nodes, as drawn on screen: whether its line and arrowhead show, the number of
+ * subpaths its line has, the screen points where the line starts and ends and where the arrowhead's tip is, and the
+ * screen boxes of the two nodes it joins.
+ */
+const drawnWires = page => page.locator('.graph-wires:not(.graph-wires-top) [data-edge]').evaluateAll(groups => groups.map(group => {
+  const shows = element => {
+    for (let at = element; at && at.nodeType === 1; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
     }
+    const style = getComputedStyle(element);
+    const paint = element.classList.contains('wire-arrow') ? style.fill : style.stroke;
+    return paint !== 'none' && !/rgba\(.*,\s*0\)$|transparent/.test(paint) && parseFloat(style.strokeWidth) > 0;
+  };
+  const line = group.querySelector('.wire-line'), head = group.querySelector('.wire-arrow');
+  const matrix = line.getScreenCTM();
+  const screen = ({ x, y }) => ({ x: x * matrix.a + y * matrix.c + matrix.e, y: x * matrix.b + y * matrix.d + matrix.f });
+  const length = line.getTotalLength();
+  const tip = [...head.getAttribute('d').matchAll(/-?[\d.]+/g)].map(Number);
+  const [kind, names] = group.dataset.edge.split(':');
+  const [first, second] = names.split('>');
+  const [from, to] = kind === 'read' ? [`fact:${first}`, `rule:${second}`] : [`rule:${first}`, `fact:${second}`];
+  const box = key => document.querySelector(`[data-node="${CSS.escape(key)}"]`).getBoundingClientRect().toJSON();
+  return {
+    edge: group.dataset.edge, line: shows(line), head: shows(head), subpaths: (line.getAttribute('d').match(/M/gi) ?? []).length, length,
+    start: screen(line.getPointAtLength(0)), end: screen(line.getPointAtLength(length)), tip: screen({ x: tip[2], y: tip[3] }),
+    from: box(from), to: box(to),
+  };
+}));
+
+test('mid-drag at Fit and at the lowest zoom, every wire is drawn whole and visible from its source to its target', async ({ app: page }) => {
+  await fit(page);
+  for (const lowest of [false, true]) {
+    // Zoom out one step at a time until the zoom stops changing: the lowest zoom, below the overview.
+    if (lowest) {
+      for (let last = 0, k = (await viewAtRest(page)).k; k !== last; last = k, k = (await viewAtRest(page)).k) {
+        await page.locator('[data-action="zoom-out"]').click();
+      }
+      expect(await tier(page)).toBe('shapes');
+    } else expect(await tier(page)).toBe('overview');
+    const { k } = await viewAtRest(page);
+    const from = await centre(ruleNode(page, 'ProposedBonus'));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 40, from.y + 30, { steps: 8 });
+    // Held still mid-move, long enough for the view to settle under the pointer.
+    await page.waitForTimeout(400);
+    const wires = await drawnWires(page);
+    expect(wires).toHaveLength(bonusWires);
+    for (const wire of wires) {
+      expect([wire.line, wire.head], `${wire.edge} shows its line and arrowhead`).toEqual([true, true]);
+      expect(wire.subpaths, `${wire.edge} is one unbroken path`).toBe(1);
+      expect(wire.length).toBeGreaterThan(0);
+      // It leaves its source from the source's edge (the right edge, or the bottom or top edge for a result's branch).
+      const { from: source, to: target } = wire;
+      const outside = Math.hypot(Math.max(source.left - wire.start.x, 0, wire.start.x - source.right), Math.max(source.top - wire.start.y, 0, wire.start.y - source.bottom));
+      const inside = Math.min(Math.abs(wire.start.x - source.left), Math.abs(wire.start.x - source.right), Math.abs(wire.start.y - source.top), Math.abs(wire.start.y - source.bottom));
+      expect(Math.max(outside, inside), `${wire.edge} starts on its source's edge`).toBeLessThan(1.5);
+      // It arrives at the arrowhead, whose tip is on the middle of the target's left edge.
+      const middle = { x: target.left, y: target.top + target.height / 2 };
+      expect(Math.hypot(wire.tip.x - middle.x, wire.tip.y - middle.y), `${wire.edge}'s arrowhead touches its target`).toBeLessThan(1.5);
+      expect(Math.hypot(wire.end.x - (middle.x - 6 * k), wire.end.y - middle.y), `${wire.edge} reaches its arrowhead`).toBeLessThan(1.5);
+    }
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
   }
 });
-
 test('at Fit, pointing at a rule names those of its facts whose names have room, over no other node, and pointing at a fact names it', async ({ app: page }) => {
   await fit(page);
   expect(await tier(page)).toBe('overview');
