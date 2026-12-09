@@ -34,7 +34,7 @@ import { Forms, type Place, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, boundsOf, dockedResults, freeSpot, longWire, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, restsAsEnds, spacing, trunks, wireRoute, wireStubs,
+  arrowPath, boundsOf, dockedResults, freeSpot, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
@@ -281,13 +281,11 @@ class Canvas {
   #texts = new Map<string, { one: number; two?: number }>();
   /** Waits for the view and the nodes to settle before deciding the overview's looks and the wires' ends again. */
   #settleTimer?: ReturnType<typeof setTimeout>;
-  /** The zoom the wires' resting ends were last cut for. */
-  #wiresZoom?: number;
   /** Results docked under or over their rule, from the last full wire drawing. */
   #docked = new Set<string>();
   /** The node focus was on and what it was wired to, kept while a model change may delete it. */
   #leaving?: { key: string; rect: Rect; wired: string[] };
-  /** The resting wire whose end the pointer is on, shown whole. */
+  /** The wire the pointer is on, lit while it stays there. */
   #openWire?: string;
   /** A node to focus and select once a model that has it is drawn. */
   #focusWhenDrawn?: string;
@@ -422,9 +420,9 @@ class Canvas {
   }
 
   /**
-   * The zoom tier: `.overview` or `.far` on the viewport, and in overview the
-   * one custom property, --zoom, from which graph.css keeps the text and the
-   * ports at their screen size; also `.no-icons` and `.no-tiles` once the kind
+   * The zoom tier: `.overview` or `.far` on the viewport, and below the detail
+   * floor the one custom property, --zoom, from which graph.css keeps the
+   * text, the ports, and the borders at their screen size; also `.no-icons` and `.no-tiles` once the kind
    * icons and the rule's icon tile would be under 10 px, and `.no-controls`
    * once the Edit button and the count badge would be too small to press and
    * read (below 0.8; see partsAt). Each class changes
@@ -433,7 +431,7 @@ class Canvas {
    */
   #drawTier(k: number) {
     const tier = tierOf(k);
-    if (tier === 'overview' && this.#labelZoom !== k) {
+    if (tier !== 'detail' && this.#labelZoom !== k) {
       this.#labelZoom = k;
       this.#viewport.style.setProperty('--zoom', String(round(k * 1000) / 1000));
     }
@@ -861,21 +859,20 @@ class Canvas {
     const changed = this.#setOverview(overview);
     // Facts named for a rule's sake were given room against the looks before these; choose them again.
     if (changed) this.#drawNames(this.#store.state);
-    if (changed || this.#wiresZoom !== k) this.#drawWires(this.#store.state);
+    if (changed) this.#drawWires(this.#store.state);
     this.#yieldMinimap();
   }
 
   /**
    * The overview's looks at zoom `k` (see declutter in overview.ts): every rule
    * on one line or two, growing up or down; the facts named at rest where their
-   * grown pill fits inside the part of the canvas on screen, clear of the
-   * floating controls, by priority: inputs, then requested outputs, then facts
-   * away from their producer, then docked results.
+   * grown pill fits, by priority: inputs, then requested outputs, then facts
+   * away from their producer, then docked results. They depend on the zoom and
+   * the nodes only, never on the pan.
    */
   #decideOverview(k: number): Overview {
     const graph = this.#store.state.graph;
     const rects = this.#rects();
-    const unit = 1 / k;
     const docked = new Map<string, 'under' | 'over'>();
     const rules: OverviewRule[] = [];
     for (const id of graph.rules.keys()) {
@@ -891,24 +888,11 @@ class Canvas {
       if (!rect) continue;
       const dock = docked.get(key);
       facts.push({
-        // A result docked under its rule is shortened only while it keeps most of its name: cut further, what is left
-        // mostly repeats the rule's name above it.
         key, rect, text: this.#texts.get(key)?.one ?? 0, chars: info.name.length, side: dock ? 'right' : 'left',
-        ...(dock && !info.requested ? { fewest: Math.ceil(info.name.length * 0.75) } : {}),
         priority: info.input ? 0 : info.requested ? 1 : dock ? 3 : 2, ...(dock ? { dock } : {}), ...this.#wiring(key, rects, []),
       });
     }
-    const blocked: Rect[] = [];
-    for (const control of [this.#toolbar, this.#zoom, this.#minimap.element]) {
-      if (!control.offsetParent || getComputedStyle(control).visibility === 'hidden') continue;
-      const box = control.getBoundingClientRect();
-      const corner = this.#view.toGraph({ x: box.left, y: box.top });
-      blocked.push({ x: corner.x, y: corner.y, width: box.width * unit, height: box.height * unit });
-    }
-    const box = this.#viewport.getBoundingClientRect();
-    const corner = this.#view.toGraph({ x: box.left, y: box.top });
-    const free = this.#uncovered();
-    return declutter(rules, facts, k, { blocked, view: { x: corner.x, y: corner.y, width: free.width * unit, height: free.height * unit } });
+    return declutter(rules, facts, k);
   }
 
   /**
@@ -1195,14 +1179,13 @@ class Canvas {
 
   /**
    * Every wire's path, then its state, between the boxes the nodes draw
-   * (#drawnRect). A forward wire bends around the nodes and the elbow trunks
-   * it does not connect when it can do so cleanly, and a backward wire goes
-   * around the nodes in its way when it can. A wire that is long, or that
-   * still runs under a node it does not connect, rests as its two ends:
-   * straight stubs beside its ports, each with a dot (wireStubs), which alone
-   * take the pointer until it is shown whole (#drawWireStates). With `only`,
-   * just the wires touching those nodes are routed again, against the boxes
-   * the others drew before.
+   * (#drawnRect). Every wire is drawn whole, from its source's out port to its
+   * target's in port. A forward wire bends around the nodes and the elbow
+   * trunks it does not connect when it can do so cleanly, and a backward wire
+   * goes around the nodes in its way when it can; one that still runs under a
+   * node it does not connect is marked `.crosses` (#drawWireStates). With
+   * `only`, just the wires touching those nodes are routed again, against the
+   * boxes the others drew before.
    */
   #drawWires(state: State, only?: ReadonlySet<string>) {
     const { graph } = state;
@@ -1214,10 +1197,7 @@ class Canvas {
     const unitOf = new Map<string, string>();
     for (const rule of graph.rules.keys()) for (const result of dockedResults(graph, rule, places)) unitOf.set(result, ruleKey(rule));
     if (!only) this.#docked = new Set(unitOf.keys());
-    const k = this.#view.transform.k;
-    // A resting end is `longWire.end` canvas units long, and at least `longWire.screen` pixels on screen.
-    const stub = Math.max(longWire.end, longWire.screen / k), straight = 1.5 / k;
-    if (!only) { this.#wiresZoom = k; this.#wires.begin(); }
+    if (!only) this.#wires.begin();
     for (const edge of graph.edges) {
       const key = edgeKey(edge);
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
@@ -1226,26 +1206,18 @@ class Canvas {
       const source = rects.get(from), target = rects.get(to);
       if (!source || !target) continue;
       const group = only ? this.#wires.get(key) : this.#wires.part(key, '', g => {
-        g.replaceChildren(
-          svg('path', { class: 'wire-hit' }), svg('path', { class: 'wire-line' }),
-          svg('path', { class: 'wire-ends' }), svg('path', { class: 'wire-dots' }), svg('path', { class: 'wire-ends-hit' }), svg('path', { class: 'wire-arrow' }));
+        g.replaceChildren(svg('path', { class: 'wire-hit' }), svg('path', { class: 'wire-line' }), svg('path', { class: 'wire-arrow' }));
       });
       if (!group) continue;
       const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
       const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
       const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
       const route = wireRoute(source, target, edge.kind === 'produce', nodes, others);
-      const [hit, line, ends, dots, endsHit, head] = group.children;
+      const [hit, line, head] = group.children;
       setAttributes(hit!, { d: route.d });
       setAttributes(line!, { d: route.d });
       setAttributes(head!, { d: arrowPath(target) });
-      const long = restsAsEnds(route);
-      group.classList.toggle('long', long);
-      // A stub and its dot (3 px across) keep 8 px on screen clear of every node but their own.
-      const cut = long ? wireStubs(route, source, target, stub, straight, nodes, 9.5 / k) : undefined;
-      setAttributes(ends!, { d: cut?.d ?? false });
-      setAttributes(endsHit!, { d: cut?.d ?? false });
-      setAttributes(dots!, { d: cut?.dots ?? false });
+      group.classList.toggle('crosses', route.crosses);
       setAttributes(group, { 'data-edge': key });
     }
     if (!only) this.#wires.end();
@@ -1254,8 +1226,9 @@ class Canvas {
 
   /**
    * Each wire's state classes only: lit, selected, dimmed, in error. Hover and
-   * focus changes redraw just these. A wire shown whole and not dimmed also
-   * gets a copy in the layer above the nodes, so no node hides it.
+   * focus changes redraw just these. A wire in any of these states and not
+   * dimmed, or one that runs under a node it does not connect, also gets a
+   * copy in the layer above the nodes, so no node hides it.
    */
   #drawWireStates(state: State) {
     const { selection, held } = state;
@@ -1286,9 +1259,10 @@ class Canvas {
         touches(selectedKey) && 'near',
         touches(lit) && 'lit',
       ].filter(Boolean);
-      const className = ['wire', group.classList.contains('long') && 'long', ...states, dim && 'dim'].filter(Boolean).join(' ');
+      const crosses = group.classList.contains('crosses');
+      const className = ['wire', crosses && 'crosses', ...states, dim && 'dim'].filter(Boolean).join(' ');
       if (group.getAttribute('class') !== className) group.setAttribute('class', className);
-      if (!states.length || dim) continue;
+      if (dim || (!states.length && !crosses)) continue;
       const line = group.querySelector('.wire-line')!.getAttribute('d') ?? '';
       const head = group.querySelector('.wire-arrow')!.getAttribute('d') ?? '';
       const copy = this.#topWires.part(key, `${line}|${head}`, g => {
@@ -1498,7 +1472,7 @@ class Canvas {
       store.select(edge ? { edge } : {});
     });
 
-    // The pointer on a resting wire's end shows it whole, and it stays whole while the pointer is on it.
+    // The pointer on a wire lights it while it stays there.
     this.#wireLayer.addEventListener('pointerover', event => {
       const key = (event.target as Element).closest<SVGGElement>('[data-edge]')?.dataset.edge;
       if (key === this.#openWire) return;

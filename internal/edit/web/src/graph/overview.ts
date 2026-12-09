@@ -5,7 +5,7 @@
 // always show their name, shortened with an ellipsis only as the last resort;
 // a fact shows its name inside its own pill where the grown pill fits, as a
 // map declutters its labels, else as much of it as fits with an ellipsis, and
-// is a plain filled pill when even that does not fit. While the rules grow,
+// shows only an ellipsis when even that does not fit. While the rules grow,
 // inputs and requested outputs hold the room their shortest name needs.
 // Pure, so overview.test.ts runs it under Node. index.ts decides
 // the looks when the view settles, and graph.css draws the same boxes from
@@ -121,10 +121,9 @@ export type OverviewRule = Wiring & { key: string; rect: Rect; text: { one: numb
  * inputs, requested outputs, facts away from their producer, docked results);
  * `side` is the side it grows to by preference. `chars` is the name's length:
  * names are set in a monospace font, so each character is `text / chars`
- * wide, the ellipsis too. `fewest` is the fewest characters a shortened name
- * may show, `overviewSizes.chars` by default.
+ * wide, the ellipsis too.
  */
-export type OverviewFact = Wiring & { key: string; rect: Rect; text: number; chars?: number; fewest?: number; priority: number; side: Side; dock?: Dock };
+export type OverviewFact = Wiring & { key: string; rect: Rect; text: number; chars?: number; priority: number; side: Side; dock?: Dock };
 
 export type Overview = { k: number; rules: Map<string, RuleLook>; facts: Map<string, FactLook>; boxes: Map<string, Rect> };
 
@@ -155,9 +154,6 @@ function overlapArea(a: Rect, b: Rect, margin: number): number {
   return width > 0 && height > 0 ? width * height : 0;
 }
 
-const inside = (box: Rect, view: Rect) =>
-  box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
-
 /**
  * The looks of every node at zoom `k`, and the box each one draws at rest.
  *
@@ -169,17 +165,15 @@ const inside = (box: Rect, view: Rect) =>
  * shortened to the most that fits on one line with the tight padding, ending
  * in an ellipsis. Then facts in order of priority, then left to right:
  * each is named at rest when its grown pill, on its own side or else the
- * other, lies inside `view` (the part of the canvas on screen), touches no
- * box in `blocked` (the floating controls), and touches no other node as it is
- * drawn by then, nor past the nodes it is wired to (`Wiring`); a docked
- * result grows only to the right. Where the whole name fits on neither side,
+ * other, touches no other node as it is drawn by then, nor past the nodes it
+ * is wired to (`Wiring`); a docked result grows only to the right. The looks
+ * do not depend on the view, so panning never changes them. Where the whole name fits on neither side,
  * the fact is named with as many characters as fit, at least
  * `overviewSizes.chars`, and an ellipsis. `overviewSizes.gap` pixels are kept
  * between nodes. A fact left unnamed keeps its detail size and grows, when
  * named on demand, to the side where it covers least.
  */
-export function declutter(rules: readonly OverviewRule[], facts: readonly OverviewFact[], k: number,
-  options: { blocked?: readonly Rect[]; view?: Rect } = {}): Overview {
+export function declutter(rules: readonly OverviewRule[], facts: readonly OverviewFact[], k: number): Overview {
   const margin = overviewSizes.gap / k;
   const boxes = new Map<string, Rect>();
   for (const node of [...rules, ...facts]) boxes.set(node.key, node.rect);
@@ -315,10 +309,10 @@ export function declutter(rules: readonly OverviewRule[], facts: readonly Overvi
   // The facts that held room are decided from their places.
   for (const key of reserved.keys()) boxes.set(key, places.get(key)!);
 
-  // The widest shortened name of a fact that fits on one of `sides`: whole characters, at least `fact.fewest`.
+  // The widest shortened name of a fact that fits on one of `sides`: whole characters, at least `overviewSizes.chars`.
   const shortenedFact = (fact: OverviewFact, sides: readonly Side[], push: number, skip: ReadonlySet<string>) => {
     const chars = fact.chars ?? 0;
-    const fewest = Math.max(overviewSizes.chars, fact.fewest ?? 0);
+    const fewest = overviewSizes.chars;
     if (chars <= fewest + 1) return undefined;
     const char = fact.text / chars;
     for (let shown = chars - 2; shown >= fewest; shown--) {
@@ -326,8 +320,7 @@ export function declutter(rules: readonly OverviewRule[], facts: readonly Overvi
       const size = factSize(fact.rect, text, k);
       for (const side of sides) {
         const box = factBox(fact.rect, size, side, push, fact.dock);
-        const fits = (!options.view || inside(box, options.view)) && !(options.blocked ?? []).some(rect => overlaps(box, rect, margin));
-        if (fits && !cover(box, skip) && !crowds(box, fact)) return { side, box, text };
+        if (!cover(box, skip) && !crowds(box, fact)) return { side, box, text };
       }
     }
     return undefined;
@@ -341,10 +334,9 @@ export function declutter(rules: readonly OverviewRule[], facts: readonly Overvi
     const sides: Side[] = fact.dock ? ['right'] : fact.side === 'left' ? ['left', 'right'] : ['right', 'left'];
     const tried = sides.map(side => {
       const box = factBox(fact.rect, size, side, push, fact.dock);
-      const fits = (!options.view || inside(box, options.view)) && !(options.blocked ?? []).some(rect => overlaps(box, rect, margin));
-      return { side, box, area: cover(box, skip) + crowds(box, fact), fits };
+      return { side, box, area: cover(box, skip) + crowds(box, fact) };
     });
-    const named = tried.find(option => option.fits && !option.area);
+    const named = tried.find(option => !option.area);
     // When the whole name fits nowhere, the most of it that fits, ending in an ellipsis, on the preferred side first.
     const short = named ? undefined : shortenedFact(fact, sides, push, skip);
     if (named) boxes.set(fact.key, named.box);
