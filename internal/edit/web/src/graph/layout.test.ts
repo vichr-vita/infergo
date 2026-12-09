@@ -343,6 +343,17 @@ test('a resting wire ends in straight horizontal stubs beside its ports, never a
   assert.match(branch.d, /^M120,18 L152,18 /);
 });
 
+test('a resting stub stops short of an unrelated node on its line, so its dot keeps clear of it', () => {
+  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 700, y: 200, width: 80, height: 26 };
+  // A pill 20 units right of the out port and one 24 units left of the arrival: each stub stops 10 units short.
+  const nodes = [{ x: 120, y: 5, width: 60, height: 26 }, { x: 600, y: 200, width: 76, height: 26 }];
+  const ends = wireStubs(wireRoute(from, to), from, to, 32, 1, nodes, 10);
+  assert.match(ends.d, /^M100,18 L110,18 M686,213 L694,213$/);
+  assert.match(ends.dots, /^M110,18 l0,0 M686,213 l0,0$/);
+  // A node off the stub's line does not shorten it.
+  assert.equal(wireStubs(wireRoute(from, to), from, to, 32, 1, [{ x: 120, y: 60, width: 60, height: 26 }], 10).d, wireStubs(wireRoute(from, to), from, to, 32, 1).d);
+});
+
 test('the trunk of a rule runs from its edge to its farthest docked result', () => {
   const positions = organize(graph, sizes);
   const rects = new Map([...positions].map(([key, at]) => [key, rectAt(at, sizes.get(key)!)] as const));

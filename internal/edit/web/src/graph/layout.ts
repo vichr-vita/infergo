@@ -904,11 +904,14 @@ export function restsAsEnds(route: Route): boolean {
  * or down and still count as straight). A path that leaves its source
  * downwards or upwards (a result's branch) gets its start stub out of the
  * source's out port instead, so no end is ever a vertical tick or a hook.
+ * Each stub stops `clear` canvas units short of any of `nodes` (the nodes
+ * other than its own) on its line, so its dot never reads as a link to them.
  * `d` draws both stubs, the arrowhead's base included; `dots` is the terminal
  * mark at each stub's far end, a zero-length segment that a round cap draws
  * as a dot.
  */
-export function wireStubs(route: Route, from: Rect, to: Rect, length: number, tolerance: number): { d: string; dots: string } {
+export function wireStubs(route: Route, from: Rect, to: Rect, length: number, tolerance: number,
+  nodes: readonly Rect[] = [], clear = 0): { d: string; dots: string } {
   const points = route.points;
   const straight = (ordered: readonly Point[], direction: 1 | -1) => {
     const first = ordered[0]!;
@@ -925,9 +928,16 @@ export function wireStubs(route: Route, from: Rect, to: Rect, length: number, to
     start = { x: from.x + from.width, y: from.y + from.height / 2 };
     out = length;
   }
+  // Nodes on a stub's line, within `clear` above or below it.
+  const near = (y: number) => nodes.filter(node => node.y - clear < y && y < node.y + node.height + clear);
+  for (const node of near(start.y)) if (node.x >= start.x) out = Math.min(out, Math.max(0, node.x - clear - start.x));
   const tip = { x: to.x, y: to.y + to.height / 2 };
   const base = { x: tip.x - arrow.length, y: tip.y };
-  const into = Math.max(arrow.length, Math.min(length, straight([...points].reverse(), -1) + arrow.length));
+  let into = Math.max(arrow.length, Math.min(length, straight([...points].reverse(), -1) + arrow.length));
+  for (const node of near(tip.y)) {
+    const right = node.x + node.width;
+    if (right <= tip.x) into = Math.min(into, Math.max(arrow.length, tip.x - right - clear));
+  }
   const startEnd = { x: start.x + out, y: start.y };
   const tipEnd = { x: tip.x - into, y: tip.y };
   return {

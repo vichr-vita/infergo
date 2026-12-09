@@ -191,6 +191,11 @@ function factLabel(info: FactInfo, counts?: { errors: number; warnings: number }
   return `${info.name}, ${info.type}, ${info.requested ? 'requested output, ' : ''}${origin}. Read by ${plural(info.readers.length, 'rule')}.${problems ? ` ${problems}.` : ''}`;
 }
 
+/** A rule's tooltip: its requirement, and its name too when `named`, where the card hides or shortens it. */
+function ruleTip(rule: { id: string; requirement?: string }, named: boolean): string | undefined {
+  return named ? [rule.id, rule.requirement].filter(Boolean).join(' · ') : rule.requirement || undefined;
+}
+
 /** A fact's tooltip: its type and what kind of fact it is, which the pill shows only as an icon; also its name when `named`, in the shapes tier where no name shows. */
 function factTip(info: FactInfo, missing: boolean, named: boolean): string {
   const kind = missing ? 'no producer' : info.input ? 'input' : info.requested ? 'requested output' : 'derived';
@@ -359,7 +364,8 @@ class Canvas {
     for (const [key, item] of this.#nodes.entries()) {
       const name = item.element.querySelector<HTMLElement>('.node-name');
       const max = key.startsWith('rule:') ? metrics.rule.maxWidth : metrics.fact.maxWidth;
-      if (name && name.scrollWidth > name.clientWidth && (this.#sizes.get(key)?.width ?? 0) < max) cut.push(key);
+      // A name shortened on purpose below the detail floor (`.shortened`) is not cut off.
+      if (name && !item.element.classList.contains('shortened') && name.scrollWidth > name.clientWidth && (this.#sizes.get(key)?.width ?? 0) < max) cut.push(key);
     }
     return cut;
   }
@@ -419,7 +425,9 @@ class Canvas {
    * The zoom tier: `.overview` or `.far` on the viewport, and in overview the
    * one custom property, --zoom, from which graph.css keeps the text and the
    * ports at their screen size; also `.no-icons` and `.no-tiles` once the kind
-   * icons and the rule's icon tile would be under 10 px. Each class changes
+   * icons and the rule's icon tile would be under 10 px, and `.no-controls`
+   * once the Edit button and the count badge would be too small to press and
+   * read (below 0.8; see partsAt). Each class changes
    * only when the zoom crosses its threshold. Tips name the node in the shapes
    * tier, where no name shows, so a tier change redraws nodes.
    */
@@ -432,6 +440,7 @@ class Canvas {
     const parts = partsAt(k);
     this.#viewport.classList.toggle('no-icons', tier === 'overview' && !parts.icon);
     this.#viewport.classList.toggle('no-tiles', tier === 'overview' && !parts.tile);
+    this.#viewport.classList.toggle('no-controls', tier === 'overview' && !parts.controls);
     if (tier === this.#tier) return;
     this.#tier = tier;
     this.#viewport.classList.toggle('overview', tier === 'overview');
@@ -844,7 +853,10 @@ class Canvas {
       if (!rect) continue;
       const dock = docked.get(key);
       facts.push({
-        key, rect, text: this.#texts.get(key)?.one ?? 0, side: dock ? 'right' : 'left',
+        // A result docked under its rule is shortened only while it keeps most of its name: cut further, what is left
+        // mostly repeats the rule's name above it.
+        key, rect, text: this.#texts.get(key)?.one ?? 0, chars: info.name.length, side: dock ? 'right' : 'left',
+        ...(dock && !info.requested ? { fewest: Math.ceil(info.name.length * 0.75) } : {}),
         priority: info.input ? 0 : info.requested ? 1 : dock ? 3 : 2, ...(dock ? { dock } : {}), ...this.#wiring(key, rects, []),
       });
     }
@@ -911,10 +923,22 @@ class Canvas {
         property(element, '--lines', look ? String(look.lines) : undefined);
         property(element, '--lift', look?.lift ? String(look.lift) : undefined);
         property(element, '--pad', look?.tight ? `${overviewSizes.tight}px` : undefined);
+        property(element, '--t-short', look?.text === undefined ? undefined : `${round(look.text)}px`);
+        if (element.classList.contains('shortened') !== (look?.text !== undefined)) {
+          element.classList.toggle('shortened', look?.text !== undefined);
+          // A shortened name is whole in the tooltip.
+          const rule = this.#store.state.graph.rules.get(keyName(key));
+          const tip = rule && ruleTip(rule, look?.text !== undefined || this.#tier === 'shapes');
+          if (tip) element.dataset.tip = tip;
+          else delete element.dataset.tip;
+          changed = true;
+        }
         continue;
       }
       const look = overview?.facts.get(key);
       if (element.classList.contains('rest') !== !!look?.rest) { element.classList.toggle('rest', !!look?.rest); changed = true; }
+      property(element, '--t-short', look?.text === undefined ? undefined : `${round(look.text)}px`);
+      if (element.classList.contains('shortened') !== (look?.text !== undefined)) { element.classList.toggle('shortened', look?.text !== undefined); changed = true; }
       if (element.classList.contains('grow-right') !== (look?.side === 'right')) { element.classList.toggle('grow-right', look?.side === 'right'); changed = true; }
       for (const dock of ['under', 'over'] as const) {
         if (element.classList.contains(`dock-${dock}`) !== (look?.dock === dock)) { element.classList.toggle(`dock-${dock}`, look?.dock === dock); changed = true; }
@@ -944,12 +968,14 @@ class Canvas {
     if (key.startsWith('rule:')) {
       const look = overview.rules.get(key);
       if (!look || !text) return rect;
-      return ruleBox(rect, ruleSize(rect, look.lines === 2 ? text.two ?? text.one : text.one, look.lines, k, undefined, look.tight ? overviewSizes.tight : overviewSizes.pad), look.lift);
+      const shown = look.text ?? (look.lines === 2 ? text.two ?? text.one : text.one);
+      return ruleBox(rect, ruleSize(rect, shown, look.lines, k, undefined, look.tight ? overviewSizes.tight : overviewSizes.pad), look.lift);
     }
     const look = overview.facts.get(key);
     if (!look) return rect;
-    const named = look.rest || this.#named.has(key);
-    return factBox(rect, named && text ? factSize(rect, text.one, k) : rect, look.side, look.push, look.dock);
+    // Named on demand, the name is whole; at rest it may be shortened.
+    const shown = this.#named.has(key) ? text?.one : look.rest ? look.text ?? text?.one : undefined;
+    return factBox(rect, shown !== undefined ? factSize(rect, shown, k) : rect, look.side, look.push, look.dock);
   }
 
   /** The pointer is over node `key`, or over no node. Leaving every node lingers a moment before it counts. */
@@ -996,13 +1022,14 @@ class Canvas {
         this.#isMoving(key) && 'moving',
         this.#showing.has(key) && 'showing',
         this.#overview?.rules.get(key)?.lines === 2 && 'two-lines',
+        this.#overview?.rules.get(key)?.text !== undefined && 'shortened',
       ].filter(Boolean).join(' ');
-      // While names are hidden, the tooltip names the rule.
-      const named = this.#tier === 'shapes';
+      // While the name is hidden or shortened, the tooltip names the rule.
+      const named = this.#tier === 'shapes' || this.#overview?.rules.get(key)?.text !== undefined;
       setAttributes(element, {
         'data-node': key, 'data-rule': rule.id, 'data-drop-rule': rule.id, role: 'group', 'aria-roledescription': 'rule',
         'aria-label': ruleLabel(graph, rule.id, counts),
-        'data-tip': named ? [rule.id, rule.requirement].filter(Boolean).join(' · ') : rule.requirement || undefined, 'data-tip-side': 'above',
+        'data-tip': ruleTip(rule, named), 'data-tip-side': 'above',
         'aria-keyshortcuts': 'Enter W A F2 Delete', 'aria-current': selection.rule === rule.id ? 'true' : undefined,
       });
       this.#drawName(element.querySelector<HTMLElement>('.node-name')!, rule.id);
@@ -1030,6 +1057,7 @@ class Canvas {
         this.#isMoving(key) && 'moving',
         this.#named.has(key) && 'named',
         this.#overview?.facts.get(key)?.rest && 'rest',
+        this.#overview?.facts.get(key)?.text !== undefined && 'shortened',
         this.#overview?.facts.get(key)?.side === 'right' && 'grow-right',
         this.#overview?.facts.get(key)?.dock && `dock-${this.#overview.facts.get(key)!.dock}`,
       ].filter(Boolean).join(' ');
@@ -1175,7 +1203,8 @@ class Canvas {
       setAttributes(head!, { d: arrowPath(target) });
       const long = restsAsEnds(route);
       group.classList.toggle('long', long);
-      const cut = long ? wireStubs(route, source, target, stub, straight) : undefined;
+      // A stub and its dot (3 px across) keep 8 px on screen clear of every node but their own.
+      const cut = long ? wireStubs(route, source, target, stub, straight, nodes, 9.5 / k) : undefined;
       setAttributes(ends!, { d: cut?.d ?? false });
       setAttributes(endsHit!, { d: cut?.d ?? false });
       setAttributes(dots!, { d: cut?.dots ?? false });
