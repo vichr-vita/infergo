@@ -92,28 +92,41 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 - The minimap (`src/graph/minimap.ts`) sits at the canvas's bottom right
   while part of the graph is out of view and the canvas is at least 720 px
   wide. It is `aria-hidden` and takes no focus. A press or drag in it pans.
-- The zoom tiers are `zoomTiers` in `src/graph/view.ts`: detail from 0.8,
-  where a 12 px name is 9.6 px on screen. From 0.35 to 0.8 the canvas puts
-  `.overview` on `.graph-viewport` and sets `--zoom` there (only when the zoom
-  changes), which keeps each rule's `.node-label` (the card grown to hold its
-  name), each fact's name plate, and the ports at their screen size. A fact's
-  plate shows while it has `.named`, and ends at its out port unless it also
-  has `.plate-after`; a rule whose facts are named has `.showing`. The canvas
-  toggles those classes on the nodes that change (`#drawNames`), never
-  restyling every node on a pointer move. Leaving every node keeps the names
-  for `hoverLinger` (250 ms), so they do not flicker between a rule and its
-  facts. At rest a fact whose plate fits has `.rest` (and `.rest-after` for a
-  plate after its port): `restPlates` in `src/graph/plates.ts` places them as a
-  map places labels. Inputs go first, then requested outputs, then other
-  facts, then docked results, each on its usual side or else the other, and
-  only where the plate stays on screen and covers no rule card, other pill or
-  plate, or floating control. The canvas places them again 150 ms after the
-  view, the nodes, or the model last changed, never during a gesture. It also sets
-  `--grown` on each rule, the width of its grown card, where the out port
-  goes. Below 0.35 it puts `.far` there, and
-  nodes become plain shapes: text and icons hide and the fill shows the kind.
-  The overview and shapes rules are scoped to `.graph-nodes`, so the forms
-  and the drag ghost in the overlay look the same at any zoom.
+- The zoom tiers are `zoomTiers` in `src/graph/view.ts`: detail from 0.92,
+  where a 12 px rule name is 11 px on screen, overview from 0.35, and shapes
+  below. In the overview the canvas puts `.overview` on `.graph-viewport` and
+  sets `--zoom` there (only when the zoom changes). Nodes keep their detail
+  anatomy and their text stops shrinking: rule names hold 11 px and fact names
+  10 px on screen, and a node grows just enough to hold its name. Parts drop
+  out by size (`partsAt` in `src/graph/overview.ts`): `.no-icons` on the
+  viewport hides the kind icons, `.no-tiles` the rule's icon tile, and
+  `.no-controls`, below 0.8, hides Edit and turns the finding count into a dot.
+- `declutter` in `src/graph/overview.ts` decides each node's look in the
+  overview. It is a pure function of the node rectangles, the name widths, and
+  the zoom. Inputs and requested outputs first reserve room for a short name.
+  Each rule then takes one line or two (`.two-lines`), growing up, down, or
+  both ways to a place that overlaps nothing, with tighter padding and, last
+  of all, a shortened name when nothing else fits. Facts follow in order of
+  priority (inputs, requested outputs, facts away from their producer, docked
+  results). A fact is named at rest (`.rest`) when its grown pill stays on
+  screen, clear of every other node and floating control, and inside the room
+  its wires leave. When the whole name has no room it is shortened with an
+  ellipsis (`.shortened`, at least six characters, and for a docked result at
+  least three quarters of the name), and otherwise the pill stays plain.
+  `.grow-right` marks a pill that grows from its in port, and `.dock-under`
+  and `.dock-over` a result stacked on its rule. The canvas decides the looks
+  again 150 ms after the view, the nodes, or the model last changed, never
+  during a gesture, and draws them through per-node custom properties.
+- A fact hovered, focused, selected, pulled, or found has `.named` and shows
+  its whole name above its neighbours, and a rule whose facts are named has
+  `.showing`. The canvas toggles those classes on the nodes that change
+  (`#drawNames`), never restyling every node on a pointer move. Leaving every
+  node keeps the names for `hoverLinger` (250 ms), so they do not flicker
+  between a rule and its facts.
+- Below 0.35 the viewport has `.far`, and nodes become plain shapes: text and
+  icons hide and the fill shows the kind. The overview and shapes rules are
+  scoped to `.graph-nodes`, so the forms and the drag ghost in the overlay
+  look the same at any zoom.
 - Naming forms, the delete question, and the toolbar drag ghost live in the
   unscaled `.graph-overlay` and never move the view. `Forms` (in
   `src/graph/forms.ts`) asks a `Place` function for each form's top-left on
@@ -148,7 +161,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   the gap between the two nodes or 16 units above or below both
   (`detourSpacing`); a route around nodes in its way may be up to 1.6 times as
   long (`detourStretch`). A wire that is too long, or still runs under a node,
-  rests as its two ends (`longWire`, the `.long` class).
+  rests as its two ends (`longWire`, the `.long` class). `wireStubs` cuts each
+  end as a straight stub beside its port, finished with a dot (`.wire-dots`),
+  and stops it short of any unrelated node on its line. A wire shown whole is
+  copied into `svg.graph-wires-top`, above the nodes.
 - The last pan and zoom are kept in `localStorage` under
   `infergo.view:<package>:<files>`, read inside `try`, and used on load only
   while they still show a node; otherwise the canvas opens on its first view
@@ -250,9 +266,10 @@ Never use `title`.
 
 **Toast.** One at a time, bottom centre of the canvas. A receipt shows its
 label with Undo (the newest applied entry) or Redo (just undone), and redraws
-when the history changes, which may arrive after the receipt. A receipt's
-`note` is behind an info icon (`.toast-note`) after the label: its tooltip,
-and the toast's accessible description. A label too long for the toast ends
+when the history changes, which may arrive after the receipt. A receipt with a
+`note` has the warning look (`.toast-warning`), shows the note as a second
+line (`.toast-note`), adds Edit, which opens the rule the receipt changed, and
+a dismiss button, and stays until dismissed or the next notice. A label too long for the toast ends
 in an ellipsis and is whole in its tooltip. A refusal has the warning
 look, an error the error look, and an info notice shows its message and its
 optional action. After Edit, an `opened` notice shows only `file:line` with
@@ -284,10 +301,13 @@ Browser tests rely on these. Keep them stable.
 | `#connection` | shown while the connection is lost |
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
 | `#inspector [data-action]` | `edit`, `rename`, `delete`, `close`, `add-read`, `add-result`, `request-output`; `edit`, `rename`, and `delete` sit in `.inspector-actions` at the top of the rule and fact views |
-| `#toast` | `data-kind` is the notice kind (`receipt`, `refusal`, `error`, `info`, or `opened` after Edit); `[data-action="toast-action"]` is its button |
-| `[data-node].named` | in the overview tier, a fact whose name plate shows; `.plate-after` puts the plate after its out port; a rule whose facts are named has `.showing` |
-| `[data-node].rest` | in the overview tier, a fact named at rest because its plate fits; `.rest-after` puts that plate after its out port |
-| `.graph-wires [data-edge]` | one wire, its key from `edgeKey`; `.long` when it is long or runs under a node, so it rests as its two ends until shown whole; `.open` while the pointer is on it |
+| `#toast` | `data-kind` is the notice kind (`receipt`, `refusal`, `error`, `info`, or `opened` after Edit); `[data-action="toast-action"]` is its button; a receipt with a note adds `.toast-note`, `[data-action="toast-edit"]`, and `[data-action="toast-dismiss"]` |
+| `[data-node].named` | in the overview tier, a fact showing its whole name on demand; a rule whose facts are named has `.showing` |
+| `[data-node].rest` | in the overview tier, a fact named at rest; `.shortened` when that name ends in an ellipsis (also on a rule whose name is cut short) |
+| `.node-rule .node-name` | a rule's name, in `.name-part` spans so it can break at a capital; `.two-lines` on the node when it does |
+| `.graph-viewport` | `.overview` or `.far` by zoom tier; `.no-icons`, `.no-tiles`, and `.no-controls` as parts drop out |
+| `.graph-minimap.yield` | the minimap hidden because the selected or new node lies under it |
+| `.graph-wires [data-edge]` | one wire, its key from `edgeKey`; `.long` when it is long or runs under a node, so it rests as its two ends until shown whole; `.open` while the pointer is on it. Copies in `svg.graph-wires-top` carry no `data-edge` |
 | `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
@@ -309,7 +329,9 @@ caret, the open picker, and the keyboard user's place.
 - When something hides the element that has focus, move focus somewhere
   sensible: the inspector moves it to the new view's heading or to
   `#graph-root`. After a delete, the canvas focuses the nearest node the
-  deleted one was wired to, else the nearest node.
+  deleted one was wired to, else the nearest node. After an undo or redo,
+  `store.onRestore` names the node the change was about, and the canvas
+  selects and focuses it when focus is on the page, the canvas, or the toast.
 
 ## Styles
 

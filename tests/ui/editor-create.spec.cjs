@@ -279,25 +279,26 @@ test('a toolbar drop onto a node puts the new node on the nearest free spot, cle
   expect(overlappingBoxes(boxes).filter(pair => pair.includes('fact:loyaltyYears'))).toEqual([]);
 });
 
-test('the minimap yields to a node created under it', async ({ app: page }) => {
-  // The first view shows the left end of a graph wider than the canvas, so the minimap is up. Pan the graph up and
-  // away from the bottom right, then drop an input just left of the minimap: the new pill reaches under it.
+test('the minimap yields to the selected node while that node lies under it, and comes back when it does not', async ({ app: page }) => {
+  // The first view shows the left end of a graph wider than the canvas, so the minimap is up.
   const minimap = page.locator('.graph-minimap');
   await expect(minimap).toBeVisible();
-  const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
-  await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
-  await page.mouse.wheel(0, 400);
+  await factNode(page, 'role').click();
+  await expect(inspectorTitle(page)).toHaveText('role');
   await viewAtRest(page);
   await expect(minimap).toBeVisible();
-  const box = await minimap.boundingBox();
-  await dragTile(page, 'input', { x: box.x - 16, y: box.y + box.height / 2 });
-  await expect(nameField(page)).toBeFocused();
-  await page.keyboard.type('loyaltyYears');
-  await typeField(page).fill('uint8');
-  await page.keyboard.press('Enter');
-  await expect(factNode(page, 'loyaltyYears')).toBeVisible();
-  const created = await factNode(page, 'loyaltyYears').boundingBox();
-  expect(created.x + created.width, 'the new pill reaches under the minimap').toBeGreaterThan(box.x);
+  // Pan the canvas with the wheel until the selected pill sits on the minimap.
+  const map = await minimap.boundingBox();
+  const pill = await factNode(page, 'role').boundingBox();
+  const move = { x: map.x + map.width / 2 - (pill.x + pill.width / 2), y: map.y + map.height / 2 - (pill.y + pill.height / 2) };
+  const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+  await page.mouse.move(view.x + view.width / 3, view.y + view.height / 3);
+  await page.mouse.wheel(-move.x, -move.y);
+  await viewAtRest(page);
   await expect(minimap).toHaveClass(/yield/);
   await expect(minimap).toBeHidden();
+  await page.mouse.wheel(0, 200);
+  await viewAtRest(page);
+  await expect(minimap).not.toHaveClass(/yield/);
+  await expect(minimap).toBeVisible();
 });

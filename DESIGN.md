@@ -216,7 +216,9 @@ zooming out is one look that loses detail gradually, never a second mode.
   or on two broken at a capital, and the card grows to hold them. A fact's
   name holds 10 px inside its own pill, which grows where it has room. Where
   the whole name does not fit, the pill shows a shortened name or none, inputs
-  and requested outputs first. A pill without a name is still a solid pill.
+  and requested outputs first. A pill without a name is a plain pill filled with `--shape-fact`, or
+  `--shape-output` for a requested output, quieter than a named one. No two
+  nodes overlap at any zoom.
   Pointing at, focusing, or selecting a fact or a rule wired to it shows the
   whole name at once. Parts drop out as they become too small to read or
   press: kind icons, then the icon tile, and below 0.8 the Edit button and the
@@ -241,7 +243,8 @@ screen size at any zoom. The delete question opens beside its node.
   branch in a tree view. Backward wires turn with rounded corners. Wires at rest
   paint under the nodes and never cross the nodes they join.
 - A long wire, or one that would run under a node, rests as its two ends:
-  a short straight stub beside each port that finishes in a 3 px dot. It
+  a short straight stub beside each port that finishes in a 3 px dot and
+  stops at least 8 px short of any other node. It
   shows whole while one of its nodes or stubs is pointed at, focused, or
   selected. A wire shown whole is drawn above the nodes, at 60% where it
   passes over a node it does not join, so it never disappears under one.

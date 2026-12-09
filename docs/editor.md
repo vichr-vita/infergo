@@ -53,7 +53,8 @@ clone.
 Rules are cards and facts are pills, with wires flowing left to right. Drag
 empty canvas or scroll to pan, and pinch or use Ctrl with the wheel to zoom.
 Zoomed out, rules stay cards and facts stay pills. Rule names stay readable,
-and a fact shows its name where there is room and whenever you point at it.
+and a fact shows its name where there is room, shortened with an ellipsis
+where there is less, and whole whenever you point at it.
 A long wire rests as two short ends with a dot and shows whole when you point
 at either end. Selecting a rule, fact, or wire opens the inspector. Each change
 shows a toast with Undo, and Undo gives back the selection the change took
