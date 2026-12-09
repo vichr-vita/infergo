@@ -1,0 +1,39 @@
+// Reproductions of faults that Bombadil's exploration of the editor found
+// (tests/bombadil, .agents/skills/run-bombadil/SKILL.md). Each test is the
+// shortest path to one fault. A fault in the canvas drawing that is not fixed
+// yet is marked with test.fail, so the test passes while the fault is there and
+// fails as soon as it is gone, which is the moment to remove the mark.
+const { test, expect, fit, nodeBoxesAtRest, factNode, transform } = require('./editor-fixture.cjs');
+
+/** How far the wire from `fact` into `rule` starts from the fact's drawn right edge, in canvas units. */
+async function gapAtSource(page, fact, rule) {
+  const { x, k } = await transform(page);
+  return page.evaluate(({ fact, rule, x, k }) => {
+    const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
+    const pill = document.querySelector(`.graph-nodes [data-node="fact:${fact}"]`).getBoundingClientRect();
+    const line = document.querySelector(`.graph-wires [data-edge="read:${fact}>${rule}"] .wire-line`);
+    return line.getPointAtLength(0).x - (pill.right - view.left - x) / k;
+  }, { fact, rule, x, k });
+}
+
+test('a wire still starts at its fact when the zoom changes while the fact shows its whole name', async ({ app: page }) => {
+  test.fail(true, 'Canvas drawing fault, not fixed yet: the wires are drawn from the box of the whole name and stay there when the fact goes back to its shortened name.');
+  await fit(page);
+  await nodeBoxesAtRest(page);
+  // At Fit this requested output rests under its rule with its name cut short, and shows the whole name under the pointer.
+  const pill = factNode(page, 'finalBonusCents');
+  await expect(pill).toHaveClass(/shortened/);
+  await pill.hover();
+  await expect(pill).toHaveClass(/named/);
+  expect(Math.abs(await gapAtSource(page, 'finalBonusCents', 'PaymentReady'))).toBeLessThanOrEqual(2);
+
+  // Zooming in a little moves the pill out from under the pointer, and the canvas draws every wire again.
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -30);
+  await page.keyboard.up('Control');
+  await nodeBoxesAtRest(page);
+  await expect(pill).toHaveClass(/shortened/);
+  await expect(pill).not.toHaveClass(/named/);
+
+  await expect.poll(async () => Math.abs(await gapAtSource(page, 'finalBonusCents', 'PaymentReady')), { timeout: 3000 }).toBeLessThanOrEqual(2);
+});
