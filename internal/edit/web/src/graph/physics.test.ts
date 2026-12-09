@@ -158,17 +158,69 @@ test('a body pushed by the held one pushes the next along, and all hang still wh
   assert.ok(lower >= below + 36, `and has pushed lower out of its own way: ${lower}`);
 });
 
-test('a glide returns every node on its own, later ones waiting their turn, and without overshooting by more than a unit', () => {
+test('a glide returns every node on its own, all in step, and without overshooting by more than a unit', () => {
   const simulation = new Simulation();
-  simulation.glide(new Map([['near', { x: -300, y: 40 }], ['far', { x: -300, y: 40 }]]), key => key === 'far' ? 0.1 : 0);
+  simulation.glide(new Map([['near', { x: -300, y: 40 }], ['far', { x: -150, y: 20 }]]));
   assert.equal(simulation.gliding, true);
-  simulation.advance(frame);
-  assert.ok(simulation.offset('near')!.x > -300);
-  assert.deepEqual(simulation.offset('far'), { x: -300, y: 40 }, 'still waiting');
   let furthest = 0;
-  const frames = settle(simulation, 6, () => { furthest = Math.max(furthest, simulation.offset('near')?.x ?? 0, simulation.offset('far')?.x ?? 0); });
+  const frames = settle(simulation, 6, () => {
+    const near = simulation.offset('near'), far = simulation.offset('far');
+    furthest = Math.max(furthest, near?.x ?? 0, far?.x ?? 0);
+    // In step: each is the same share of its way home, so a wire between them never turns round.
+    if (near && far) assert.ok(Math.abs(near.x - 2 * far.x) < 1e-6);
+  });
   assert.ok(furthest < 1, `overshoot: ${furthest}`);
   assert.ok(frames < 1.2 / frame, `a glide of 300 units ends within 1.2 seconds: ${frames} frames`);
   assert.equal(simulation.gliding, false);
   assert.deepEqual(simulation.displaced(), []);
+});
+
+test('a pull reaches three wires from the held body and no further', () => {
+  const simulation = new Simulation();
+  const { bodies, links } = chain(6);
+  simulation.setWorld(bodies, links, 0);
+  simulation.drag({ x: 0, y: 400 });
+  settle(simulation);
+  const followed = ['n1', 'n2', 'n3'].map(key => simulation.offset(key)?.y ?? 0);
+  assert.ok(followed[0]! > followed[1]! && followed[1]! > followed[2]! && followed[2]! > 0, `each follows less: ${followed}`);
+  assert.equal(simulation.offset('n4'), undefined);
+  assert.equal(simulation.offset('n5'), undefined);
+});
+
+test('a wire never pulls a body into another: it stops a margin short and hangs still', () => {
+  const simulation = new Simulation();
+  // The held body is wired to `pulled`, and `bystander` sits 30 units below `pulled`, wired to nothing.
+  const bodies: Body[] = [
+    { keys: ['held'], rect: { x: 0, y: 0, width: 200, height: 36 } },
+    { keys: ['pulled'], rect: { x: 240, y: 0, width: 200, height: 36 } },
+    { keys: ['bystander'], rect: { x: 240, y: 66, width: 200, height: 36 } },
+  ];
+  simulation.setWorld(bodies, [{ from: 0, to: 1 }], 0);
+  simulation.drag({ x: 0, y: 500 });
+  settle(simulation);
+  assert.equal(simulation.awake, false, 'asleep while held still');
+  assert.equal(simulation.offset('bystander'), undefined, 'nothing pushes the bystander');
+  const pulled = simulation.offset('pulled')!.y;
+  assert.ok(Math.abs(pulled - (30 - motion.margin)) < 0.5, `the pulled body stops a margin short of the bystander: ${pulled}`);
+});
+
+test('the calm springs follow less far and return without overshooting', () => {
+  const follow = (calm: boolean) => {
+    const simulation = new Simulation();
+    simulation.calm = calm;
+    const { bodies, links } = chain(2);
+    simulation.setWorld(bodies, links, 0);
+    simulation.drag({ x: 0, y: 300 });
+    settle(simulation);
+    const held = simulation.offset('n1')!.y;
+    simulation.release(false);
+    simulation.setWorld(bodies, links);
+    let lowest = Infinity;
+    settle(simulation, 6, () => { lowest = Math.min(lowest, simulation.offset('n1')?.y ?? 0); });
+    return { held, lowest };
+  };
+  const lively = follow(false), calm = follow(true);
+  assert.ok(calm.held < lively.held * 0.7, `calm follows less: ${calm.held} against ${lively.held}`);
+  assert.ok(lively.lowest < -1, `the lively spring overshoots: ${lively.lowest}`);
+  assert.ok(calm.lowest > -0.5, `the calm one does not: ${calm.lowest}`);
 });

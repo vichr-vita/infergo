@@ -30,6 +30,15 @@ export const motion = {
   coupling: 150,
   /** and feels a difference of at most this much, so a long drag leads its neighbours only a little way. */
   reach: 190,
+  /**
+   * While a body is held, a wire's share of that pull by how many wires lie between it and the held body: whole at
+   * the held body, less one and two wires on, and none beyond, so a drag moves a neighbourhood and not the graph.
+   */
+  hops: [1, 0.4, 0.12],
+  /** Light mode is calmer: a weaker pull, a spring that returns without overshooting, and this share of every kick. */
+  calmCoupling: 70,
+  calmDamping: 30,
+  calmKick: 0.5,
   /** Bodies make room for the held one while their boxes are closer than this, */
   margin: 10,
   /** giving way by this share of the overlap each step, */
@@ -38,7 +47,7 @@ export const motion = {
   sideHold: 16,
   /** A wire that runs left to right at rest keeps at least this gap between its ends, or its resting gap if smaller. */
   flowGap: 8,
-  /** The spring of a glide (Organize, the first draw): close to critically damped. */
+  /** The spring of a glide (Organize, its Undo, the first draw): close to critically damped. */
   glideStiffness: 150,
   glideDamping: 23,
   /** A body closer than this to its anchor and slower than this is at rest. */
@@ -50,9 +59,9 @@ export const motion = {
   timeout: 4,
 };
 
-type State = { x: number; y: number; vx: number; vy: number; wait: number };
+type State = { x: number; y: number; vx: number; vy: number };
 
-const still = (): State => ({ x: 0, y: 0, vx: 0, vy: 0, wait: 0 });
+const still = (): State => ({ x: 0, y: 0, vx: 0, vy: 0 });
 
 /** The saturating pull of a wire: the difference itself while small, never longer than `motion.reach`. */
 function pull(dx: number, dy: number): Point {
@@ -65,6 +74,8 @@ export class Simulation {
   #links: Link[] = [];
   /** For each link, how far its source may gain on its target along x; undefined for a wire that runs backwards at rest. */
   #room: (number | undefined)[] = [];
+  /** For each link, its share of the pull: see `motion.hops`. */
+  #shares: number[] = [];
   #states: State[] = [];
   #index = new Map<string, number>();
   /** Pairs of bodies, as `low * count + high`, whose anchors already overlap: the author put them so, and they never push each other. */
@@ -78,6 +89,9 @@ export class Simulation {
   #elapsed = 0;
   /** Time handed to advance and not yet stepped through. */
   #owed = 0;
+
+  /** Whether the springs are the calm ones of Light mode. The canvas sets it. */
+  calm = false;
 
   /** Whether another step would move anything. The canvas runs its frame loop only while this is true. */
   get awake(): boolean { return this.#awake; }
@@ -123,7 +137,26 @@ export class Simulation {
       const gap = bodies[to]!.rect.x - (bodies[from]!.rect.x + bodies[from]!.rect.width);
       return gap >= 0 ? gap - Math.min(gap, motion.flowGap) : undefined;
     });
+    const hops = this.#hopsFromHeld();
+    this.#shares = this.#links.map(({ from, to }) => hops ? motion.hops[Math.min(hops[from]!, hops[to]!)] ?? 0 : 1);
     this.#stir();
+  }
+
+  /** How many wires lie between each body and the held one (Infinity where none connect them); undefined with nothing held. */
+  #hopsFromHeld(): number[] | undefined {
+    if (this.#held < 0) return undefined;
+    const hops = this.#bodies.map(() => Infinity);
+    hops[this.#held] = 0;
+    for (let reached = [this.#held], hop = 1; reached.length; hop++) {
+      const next: number[] = [];
+      for (const { from, to } of this.#links) {
+        for (const [near, far] of [[from, to], [to, from]] as const) {
+          if (reached.includes(near) && hops[far] === Infinity) { hops[far] = hop; next.push(far); }
+        }
+      }
+      reached = next;
+    }
+    return hops;
   }
 
   /** Moves the held body `offset` away from where it was picked up. Its neighbours follow on the next steps. */
@@ -150,19 +183,21 @@ export class Simulation {
 
   /**
    * Starts every node in `offsets` that far from its anchor and lets each
-   * return on its own, after `delay(key)` seconds, without pushing or pulling
-   * the others: Organize, its Undo, and the first draw. The glide ends when
-   * the simulation falls asleep or setWorld is called.
+   * return on its own, without pushing or pulling the others: Organize, its
+   * Undo, and the first draw. All move in step, so a wire that runs forward
+   * before and after runs forward throughout. The glide ends when the
+   * simulation falls asleep or setWorld is called.
    */
-  glide(offsets: ReadonlyMap<string, Point>, delay: (key: string) => number) {
+  glide(offsets: ReadonlyMap<string, Point>) {
     this.#bodies = [...offsets.keys()].map(key => ({ keys: [key], rect: { x: 0, y: 0, width: 0, height: 0 } }));
     this.#links = [];
     this.#room = [];
+    this.#shares = [];
     this.#together = new Set();
     this.#held = -1;
     this.#gliding = true;
     this.#index = new Map(this.#bodies.map((body, index) => [body.keys[0]!, index]));
-    this.#states = [...offsets].map(([key, offset]) => ({ ...still(), x: offset.x, y: offset.y, wait: delay(key) }));
+    this.#states = [...offsets.values()].map(offset => ({ ...still(), x: offset.x, y: offset.y }));
     this.#stir();
     // With nothing to move there is no glide, and the canvas sets the world again.
     this.#gliding = this.#awake;
@@ -173,8 +208,19 @@ export class Simulation {
     const index = this.#index.get(key);
     const state = index === undefined || index === this.#held ? undefined : this.#states[index];
     if (!state) return;
-    state.vx += velocity.x;
-    state.vy += velocity.y;
+    const share = this.calm ? motion.calmKick : 1;
+    state.vx += velocity.x * share;
+    state.vy += velocity.y * share;
+    this.#stir();
+  }
+
+  /** Draws the body holding node `key` `offset` away from its anchor, from where it springs home. */
+  displace(key: string, offset: Point) {
+    const index = this.#index.get(key);
+    const state = index === undefined || index === this.#held ? undefined : this.#states[index];
+    if (!state) return;
+    state.x = offset.x;
+    state.y = offset.y;
     this.#stir();
   }
 
@@ -211,18 +257,17 @@ export class Simulation {
       this.#step(motion.step);
       if (this.#held < 0) this.#elapsed += motion.step;
     }
-    let speed = 0, offset = 0, shift = 0, waiting = false;
+    let speed = 0, offset = 0, shift = 0;
     for (const [index, state] of this.#states.entries()) {
       if (index === this.#held) continue;
       speed = Math.max(speed, Math.hypot(state.vx, state.vy));
       offset = Math.max(offset, Math.hypot(state.x, state.y));
       shift = Math.max(shift, Math.hypot(state.x - before[index]!.x, state.y - before[index]!.y));
-      waiting ||= state.wait > 0 && !!(state.x || state.y);
     }
     if (this.#held >= 0) {
       // Held still, nothing more needs drawing until the pointer moves again (drag wakes the simulation).
       if (shift < motion.restShift) this.#awake = false;
-    } else if ((!waiting && speed < motion.restSpeed && offset < motion.restOffset) || this.#elapsed > motion.timeout) {
+    } else if ((speed < motion.restSpeed && offset < motion.restOffset) || this.#elapsed > motion.timeout) {
       this.rest();
     }
     return this.#awake;
@@ -239,24 +284,27 @@ export class Simulation {
     const states = this.#states, held = this.#held;
     const ax = new Float64Array(states.length), ay = new Float64Array(states.length);
     const stiffness = this.#gliding ? motion.glideStiffness : motion.stiffness;
-    const damping = this.#gliding ? motion.glideDamping : motion.damping;
+    const damping = this.#gliding ? motion.glideDamping : this.calm ? motion.calmDamping : motion.damping;
+    const coupling = this.calm ? motion.calmCoupling : motion.coupling;
     for (const [index, state] of states.entries()) {
       ax[index] = -stiffness * state.x - damping * state.vx;
       ay[index] = -stiffness * state.y - damping * state.vy;
     }
-    for (const { from, to } of this.#links) {
+    for (const [index, { from, to }] of this.#links.entries()) {
+      const strength = coupling * this.#shares[index]!;
+      if (!strength) continue;
       const a = states[from]!, b = states[to]!;
       const towards = pull(b.x - a.x, b.y - a.y);
-      ax[from]! += motion.coupling * towards.x; ay[from]! += motion.coupling * towards.y;
-      ax[to]! -= motion.coupling * towards.x; ay[to]! -= motion.coupling * towards.y;
+      ax[from]! += strength * towards.x; ay[from]! += strength * towards.y;
+      ax[to]! -= strength * towards.x; ay[to]! -= strength * towards.y;
     }
     for (const [index, state] of states.entries()) {
       if (index === held) continue;
-      if (state.wait > 0) { state.wait -= h; continue; }
       state.vx += ax[index]! * h; state.vy += ay[index]! * h;
       state.x += state.vx * h; state.y += state.vy * h;
     }
-    if (held >= 0) this.#makeRoom();
+    if (this.#gliding) return;
+    this.#keepApart(held >= 0 ? this.#makeRoom() : undefined);
     this.#keepFlow();
   }
 
@@ -274,8 +322,9 @@ export class Simulation {
    * held one is dragged across steps aside and then slips back behind it
    * rather than being pushed along. It moves a share of the way each step
    * and stops closing on what it left. The held body never gives way.
+   * Returns the held body and those that made room.
    */
-  #makeRoom() {
+  #makeRoom(): Set<number> {
     const count = this.#bodies.length, states = this.#states;
     const settled = new Set([this.#held]);
     for (let walls = [this.#held]; walls.length;) {
@@ -308,6 +357,49 @@ export class Simulation {
         }
       }
       walls = pushed;
+    }
+    return settled;
+  }
+
+  /**
+   * A wire never pulls one body into another. Of two free bodies whose boxes
+   * come closer than `margin` and whose anchors do not, the one further from
+   * its anchor backs up along its own offset until they are clear, and stops
+   * moving outward. Backing up only shortens an offset, so it pushes nothing
+   * on and cannot keep the graph awake. Bodies that made room for the held
+   * one (`parted`) stay where that put them; the other of the pair backs up.
+   */
+  #keepApart(parted?: ReadonlySet<number>) {
+    const bodies = this.#bodies, states = this.#states, count = bodies.length, margin = motion.margin;
+    for (let low = 0; low < count; low++) {
+      for (let high = low + 1; high < count; high++) {
+        const a = states[low]!, b = states[high]!;
+        if (!(a.x || a.y || b.x || b.y) || this.#together.has(low * count + high)) continue;
+        const further = Math.hypot(a.x, a.y) >= Math.hypot(b.x, b.y) ? low : high;
+        const mover = !parted?.has(further) ? further : further === low ? high : low;
+        if (parted?.has(mover)) continue;
+        const state = states[mover]!, rect = bodies[mover]!.rect, wall = this.#box(mover === low ? high : low);
+        if (rect.x + state.x + rect.width + margin <= wall.x || rect.x + state.x >= wall.x + wall.width + margin
+          || rect.y + state.y + rect.height + margin <= wall.y || rect.y + state.y >= wall.y + wall.height + margin) continue;
+        // The largest share of its offset at which the mover clears the wall, on either axis.
+        const shares = [
+          state.x > 0 ? (wall.x - rect.x - rect.width - margin) / state.x : -1,
+          state.x < 0 ? (wall.x + wall.width + margin - rect.x) / state.x : -1,
+          state.y > 0 ? (wall.y - rect.y - rect.height - margin) / state.y : -1,
+          state.y < 0 ? (wall.y + wall.height + margin - rect.y) / state.y : -1,
+        ];
+        const share = Math.max(...shares);
+        // The wall stands on the mover's anchor: nothing to back up to.
+        if (share < 0) continue;
+        const outward = state.vx * state.x + state.vy * state.y;
+        if (outward > 0) {
+          const length = state.x * state.x + state.y * state.y;
+          state.vx -= outward * state.x / length;
+          state.vy -= outward * state.y / length;
+        }
+        state.x *= share;
+        state.y *= share;
+      }
     }
   }
 

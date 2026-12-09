@@ -102,7 +102,7 @@
   --primary-surface: color-mix(in srgb, var(--primary) 16%, transparent);
   --primary-ring: color-mix(in srgb, var(--primary) 32%, transparent);
   --primary-border: color-mix(in srgb, var(--primary) 48%, transparent);
-  --edge: rgb(255 255 255 / 40%);
+  --edge: oklch(0.88 0.035 255 / 44%);
   --canvas-dot: rgb(255 255 255 / 9%);
   --overlay: rgb(0 0 0 / 60%);
 
@@ -118,4 +118,6 @@
   --nebula-cool: oklch(0.3 0.12 264 / 42%);
   --nebula-warm: oklch(0.3 0.1 318 / 30%);
   --glow: oklch(0.8 0.08 264 / 28%);
+  /* The light around the star each node carries at its out port, and around a node's outline at the far zoom. */
+  --star-glow: oklch(0.86 0.07 255 / 50%);
 }

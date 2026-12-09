@@ -157,14 +157,13 @@ export class Starfield {
       for (const star of stars) {
         context.fillStyle = colours[star.tint];
         context.globalAlpha = star.alpha;
-        const left = modulo(star.x * place.scale + place.x, place.period);
-        const top = modulo(star.y * place.scale + place.y, place.period);
-        for (let x = left; x < size.width + star.radius; x += place.period) {
-          for (let y = top; y < size.height + star.radius; y += place.period) {
-            if (star.radius >= haloFrom) {
-              const reach = star.radius * haloReach;
-              context.drawImage(halos[star.tint], x - reach, y - reach, reach * 2, reach * 2);
-            }
+        // A star's light reaches past its centre, so one just off the left or top edge is drawn too.
+        const reach = star.radius >= haloFrom ? star.radius * haloReach : star.radius;
+        const left = modulo(star.x * place.scale + place.x + reach, place.period) - reach;
+        const top = modulo(star.y * place.scale + place.y + reach, place.period) - reach;
+        for (let x = left; x < size.width + reach; x += place.period) {
+          for (let y = top; y < size.height + reach; y += place.period) {
+            if (star.radius >= haloFrom) context.drawImage(halos[star.tint], x - reach, y - reach, reach * 2, reach * 2);
             context.beginPath();
             context.arc(x, y, star.radius, 0, 2 * Math.PI);
             context.fill();

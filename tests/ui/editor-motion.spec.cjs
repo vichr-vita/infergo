@@ -4,7 +4,7 @@
 // stay on their ports, and nothing runs once the graph is at rest. Under
 // prefers-reduced-motion none of it happens.
 const {
-  test, expect, ready, bonusNodes, node, ruleNode, readWire, positions, motion, atRest, centre, drag, dragTile, emptySpot, drawnWires, toast, transform,
+  test, expect, ready, bonusNodes, node, ruleNode, readWire, positions, nodeBoxesAtRest, overlappingBoxes, motion, atRest, centre, drag, dragTile, emptySpot, drawnWires, toast, transform,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -69,7 +69,7 @@ test('a dragged rule tugs the nodes wired to it and nudges aside the one in its 
 
   // At rest every node is drawn exactly on its saved position, and the file holds those positions.
   const after = await positions(page);
-  expect(after).toEqual(during);
+  expect(Object.keys(before).filter(key => before[key].x !== after[key].x || before[key].y !== after[key].y).sort()).toEqual(['fact:baseBonusCents', 'rule:BaseBonus']);
   expect((await motion(page)).offsets).toEqual({});
   expect(await drawn(page)).toEqual(after);
   await expect.poll(() => JSON.stringify(rounded(editor.layout()?.nodes ?? {}))).toBe(JSON.stringify(rounded(after)));
@@ -127,6 +127,22 @@ test('under reduced motion a drag moves only the dragged node, Organize jumps, n
   await wireAndPlace(page);
   expect(await page.evaluate(() => window.effects)).toEqual([]);
   expect(await motion(page)).toEqual({ running: false, frames: 0, offsets: {} });
+});
+
+test('a rule set down on top of another slides to the nearest free spot, and that spot is what is saved', async ({ app: page, editor }) => {
+  await atRest(page);
+  const from = await centre(ruleNode(page, 'BaseBonus')), onto = await centre(ruleNode(page, 'ExceptionalPerformance'));
+  await pickUp(page, 'BaseBonus', { x: onto.x - from.x, y: onto.y - from.y });
+  const held = (await positions(page))['rule:BaseBonus'];
+  await page.mouse.up();
+  await atRest(page);
+  const after = await positions(page);
+  expect(after['rule:BaseBonus'].x).toBeCloseTo(held.x, 0);
+  expect(after['rule:BaseBonus'].y).not.toBeCloseTo(held.y, 0);
+  const boxes = await nodeBoxesAtRest(page);
+  expect(overlappingBoxes(boxes).filter(pair => pair.includes('rule:BaseBonus') || pair.includes('fact:baseBonusCents'))).toEqual([]);
+  expect(await drawn(page)).toEqual(after);
+  await expect.poll(() => JSON.stringify(rounded(editor.layout()?.nodes ?? {}))).toBe(JSON.stringify(rounded(after)));
 });
 
 /** Records the class of each one-shot effect as the canvas adds it, since each removes itself within a second. */

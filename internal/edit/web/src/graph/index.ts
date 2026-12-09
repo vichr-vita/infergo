@@ -131,9 +131,6 @@ const drawnStep = 0.5;
 /** The first draw: every node starts this share of its distance from the middle further out, at most `spreadMost` units. */
 const arrival = { spread: 0.08, spreadMost: 36 };
 
-/** A glide starts the leftmost column at once and the rightmost this many seconds later. */
-const glideSweep = 0.2;
-
 /** How long a new wire and a new node keep the class their one-shot animation runs on, in milliseconds. */
 const freshFor = 700;
 
@@ -719,6 +716,7 @@ class Canvas {
       const [from, to] = edge.kind === 'produce' ? [rule, fact] : [fact, rule];
       links.set(from * bodies.length + to, { from, to });
     }
+    this.#sim.calm = document.documentElement.dataset.theme !== 'space';
     this.#sim.setWorld(bodies, [...links.values()], press ? 0 : -1);
     if (press) this.#sim.drag({ x: (this.#positions.get(press.key)?.x ?? press.origin.x) - press.origin.x, y: (this.#positions.get(press.key)?.y ?? press.origin.y) - press.origin.y });
   }
@@ -775,7 +773,7 @@ class Canvas {
 
   /**
    * Makes `target` the anchors of its nodes and glides each node there from
-   * where it is drawn now, columns starting one after another from the left.
+   * where it is drawn now, all in step.
    * `frame` runs after every frame, so the view can move in step. Under
    * reduced motion the nodes are there at once. The anchors are final when
    * this returns, so the caller may save them.
@@ -797,18 +795,14 @@ class Canvas {
     this.#wake();
   }
 
-  /** Glides every node from where `from` has it to its anchor, the columns one after another from the left. */
+  /** Glides every node from where `from` has it to its anchor, all in step. */
   #startGlide(from: ReadonlyMap<string, Point>) {
     const offsets = new Map<string, Point>();
-    let left = Infinity, right = -Infinity;
     for (const [key, at] of this.#positions) {
       const was = from.get(key) ?? at;
       offsets.set(key, { x: was.x - at.x, y: was.y - at.y });
-      left = Math.min(left, at.x);
-      right = Math.max(right, at.x);
     }
-    const width = Math.max(1, right - left);
-    this.#sim.glide(offsets, key => glideSweep * (this.#positions.get(key)!.x - left) / width);
+    this.#sim.glide(offsets);
     this.#drawPositions();
   }
 
@@ -1951,13 +1945,36 @@ class Canvas {
   /**
    * Ends the move of the pressed node: where it is now is its anchor, or with
    * `back` it springs to where it was picked up. Whatever it disturbed
-   * springs back to its own anchor.
+   * springs back to its own anchor. `slid` is a node whose anchor #clearDrop
+   * has just moved `by`: it slides there from where it was set down.
    */
-  #letGo(back: boolean) {
+  #letGo(back: boolean, slid?: { key: string; by: Point }) {
     this.#sim.release(back && this.#lively());
     this.#syncWorld();
+    if (slid && this.#lively()) this.#sim.displace(slid.key, { x: -slid.by.x, y: -slid.by.y });
     this.#drawPositions();
     this.#wake();
+  }
+
+  /**
+   * A node set down on top of another does not stay there: it and the results
+   * it carries take the nearest free spot above or below, as a new node does.
+   * Returns the node and how far its anchor moved, or undefined when the spot
+   * was free.
+   */
+  #clearDrop(press: { key: string; carried: readonly { key: string }[] }): { key: string; by: Point } | undefined {
+    const keys = new Set([press.key, ...press.carried.map(result => result.key)]);
+    const rects = this.#rects();
+    const own = boundsOf([...keys].flatMap(key => rects.get(key) ?? []));
+    const others = [...rects].flatMap(([key, rect]) => keys.has(key) ? [] : [rect]);
+    if (!own || !others.some(rect => overlaps(own, rect))) return undefined;
+    const free = freeSpot(own, own, others);
+    const by = { x: free.x - own.x, y: free.y - own.y };
+    for (const key of keys) {
+      const at = this.#positions.get(key);
+      if (at) this.#positions.set(key, { x: at.x + by.x, y: at.y + by.y });
+    }
+    return { key: press.key, by };
   }
 
   #onPointerUp(event: PointerEvent) {
@@ -1966,7 +1983,7 @@ class Canvas {
       this.#press = undefined;
       if (press.moved) {
         this.#endMove(press);
-        this.#letGo(false);
+        this.#letGo(false, this.#clearDrop(press));
         this.#view.setBounds(this.#bounds());
         this.#save();
       } else {

@@ -76,8 +76,10 @@ the first draw the graph settles in from a slight spread.
 
 **Glide.** Organize and its Undo set every anchor, then give each node the
 offset that leaves it where it was drawn. In this mode nodes do not collide or
-couple, the spring is close to critically damped, and columns start a few
-milliseconds apart from left to right.
+couple, the spring is close to critically damped, and all nodes move in step,
+so a wire that runs forward before and after runs forward throughout. A first
+version started the columns one after another from the left; wires then ran
+backwards for a moment and were drawn as detours.
 
 ## Wires
 

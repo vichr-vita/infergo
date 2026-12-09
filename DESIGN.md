@@ -58,11 +58,12 @@ its component recipes translate directly.
 | `--primary-border` | `--primary` at 32% | `--primary` at 48% | Border of a requested output. |
 | `--ring` | `--primary` | `--primary` | Focus ring. |
 | `--error-surface`, `--warning-surface`, `--success-surface`, `--info-surface` | the colour at 8% | the colour at 16% | Badge fills, danger hover. |
-| `--edge` | `#a1a1aa` | white at 40% | Wires at rest. |
+| `--edge` | `#a1a1aa` | `oklch(0.88 0.035 255)` at 44% | Wires at rest. In Space mode a faintly cool white. |
 | `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. Space mode draws no grid. |
 | `--star`, `--star-warm`, `--star-cool` | none | `#fff`, `#ffe3c2`, `#c9dcff` | Stars in the sky, mostly `--star`. |
 | `--nebula-cool`, `--nebula-warm` | none | `oklch(0.3 0.12 264)` at 42%, `oklch(0.3 0.1 318)` at 30% | The two clouds of colour behind the stars. |
 | `--glow` | none | `oklch(0.8 0.08 264)` at 28% | The glow of a node in hand. |
+| `--star-glow` | none | `oklch(0.86 0.07 255)` at 50% | The light around a node's star, and around its outline at the far zoom. |
 | `--overlay` | black at 24% | black at 60% | The page behind a modal dialog. |
 
 The status colours have a base for fills, borders, and dots, and a
@@ -270,10 +271,12 @@ The canvas has weight. A node's saved position is its anchor, and the canvas
 may draw it a little away from that anchor while something is moving. It
 always comes back to exactly the saved position.
 
-- A dragged node tugs the nodes wired to it a few dozen units, and less with
-  each wire further away. A node in its way steps aside by the side nearest
-  its own place. On release, everything but the dragged node springs back,
-  overshooting once.
+- A dragged node tugs the nodes wired to it a few dozen units, less with each
+  wire further away, and nothing more than three wires away. A node in its
+  way steps aside by the side nearest its own place, and no node is pulled
+  onto another. On release, everything but the dragged node springs back,
+  overshooting once. A node set down on top of another slides to the nearest
+  free spot above or below, and that is the position saved.
 - A new wire is `--primary` and 4 px for a moment, pulls its two ends together
   once, and carries one spark from its source to its target: a 6 px
   `--foreground` dot in an 18 px `--primary` halo at 35%, for 640 ms.
@@ -281,14 +284,16 @@ always comes back to exactly the saved position.
   sends out one `--primary` ring that fades as it grows, for 560 ms. The nodes
   around it are pushed outward once.
 - Organize, its Undo, and the first draw glide every node to its place with no
-  bounce, the left columns first.
+  bounce, all in step, so no wire turns round on the way.
 - A wire stretches and reroutes with its nodes on every frame. Text never
   moves inside its node, and nothing blurs.
 - Nothing moves at rest. The canvas draws frames only while a node is away
   from its anchor, and every effect is one-shot.
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
-- Light and Space mode move the same way.
+- Light mode moves the same way, more quietly: neighbours follow about half
+  as far, return without overshooting, and take half the kick of a new wire
+  or a placed node.
 
 ### Floating controls
 
@@ -334,6 +339,11 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   text contrast is the same as on black.
 - A selected node glows: a 22 px `--primary-border` shadow around its ring.
   The node in hand glows with `--glow`. The far zoom keeps its thin ring.
+- The graph is the constellation. At rest every node shows its out port as a
+  star: a 5 px `--star-cool` point with a 6 px `--star-glow`, where its wires
+  leave it. Under the pointer, on focus, and on selection it grows into the
+  port. Touch screens keep the port. At the far zoom, where a node is only an
+  outline, the outline has the same glow.
 - Switching modes reveals the new one in a circle that grows from the toggle,
   once, in 400 ms. With reduced motion, or where the browser cannot, it is
   instant.
