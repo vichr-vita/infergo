@@ -1,7 +1,7 @@
 // The page around the canvas: it fits every width, shows no sentences at rest,
 // explains controls with tooltips instead of title attributes, and has a keys
 // dialog and a Find field.
-const { test, expect, ruleNode, factNode, node, expectFits, inspect, fit, toast, settled, nodeBoxes, viewAtRest, ready, nodesOnScreen, nameField, bonusNodes, tier } = require('./editor-fixture.cjs');
+const { test, expect, ruleNode, factNode, node, expectFits, inspect, fit, toast, settled, nodeBoxes, viewAtRest, ready, nodesOnScreen, nameField, bonusNodes, tier, emptySpot } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -85,7 +85,9 @@ test('hovering a control shows a tooltip with its name, and no element carries a
   await page.locator('[data-palette="rule"]').hover();
   await expect(tip).toContainText('New rule');
   await expect(tip).toContainText('N');
-  await page.mouse.move(700, 500);
+  // Nodes carry tooltips too, so leave for canvas that no node covers.
+  const empty = await emptySpot(page);
+  await page.mouse.move(empty.x, empty.y);
   await expect(tip).toBeHidden();
 
   // The attribute shows a browser tooltip the page does not draw, so it is never used: not at rest, nor with the panel and popovers open.
