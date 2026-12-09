@@ -154,9 +154,9 @@ A rule and a fact must be told apart at a glance and at any zoom.
 | Surface | `--card`, 1 px `--border`, `--shadow-xs` | `--muted`, 1 px `--border`, no shadow |
 | Lead | A 20 px tile, `--radius-sm`, `--accent` fill, with the `square-function` icon | A 14 px icon, no tile: `log-in` for an input, `circle-dot` for a derived fact, `flag` for a requested output |
 | Name | Mono, 12 px, weight 600 | Mono, 12 px, weight 400 |
-| Second text | None | The type, mono, 11 px, `--muted-foreground` |
+| Second text | None | None. The type is in the tooltip and the inspector |
 | Trailing | Problem badge when it has findings. Edit button (`.btn-icon.btn-sm`, `square-pen`) on hover, focus, and selection, and always on touch | Nothing |
-| Width | Fits the name, 160 to 280 px, then ellipsis | Fits the name and type, 96 to 280 px, then ellipsis |
+| Width | Fits the whole name with room for the badge and the Edit button, 120 to 320 px. Only a longer name gets an ellipsis | Fits the whole name, 72 to 320 px. Only a longer name gets an ellipsis |
 
 Fact kinds:
 

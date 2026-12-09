@@ -79,7 +79,8 @@ plane".
 
 A rule is a 36 px card with an 8 px radius, a raised surface, a function icon,
 and its name in semibold mono. A fact is a 26 px pill with a full radius, a flat
-muted surface, its name in regular mono, and its type in small muted text. An
+muted surface, and its name in regular mono. Its type is in the tooltip and the
+inspector. An
 icon in the pill says whether the fact is an input, derived, or a requested
 output, and a requested output takes the accent tint. Shape, height, surface,
 weight, and icon all differ, so the distinction does not rest on colour.
