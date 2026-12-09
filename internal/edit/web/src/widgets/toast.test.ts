@@ -42,3 +42,12 @@ test('a receipt with a note has the warning icon and Edit at the rule it changed
   assert.equal(plain?.icon, 'circle-check');
   assert.equal(plain?.edit, undefined);
 });
+
+test('undoing a receipt with a note drops the note, since nothing is left to finish', () => {
+  const graph = { rules: new Map([['RoleRate', {}]]) } as unknown as State['graph'];
+  const state = { history: { entries: [receipt], cursor: 0 }, graph, notice: { kind: 'receipt', action: 'undo', receipt, about: [{ rule: 'RoleRate' }] } } as unknown as State;
+  const undone = toastView(state);
+  assert.equal(undone?.icon, 'circle-check');
+  assert.equal(undone?.note, undefined);
+  assert.deepEqual(undone?.action, { label: 'Redo' });
+});

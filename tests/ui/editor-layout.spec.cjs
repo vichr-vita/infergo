@@ -4,7 +4,7 @@
 // placed. Moving never touches a Go file or the history.
 const {
   test, expect, bonusNodes, bonusRules, node, ruleNode, factNode, positions, transform, fit, toast, moveTowardCentre, settled, ready, viewAtRest, tier,
-  nodesOnScreen, emptySpot, nodeBoxesAtRest,
+  nodesOnScreen, emptySpot, nodeBoxes, nodeBoxesAtRest, overlappingBoxes,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -313,7 +313,7 @@ test('a resting wire shows its two ends as straight stubs, each ending in a dot 
   }
 });
 
-test('at Fit, pointing at a rule names the facts it reads and produces, and pointing at a fact names it', async ({ app: page }) => {
+test('at Fit, pointing at a rule names those of its facts whose names have room, over no other node, and pointing at a fact names it', async ({ app: page }) => {
   await fit(page);
   expect(await tier(page)).toBe('overview');
   const named = () => page.locator('[data-node].named').evaluateAll(nodes => nodes.map(element => element.dataset.node).sort());
@@ -325,9 +325,14 @@ test('at Fit, pointing at a rule names the facts it reads and produces, and poin
   expect(reads.length + results.length).toBeGreaterThan(1);
 
   await ruleNode(page, 'FinalBonus').hover();
-  await expect.poll(named).toEqual([...reads, ...results].sort());
   await expect(ruleNode(page, 'FinalBonus')).toHaveClass(/showing/);
-  for (const key of reads) await expect(node(page, key).locator('.node-name')).toBeVisible();
+  await expect.poll(async () => (await named()).length).toBeGreaterThan(0);
+  const shown = await named();
+  const wired = [...reads, ...results];
+  expect(shown.filter(key => !wired.includes(key)), 'only its own facts are named').toEqual([]);
+  for (const key of shown) await expect(node(page, key).locator('.node-name')).toBeVisible();
+  // A name shown for the rule's sake never lies over another node.
+  expect(overlappingBoxes(await nodeBoxes(page))).toEqual([]);
 
   // Pointing at empty canvas lets the names go, after the short linger.
   const empty = await emptySpot(page);

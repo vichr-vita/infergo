@@ -168,9 +168,11 @@ export function toastView(state: State): ToastView | undefined {
       let action: ToastAction | undefined;
       if (notice.action !== 'undo' && entries[cursor - 1]?.id === receipt.id && canUndo(state)) action = { label: 'Undo' };
       else if (notice.action === 'undo' && entries[cursor]?.id === receipt.id) action = { label: 'Redo' };
-      if (!receipt.note) return { kind: 'receipt', icon: 'circle-check', text: `${verb}${receipt.label}`, ...(action ? { action } : {}) };
+      // The note says what the change left to finish; once the change is undone, nothing is.
+      const note = notice.action === 'undo' ? undefined : receipt.note;
+      if (!note) return { kind: 'receipt', icon: 'circle-check', text: `${verb}${receipt.label}`, ...(action ? { action } : {}) };
       const edit = notice.about?.map(about => about.rule).find(rule => rule !== undefined && state.graph.rules.has(rule));
-      return { kind: 'receipt', icon: 'triangle-alert', text: `${verb}${receipt.label}`, note: receipt.note, ...(edit ? { edit } : {}), ...(action ? { action } : {}) };
+      return { kind: 'receipt', icon: 'triangle-alert', text: `${verb}${receipt.label}`, note, ...(edit ? { edit } : {}), ...(action ? { action } : {}) };
     }
     case 'refusal': return { kind: 'refusal', icon: 'triangle-alert', text: notice.refusal.message };
     case 'error': return { kind: 'error', icon: 'circle-alert', text: notice.message };

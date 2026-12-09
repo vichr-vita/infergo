@@ -331,7 +331,9 @@ function announceChanges(store: Store, shell: Shell) {
   store.watch(s => s.notice, notice => {
     if (!notice) return;
     if (notice.kind === 'receipt') {
-      const { label, note } = notice.receipt;
+      const { label } = notice.receipt;
+      // An undone change leaves nothing to finish, so its note no longer holds.
+      const note = notice.action === 'undo' ? undefined : notice.receipt.note;
       shell.announce(`${notice.action === 'undo' ? 'Undid: ' : notice.action === 'redo' ? 'Redid: ' : ''}${label}${note ? `. ${note}` : ''}`);
     }
     else if (notice.kind === 'opened') shell.announce(`Opened ${notice.file}:${notice.line} in the code editor`);
@@ -362,10 +364,12 @@ function editable(target: EventTarget | null): boolean {
 /** The canvas keys that also work while nothing has focus: new rule, new input, zoom, Fit, and the arrows. */
 const canvasKeys = new Set(['n', 'N', 'i', 'I', '+', '=', '-', '_', '0', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
-// Whether a key landed on the page itself with nothing focused, and no dialog
-// or popover is open that it could belong to.
+// Whether a key landed on the page itself with nothing focused, or on a top
+// bar button, where focus returns when a popover closes and no canvas key
+// means anything; and no dialog or popover is open that it could belong to.
 function unfocused(target: EventTarget | null): boolean {
-  if (target !== document.body && target !== document.documentElement) return false;
+  const onPage = target === document.body || target === document.documentElement;
+  if (!onPage && !(target instanceof HTMLButtonElement && target.closest('#topbar'))) return false;
   return !document.querySelector('dialog[open], [aria-expanded="true"]');
 }
 

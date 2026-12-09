@@ -546,7 +546,11 @@ class Canvas {
     this.#render();
   }
 
-  /** Dagre's layout of everything, or, if dagre fails, every node placed beside its neighbours. */
+  /**
+   * The first layout of a ruleset with no saved positions: dagre's layout of
+   * everything, or, if dagre fails, every node placed beside its neighbours,
+   * since the page needs some position for each node to draw at all.
+   */
   #organized(graph: Graph): Map<string, Point> {
     try {
       return organize(graph, this.#sizes);
@@ -631,7 +635,15 @@ class Canvas {
     const state = this.#store.state;
     const before = new Map(this.#positions);
     const viewBefore = this.#view.transform;
-    const after = this.#organized(state.graph);
+    let after: Map<string, Point>;
+    try {
+      after = organize(state.graph, this.#sizes);
+    } catch (error) {
+      // Nothing moved, and the toast says so: a fallback layout under an "Organized" toast would hide the failure.
+      console.error('Organize failed', error);
+      this.#store.notify({ kind: 'error', message: 'Organize failed' });
+      return;
+    }
     const { rule, fact } = state.selection;
     const keeper = placeKeeper(this.#rects(), viewBefore, this.#uncovered(), rule ? ruleKey(rule) : fact ? factKey(fact) : undefined);
     const from = keeper && before.get(keeper);
@@ -745,13 +757,17 @@ class Canvas {
    * What the overview tier names on demand: a fact hovered, focused,
    * selected, held, under a pulled wire, or matching Find, and the facts a
    * hovered, focused, or selected rule reads and produces; and those rules,
-   * which paint above their facts. The rule hovered last keeps its facts
-   * named while the pointer moves on to one of them. While a wire is pulled
-   * only the fact it carries and the fact under it are named, so the targets
-   * stay clear.
+   * which paint above their facts. A fact named for its own sake always shows
+   * its whole name, above its neighbours. A fact named for a rule's sake does
+   * only where the whole name has room (#roomForName), so naming a rule's
+   * facts never lays one name over another node. The rule hovered last keeps
+   * its facts named while the pointer moves on to one of them. While a wire is
+   * pulled only the fact it carries and the fact under it are named, so the
+   * targets stay clear.
    */
   #namedFacts(state: State): { named: Set<string>; showing: Set<string> } {
     const named = new Set<string>(), showing = new Set<string>();
+    const wired = new Set<string>();
     const show = (key: string | undefined, withWired: boolean) => {
       if (!key) return;
       if (key.startsWith('fact:')) { named.add(key); return; }
@@ -759,7 +775,7 @@ class Canvas {
       const rule = state.graph.rules.get(keyName(key));
       if (!rule) return;
       showing.add(key);
-      for (const fact of [...rule.reads, ...rule.produces]) named.add(factKey(fact.name));
+      for (const fact of [...rule.reads, ...rule.produces]) wired.add(factKey(fact.name));
     };
     const pulling = !!state.held || !!this.#pull?.moved;
     show(this.#hovered, !pulling);
@@ -771,7 +787,27 @@ class Canvas {
     show(this.#pullOver, false);
     show(this.#findCurrent, false);
     if (state.query) for (const info of state.graph.facts.values()) if (matchesQuery(state, info.name)) named.add(factKey(info.name));
+    const taken: Rect[] = [];
+    for (const key of wired) if (!named.has(key) && this.#roomForName(key, taken)) named.add(key);
     return { named, showing };
+  }
+
+  /**
+   * Whether the fact `key` can show its whole name in the overview without its
+   * grown pill touching another node as drawn at rest, or one of the pills in
+   * `taken`, which it then joins. Outside the overview every name has room.
+   */
+  #roomForName(key: string, taken: Rect[]): boolean {
+    const overview = this.#overview;
+    const look = overview?.facts.get(key), rect = this.#rects().get(key);
+    if (!overview || !look || !rect) return true;
+    const size = factSize(rect, this.#texts.get(key)?.one ?? 0, overview.k);
+    const box = factBox(rect, size, look.side, look.push, look.dock);
+    const margin = overviewSizes.gap / overview.k;
+    for (const [other, drawn] of overview.boxes) if (other !== key && overlaps(box, drawn, margin)) return false;
+    if (taken.some(pill => overlaps(box, pill, margin))) return false;
+    taken.push(box);
+    return true;
   }
 
   /**
