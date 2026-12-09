@@ -75,7 +75,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   inspector is docked at the right. While the inspector is a sheet,
   `main.ts` sets `--canvas-cover-bottom` (and `--canvas-cover-right` for a
   panel beside the canvas) on `#app`, and the canvas reveals a selected node,
-  a focused node, and a Find match in the part left free.
+  a focused node, and a Find match in the part left free. The toolbar, the
+  zoom group, and the minimap sit in `.graph-chrome`, a box over that part,
+  whose container queries move the toolbar up and then hide what no longer
+  fits.
 - The inspector is 280 px wide and shows while a rule, fact, or edge is
   selected. Under 720 px it is a sheet at the bottom, at most half the height,
   over the canvas.

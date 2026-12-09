@@ -267,6 +267,10 @@ Organize.
 Zoom in, zoom out, and Fit sit in a second floating group at the bottom left,
 built the same way.
 
+Both groups and the minimap stay in the part of the canvas the inspector sheet
+leaves free. When that part is short, the toolbar moves to its top, then the
+zoom group hides, then the toolbar hides, so no control is ever half covered.
+
 ### The view
 
 The first view, and the view after Organize, is Fit when the whole graph fits

@@ -9,9 +9,10 @@
 //       svg.graph-wires  the wires, the pending wire
 //       .graph-nodes     the nodes, HTML, positioned by transform
 //     .graph-overlay     unscaled: inline forms, the refused note, the toolbar drag ghost
-//     .graph-toolbar     Rule and Input tiles, Organize
-//     .graph-zoom        zoom out, zoom in, Fit
-//     .graph-minimap     the overview of a graph wider than the view (minimap.ts)
+//     .graph-chrome      the part of the canvas the inspector sheet leaves free; holds the floating controls
+//       .graph-toolbar   Rule and Input tiles, Organize
+//       .graph-zoom      zoom out, zoom in, Fit
+//       .graph-minimap   the overview of a graph wider than the view (minimap.ts)
 //
 // Gestures. A press on a node's body moves it; on its out port it pulls a
 // wire (a fact's goes through the store's hold, aim, drop; a rule's makes a
@@ -209,6 +210,7 @@ class Canvas {
   #pendingWire = svg('path', { class: 'wire-pending' });
   #nodeLayer = h('div', { class: 'graph-nodes' });
   #overlay = h('div', { class: 'graph-overlay' });
+  #chrome = h('div', { class: 'graph-chrome' });
   #note = h('div', { class: 'graph-note', hidden: true, 'aria-hidden': 'true' });
   #toolbar = h('div', { class: 'graph-toolbar', role: 'toolbar', 'aria-label': 'Add to the canvas', 'data-no-pan': true });
   #zoom = h('div', { class: 'graph-zoom', role: 'toolbar', 'aria-label': 'Zoom', 'data-no-pan': true });
@@ -324,7 +326,8 @@ class Canvas {
     this.#svg.append(this.#wireLayer, this.#pendingWire);
     this.#scene.append(this.#svg, this.#nodeLayer);
     this.#overlay.append(this.#note);
-    this.#viewport.append(this.#scene, this.#overlay, this.#toolbar, this.#zoom, this.#minimap.element);
+    this.#chrome.append(this.#toolbar, this.#zoom, this.#minimap.element);
+    this.#viewport.append(this.#scene, this.#overlay, this.#chrome);
     this.#root.classList.add('graph');
     this.#root.append(this.#viewport, h('p', { id: 'graph-help', class: 'sr-only' },
       'Arrow keys move between nodes along wires. Alt with an arrow moves the node. Enter opens a rule in the code editor. '
