@@ -87,6 +87,29 @@ test('organize lays the bonus ruleset out left to right with no overlaps', () =>
   assert.equal(Math.min(...[...positions.values()].map(at => at.y)), 0);
 });
 
+test('organize puts a rule nothing reads one step after what it reads, not in the last column', () => {
+  // LoyaltyTopUp reads companyBonusCents, and nothing reads its result, as when it was just added from the toolbar.
+  const model: Model = structuredClone(fixtures.model);
+  model.rules.push({
+    id: 'LoyaltyTopUp', file: 'bonus.go', line: 900, requirement: '', source: '', usesContext: false, returnsError: false, stub: true,
+    reads: [{ name: 'companyBonusCents', type: 'uint64' }], produces: [{ name: 'loyaltyTopUp', type: 'uint64' }],
+  });
+  const extended = deriveGraph(model);
+  const extendedSizes = sizesOf(extended);
+  const positions = organize(extended, extendedSizes);
+  assertNoOverlap(positions, extendedSizes);
+  const unitEnd = (key: string) => rectAt(positions.get(key)!, extendedSizes.get(key)!);
+  const company = unitEnd('rule:CompanyBonus'), result = unitEnd('fact:companyBonusCents');
+  const right = Math.max(company.x + company.width, result.x + result.width);
+  const loyalty = positions.get('rule:LoyaltyTopUp')!;
+  // Within one step: right of the unit, closer than the widest rule plus the gaps of a hand-over each side.
+  assert.ok(loyalty.x > right, `${loyalty.x} after ${right}`);
+  assert.ok(loyalty.x - right <= spacing.read + metrics.rule.maxWidth + spacing.read, `${loyalty.x - right} units after CompanyBonus`);
+  // The requested outputs still end the flow together.
+  const end = (key: string) => unitEnd(key).x + unitEnd(key).width;
+  assert.equal(Math.max(end('rule:PaymentReference'), end('fact:paymentReference')), Math.max(...[...positions.keys()].map(end)));
+});
+
 // The bonus model with one more rule, RetentionBonus, that reads cappedBonusCents and produces retentionCents.
 function withNewRule(): Model {
   const model: Model = structuredClone(fixtures.model);

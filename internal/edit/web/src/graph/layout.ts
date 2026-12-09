@@ -140,7 +140,8 @@ function wiresOf(graph: Graph): Wire[] {
 
 /** The dagre settings Organize orders nodes with. Exported so experiments can compare settings. */
 export type Tuning = {
-  ranker: 'network-simplex' | 'tight-tree' | 'longest-path';
+  /** Dagre's own rankers, or `sinks-after-reads`: longest-path with every sink pulled back to just after what it reads. */
+  ranker: 'network-simplex' | 'tight-tree' | 'longest-path' | 'sinks-after-reads';
   align?: 'UL' | 'UR' | 'DL' | 'DR';
   /** Weight of a wire from a rule to a fact stacked under another producer. */
   produceWeight: number;
@@ -159,7 +160,9 @@ export type Tuning = {
  *   stacked, slim cards, 40 gap, packed, network-simplex     3,149 x 746   0.42   1
  *   stacked, slim cards, 40 gap, packed, network-simplex, DR 3,149 x 995   0.42   8
  *   stacked, slim cards, 40 gap, packed, longest-path, UL    3,129 x 710   0.42   10
- *   stacked, slim cards, 40 gap, packed, longest-path (kept) 3,133 x 786   0.42   4
+ *   stacked, slim cards, 40 gap, packed, longest-path        3,133 x 786   0.42   4
+ *   the same, sinks after their reads (kept)                 3,133 x 786   0.42   4
+ *   the same, every sink after its reads, outputs too        3,149 x 746   0.42   1
  *
  * A result no longer takes a column of its own: a rule and the facts it
  * produces are one unit, the rule card with its results stacked under it, so
@@ -169,8 +172,57 @@ export type Tuning = {
  * is little. Longest-path keeps the main chain on one band and its wires are
  * the shortest (11,950 units summed along the drawn paths, against 13,700 for
  * network-simplex, whose chain wanders diagonally), at three more crossings.
+ * But longest-path puts every unit nothing reads in the last column, so a rule
+ * just added after CompanyBonus landed at the far right with a wire across the
+ * canvas. `sinksAfterReads` puts such a unit one step after what it reads.
+ * Units holding a requested output stay in the last column: pulling them back
+ * too gives network-simplex's layout here (the third row), chain and all. On
+ * the bonus ruleset nothing else changes.
  */
-export const tuning: Tuning = { ranker: 'longest-path', produceWeight: 8 };
+export const tuning: Tuning = { ranker: 'sinks-after-reads', produceWeight: 8 };
+
+/** The part of dagre's graph a ranker uses: nodes with a rank, edges with a minimum length. */
+type RankGraph = {
+  nodes(): string[];
+  node(v: string): { rank?: number };
+  inEdges(v: string): { v: string; w: string }[] | undefined;
+  outEdges(v: string): { v: string; w: string }[] | undefined;
+  edge(e: { v: string; w: string }): { minlen: number };
+};
+
+/**
+ * Dagre's longest-path ranking, which puts each unit as late as its readers
+ * allow (an input just before its first reader), except that a unit nothing
+ * reads takes the rank right after the last unit it reads instead of the last
+ * rank of the whole graph. Units in `outputs` (they hold a requested output)
+ * keep the last rank, so the outputs end the flow together. Units nothing
+ * produces do not hold a unit back; they move up to their first reader
+ * after. Dagre calls it on its acyclic copy of the graph, so every edge runs
+ * forward.
+ */
+function sinksAfterReads(graph: RankGraph, outputs: ReadonlySet<string>) {
+  const late = new Map<string, number>();
+  const rankOf = (v: string): number => {
+    let rank = late.get(v);
+    if (rank !== undefined) return rank;
+    rank = Math.min(Infinity, ...(graph.outEdges(v) ?? []).map(e => rankOf(e.w) - graph.edge(e).minlen));
+    if (rank === Infinity) rank = 0;
+    late.set(v, rank);
+    return rank;
+  };
+  const nodes = graph.nodes();
+  for (const v of nodes) graph.node(v).rank = rankOf(v);
+  const isSource = (v: string) => !graph.inEdges(v)?.length;
+  for (const v of nodes) {
+    if (graph.outEdges(v)?.length || outputs.has(v)) continue;
+    const after = (graph.inEdges(v) ?? []).filter(e => !isSource(e.v)).map(e => late.get(e.v)! + graph.edge(e).minlen);
+    if (after.length) graph.node(v).rank = Math.max(...after);
+  }
+  for (const v of nodes) {
+    const out = graph.outEdges(v) ?? [];
+    if (isSource(v) && out.length) graph.node(v).rank = Math.min(...out.map(e => graph.node(e.w).rank! - graph.edge(e).minlen));
+  }
+}
 
 /**
  * What Organize moves as one piece: a rule with the results stacked under it
@@ -243,7 +295,10 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
     if (from && to && from !== to) wires.push({ from, to, produce: wire.produce });
   }
   const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
-  dagre.setGraph({ rankdir: 'LR', ranker: settings.ranker, align: settings.align, ranksep: spacing.read, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
+  const outputs = new Set(units.filter(unit => unit.members.some(key => key.startsWith('fact:') && graph.facts.get(key.slice('fact:'.length))?.requested)).map(unit => unit.key));
+  // Dagre takes a function as its ranker, though its types name only strings.
+  const ranker = (settings.ranker === 'sinks-after-reads' ? (of: RankGraph) => sinksAfterReads(of, outputs) : settings.ranker) as 'longest-path';
+  dagre.setGraph({ rankdir: 'LR', ranker, align: settings.align, ranksep: spacing.read, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
   for (const unit of units) dagre.setNode(unit.key, { ...stacks.get(unit.key)!.size });
   wires.forEach((wire, index) => dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.produce ? settings.produceWeight : 1 }, `${index}`));
   dagreLayout(dagre);

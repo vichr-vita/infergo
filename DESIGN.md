@@ -258,7 +258,9 @@ Organize.
   indented 16 units and 6 apart. The gaps in canvas units are 40 between a
   fact and a rule that reads it, 16 between units stacked in a column, and 12
   of clear space between units packed side by side. An input moves right
-  until it sits just before its first reader. A result that arrives later
+  until it sits just before its first reader. A rule nothing reads sits one
+  step after the last thing it reads, unless it produces a requested output:
+  those end the flow together in the last column. A result that arrives later
   (from the inspector or the code editor) goes under its rule, below its
   other results; one pulled out of a rule's port goes where it was dropped.
 
