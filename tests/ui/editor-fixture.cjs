@@ -496,6 +496,8 @@ async function moveTowardCentre(page, key, distance = { x: 90, y: 60 }) {
  * few places along the curve, since a node or another wire may sit on the middle.
  */
 async function wirePoint(page, id) {
+  // The looks of the nodes, and so the wires' routes, are decided a moment after the view stops; aim once they are.
+  await nodeBoxesAtRest(page);
   const point = await page.evaluate(edge => {
     const group = document.querySelector(`[data-edge="${edge}"]`);
     const path = group.querySelector('.wire-hit');
