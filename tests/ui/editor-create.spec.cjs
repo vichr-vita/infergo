@@ -1,7 +1,7 @@
 // Creating rules and inputs: drag a tile from the toolbar onto the canvas, name
 // the new node in the field that opens where it was dropped, and the Go files
 // gain the declaration. The N and I keys do the same without a drag.
-const { test, expect, bonusNodes, ruleNode, factNode, positions, toast, toCanvas, emptySpot, dragTile, nameField, typeField, settled, node, inspectorTitle, produceWire, transform, tier } = require('./editor-fixture.cjs');
+const { test, expect, bonusNodes, ruleNode, factNode, positions, toast, toCanvas, emptySpot, dragTile, nameField, typeField, settled, node, inspectorTitle, produceWire, transform, fit, viewAtRest } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -187,17 +187,51 @@ test('N and I place a new rule and a new input in the middle of the view without
   await settled(page);
 });
 
-test('the Rule tile can be clicked as well as dragged, and a click opens the same name field', async ({ app: page, editor }) => {
+test('the Rule tile can be clicked as well as dragged, and a click opens the same name field without moving the view', async ({ app: page, editor }) => {
   const before = editor.read();
+  await fit(page);
+  const view = await viewAtRest(page);
   await page.locator('[data-palette="rule"]').click();
   await expect(nameField(page)).toBeFocused();
-  // A naming form opens at Actual size, in the detail tier, so the field is readable whatever the view was.
-  await expect.poll(async () => (await transform(page)).k).toBeCloseTo(1, 2);
-  expect(await tier(page)).toBe('detail');
+  // The form is drawn at screen size over the canvas, so the view stays as it was.
+  expect(await viewAtRest(page)).toEqual(view);
   await page.keyboard.press('Escape');
   await expect(page.locator('.placeholder')).toHaveCount(0);
   expect(editor.read()).toBe(before);
   await expect(node(page, 'rule:FinalBonus')).toHaveCount(1);
+});
+
+test('a drop at Fit leaves the view alone, and the form is drawn at screen size inside the canvas, under the pointer', async ({ app: page }) => {
+  await fit(page);
+  const view = await viewAtRest(page);
+  const canvas = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+  const inside = box => box.x >= canvas.x - 0.5 && box.y >= canvas.y - 0.5 && box.x + box.width <= canvas.x + canvas.width + 0.5 && box.y + box.height <= canvas.y + canvas.height + 0.5;
+
+  // A rule's form opens with its top-left 26 px left of and 18 px above the pointer, and an input's 18 and 13.
+  for (const [kind, grab] of [['rule', { x: 26, y: 18 }], ['input', { x: 18, y: 13 }]]) {
+    const drop = await emptySpot(page);
+    await dragTile(page, kind, drop);
+    await expect(nameField(page)).toBeFocused();
+    const form = await page.locator('.placeholder:not(.graph-ghost)').boundingBox();
+    expect(inside(form), `the ${kind} form lies inside the canvas`).toBe(true);
+    expect(Math.abs(form.x - (drop.x - grab.x)), `the ${kind} form's left edge`).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(form.y - (drop.y - grab.y)), `the ${kind} form's top edge`).toBeLessThanOrEqual(1.5);
+    expect(await viewAtRest(page), `the view after a ${kind} drop`).toEqual(view);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.placeholder')).toHaveCount(0);
+  }
+
+  // Creating the node does not move the view either, and the node lands at the pointer's canvas point minus the grab offset.
+  const drop = await emptySpot(page);
+  const at = await toCanvas(page, drop);
+  await dragTile(page, 'rule', drop);
+  await page.keyboard.type('LoyaltyTopUp');
+  await page.keyboard.press('Enter');
+  await expect(ruleNode(page, 'LoyaltyTopUp')).toBeVisible();
+  expect(await viewAtRest(page)).toEqual(view);
+  const placed = (await positions(page))['rule:LoyaltyTopUp'];
+  expect(Math.abs(placed.x - (at.x - 26))).toBeLessThanOrEqual(2);
+  expect(Math.abs(placed.y - (at.y - 18))).toBeLessThanOrEqual(2);
 });
 
 test('a result added to a new rule keeps its body a stub, and the Go file still builds', async ({ app: page, editor }) => {

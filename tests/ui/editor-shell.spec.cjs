@@ -1,7 +1,7 @@
 // The page around the canvas: it fits every width, shows no sentences at rest,
 // explains controls with tooltips instead of title attributes, and has a keys
 // dialog and a Find field.
-const { test, expect, ruleNode, factNode, node, expectFits, inspect, fit, toast, settled, nodeBoxes, viewAtRest } = require('./editor-fixture.cjs');
+const { test, expect, ruleNode, factNode, node, expectFits, inspect, fit, toast, settled, nodeBoxes, viewAtRest, ready, nodesOnScreen, nameField, bonusNodes, tier } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -211,9 +211,19 @@ test.describe('a node selected under a bottom sheet', () => {
   test.use({ viewport: { width: 600, height: 800 } });
 
   test('is brought fully above the sheet', async ({ app: page }) => {
-    // Zoomed in, so the graph reaches the bottom of the canvas, take the lowest rule in view: the sheet will open over it.
+    // Zoomed in from Fit and panned so the graph reaches the bottom of the canvas, take the lowest rule in view: the sheet will open over it.
+    await fit(page);
     await page.locator('[data-action="zoom-in"]').click();
     await page.locator('[data-action="zoom-in"]').click();
+    await viewAtRest(page);
+    const area = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+    const lowestBottom = await page.evaluate(() => Math.max(...[...document.querySelectorAll('[data-node^="rule:"]')].map(element => element.getBoundingClientRect().bottom)));
+    // Bring the lowest rule down to the bottom of the canvas, with the wheel, which pans.
+    const room = area.y + area.height - 60 - lowestBottom;
+    if (room !== 0) {
+      await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+      await page.mouse.wheel(0, -room);
+    }
     await viewAtRest(page);
     const lowest = await page.evaluate(() => {
       const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
@@ -272,4 +282,22 @@ test('no tooltip shows after a press or while a fact is held, and one needs the 
   await page.mouse.move(700, 500);
   await organize.hover();
   await expect(tip).toContainText('Organize');
+});
+
+test('on a fresh load, before anything is clicked, 0 fits the graph and N opens the new rule form', async ({ page, editor }) => {
+  await page.goto(editor.url);
+  await ready(page);
+  // Nothing has focus: the keys land on the page itself.
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+
+  await page.keyboard.press('0');
+  await expect(page.locator('#graph-root')).toBeFocused();
+  await expect.poll(async () => (await nodesOnScreen(page, { whole: true })).length).toBe(bonusNodes);
+  expect(await tier(page)).toBe('overview');
+
+  await page.keyboard.press('Escape');
+  await page.locator('body').evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('n');
+  await expect(nameField(page)).toBeFocused();
+  await expect(page.locator('.placeholder-rule:not(.graph-ghost)')).toBeVisible();
 });

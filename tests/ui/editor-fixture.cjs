@@ -258,6 +258,17 @@ const nodeBoxes = page => page.locator('[data-node]').evaluateAll(nodes => Objec
   return [node.dataset.node, { x, y, width, height }];
 })));
 
+/** The keys of the nodes drawn inside the canvas: whole (`whole`) or at least partly. */
+const nodesOnScreen = (page, { whole = false } = {}) => page.locator('[data-node]').evaluateAll((nodes, whole) => {
+  const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
+  return nodes.filter(element => {
+    const box = element.getBoundingClientRect();
+    return whole
+      ? box.left >= view.left - 1 && box.right <= view.right + 1 && box.top >= view.top - 1 && box.bottom <= view.bottom + 1
+      : box.right > view.left && box.left < view.right && box.bottom > view.top && box.top < view.bottom;
+  }).map(element => element.dataset.node);
+}, whole);
+
 /** The centre of an element's box, in client pixels. */
 async function centre(locator) {
   const box = await locator.boundingBox();
@@ -382,14 +393,35 @@ const nameField = page => page.locator('.placeholder input.placeholder-field').f
 const typeField = page => page.locator('.placeholder input.placeholder-type');
 
 /**
+ * A client point where a press lands on the node's own body: not on its out
+ * port or a button, and not on another node drawn over it. In the overview a
+ * rule's label (the card grown to hold its name) covers the left part of the
+ * result stacked under it, so the point is tried from the left end to the
+ * right.
+ */
+async function bodyPoint(page, key) {
+  const point = await node(page, key).evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const y = box.top + box.height / 2;
+    for (const fraction of [0, 0.2, 0.4, 0.6, 0.75, 0.9]) {
+      const x = box.left + Math.min(12, box.width / 4) + (box.width - 2 * Math.min(12, box.width / 4)) * fraction;
+      const hit = document.elementFromPoint(x, y);
+      if (hit?.closest('[data-node]') === element && !hit.closest('[data-port], button')) return { x, y };
+    }
+    return undefined;
+  });
+  if (!point) throw new Error(`no point on the body of ${key} that nothing covers`);
+  return point;
+}
+
+/**
  * Drags a node `distance` screen pixels (default 90 across, 60 down) towards
  * the middle of the canvas, away from the edges where a drag would pan the
  * view. Returns the screen offset it moved by.
  */
 async function moveTowardCentre(page, key, distance = { x: 90, y: 60 }) {
   const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
-  const box = await node(page, key).boundingBox();
-  const grab = { x: box.x + Math.min(12, box.width / 4), y: box.y + box.height / 2 };
+  const grab = await bodyPoint(page, key);
   const offset = {
     x: grab.x < view.x + view.width / 2 ? distance.x : -distance.x,
     y: grab.y < view.y + view.height / 2 ? distance.y : -distance.y,
@@ -444,9 +476,9 @@ async function select(page, key) {
 const inspector = page => page.locator('#inspector');
 const inspectorTitle = page => page.locator('#inspector .inspector-view:not([hidden]) .inspector-title');
 
-/** Selects a node and checks the inspector shows it. Names show only from zoom 0.6 up (the detail tier), so it zooms in to there first. */
+/** Selects a node and checks the inspector shows it. Names show only from zoom 0.8 up (the detail tier), so it zooms in to there first. */
 async function inspect(page, key) {
-  await showNode(page, key, 0.65);
+  await showNode(page, key, 0.85);
   await select(page, key);
   await expect(page.locator('#inspector')).toHaveAttribute('data-kind', key.startsWith('rule:') ? 'rule' : 'fact');
   await expect(inspectorTitle(page)).toHaveText(key.slice(key.indexOf(':') + 1));
@@ -483,5 +515,5 @@ const test = base.extend({
 module.exports = {
   test, expect, startEditor, ready, settled, showNodes, wirePoint, bonusRules, bonusNodes, changedLines, commentLines,
   node, ruleNode, factNode, wire, readWire, produceWire, positions, transform, toast, fit, centre, showNode,
-  toCanvas, nodeBoxes, viewAtRest, tier, emptySpot, drag, dragTile, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
+  toCanvas, nodeBoxes, nodesOnScreen, viewAtRest, tier, emptySpot, drag, dragTile, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
 };

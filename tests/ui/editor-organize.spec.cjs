@@ -1,7 +1,7 @@
 // Organize: the one button that moves nodes the user has placed. It lays the
 // graph out left to right, saves the result, and its toast offers Undo, which
 // puts every node back where it was.
-const { test, expect, bonusNodes, positions, fit, toast, moveTowardCentre, nodeBoxes, transform } = require('./editor-fixture.cjs');
+const { test, expect, bonusNodes, positions, fit, toast, moveTowardCentre, nodeBoxes, transform, viewAtRest, node, tier, centre } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
 
@@ -106,4 +106,47 @@ test('Organize stacks each rule\'s results under it, indented, and Fit then read
   }
   // The stacks are tall and narrow, so the whole bonus ruleset fits a 1440 x 900 window at a size that can be read.
   expect((await transform(page)).k).toBeGreaterThanOrEqual(0.4);
+});
+
+test('Organize keeps the zoom and the selected node where it is on screen, and its Undo glides back to the view from before', async ({ app: page, editor }) => {
+  // Move a rule off its first place, so Organize has something to move, then select it and zoom in a step.
+  await fit(page);
+  const fitted = await viewAtRest(page);
+  await moveTowardCentre(page, 'rule:FinalBonus');
+  await settledAs(page, editor);
+  const kept = 'rule:FinalBonus';
+  const at = await centre(node(page, kept));
+  await page.mouse.move(at.x, at.y);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await node(page, kept).focus();
+  await page.keyboard.press(' ');
+  await expect(page.locator('#inspector')).toHaveAttribute('data-kind', 'rule');
+  const before = await viewAtRest(page);
+  // The zoom is not Fit's, so an Organize that fitted the graph again would change it.
+  expect(before.k).toBeGreaterThan(fitted.k);
+  await expect(node(page, kept)).toBeInViewport({ ratio: 1 });
+  const spot = (await nodeBoxes(page))[kept];
+  const tierBefore = await tier(page);
+  const placed = await positions(page);
+
+  await page.locator('[data-action="organize"]').click();
+  await expect(toast(page)).toContainText('Organized');
+  await settledAs(page, editor);
+  // The kept node moved on the canvas, and the view panned with it so it stays at its spot on screen.
+  expect(moved(placed, await positions(page))).toContain(kept);
+  await expect.poll(async () => {
+    const now = (await nodeBoxes(page))[kept];
+    return Math.max(Math.abs(now.x - spot.x), Math.abs(now.y - spot.y));
+  }).toBeLessThanOrEqual(1.5);
+  const after = await viewAtRest(page);
+  expect(after.k).toBe(before.k);
+  expect(await tier(page)).toBe(tierBefore);
+
+  await toast(page).locator('[data-action="toast-action"]').click();
+  await expect.poll(async () => {
+    const now = await transform(page);
+    return Math.max(Math.abs(now.x - before.x), Math.abs(now.y - before.y), Math.abs(now.k - before.k) * 1000);
+  }).toBeLessThanOrEqual(1);
 });
