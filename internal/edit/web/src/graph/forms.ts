@@ -235,7 +235,8 @@ export class Forms {
         return refusal;
       },
       announce,
-      closed: how => { this.close(); if (how === 'applied') deleted(); },
+      // Keep (a click, Enter, or Esc) removed the question with focus in it, so focus goes back to the node.
+      closed: how => { this.close(false); if (how === 'applied') deleted(); else this.#returnFocus(); },
     });
     popover.append(confirm.element);
     this.#mount(popover, place, confirm.keep);
