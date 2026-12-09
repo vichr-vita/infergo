@@ -30,26 +30,28 @@ import { Forms, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { neighbour, stepTarget, type Direction } from './keys';
 import {
-  arrowPath, boundsOf, freeSpot, metrics, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, wirePath,
+  arrowPath, boundsOf, freeSpot, metrics, nameLines, nodeSize, organize, placeAll, pullPath, rectAt, reconcile, wirePath,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { Parts, round, setAttributes, svg } from './paint';
-import { View, type Insets, type Transform } from './view';
+import { showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 
 declare global {
   interface Window {
     /**
      * Read-only snapshots for tests: node positions by key, the view transform,
-     * and the keys of nodes whose name is cut off although the node is below
-     * its maximum width (always empty when sizing is right).
+     * the keys of nodes whose name is cut off although the node is below its
+     * maximum width (always empty when sizing is right), and the zoom tier.
      */
-    infergoCanvas?: { positions(): Record<string, Point>; transform(): Transform; truncated(): string[] };
+    infergoCanvas?: { positions(): Record<string, Point>; transform(): Transform; truncated(): string[]; tier(): Tier };
   }
 }
 
 export const mount: Region = (root, store, shell) => {
   const canvas = new Canvas(root, store, shell);
-  window.infergoCanvas = { positions: () => canvas.positions(), transform: () => ({ ...canvas.transform }), truncated: () => canvas.truncated() };
+  window.infergoCanvas = {
+    positions: () => canvas.positions(), transform: () => ({ ...canvas.transform }), truncated: () => canvas.truncated(), tier: () => tierOf(canvas.transform.k),
+  };
 };
 
 const directions: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -90,8 +92,14 @@ function canvasMeasure(): Measure {
   };
 }
 
-/** At or below this zoom, node text is unreadable and nodes draw as plain shapes. */
-const farZoom = 0.35;
+/** A wire longer than this, in canvas units across, spans more than about two steps and draws faint at rest. */
+const longWire = 480;
+
+/** The zoom a naming form opens at when the canvas is zoomed out further: Actual size. */
+const formZoom = 1;
+
+/** Where the last pan and zoom of a ruleset are remembered in localStorage. */
+const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${state.model.files.map(file => file.path).join(',')}`;
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -176,10 +184,10 @@ function factLabel(info: FactInfo, counts?: { errors: number; warnings: number }
   return `${info.name}, ${info.type}, ${info.requested ? 'requested output, ' : ''}${origin}. Read by ${plural(info.readers.length, 'rule')}.${problems ? ` ${problems}.` : ''}`;
 }
 
-/** A fact's tooltip: its type and what kind of fact it is, which the pill shows only as an icon. */
-function factTip(info: FactInfo, missing: boolean): string {
+/** A fact's tooltip: its type and what kind of fact it is, which the pill shows only as an icon; also its name when `named`, while names are hidden. */
+function factTip(info: FactInfo, missing: boolean, named: boolean): string {
   const kind = missing ? 'no producer' : info.input ? 'input' : info.requested ? 'requested output' : 'derived';
-  return `${info.type} · ${kind}`;
+  return `${named ? `${info.name} · ` : ''}${info.type} · ${kind}`;
 }
 
 const keyName = (key: string) => key.slice(key.indexOf(':') + 1);
@@ -229,6 +237,11 @@ class Canvas {
   #saving = false;
   #saveAgain = false;
   #viewOpened = false;
+  /** The zoom tier drawn, and the zoom the label size was last set for. */
+  #tier?: Tier;
+  #labelZoom?: number;
+  /** The pending write of the remembered view. */
+  #rememberTimer?: ReturnType<typeof setTimeout>;
 
   /** The node with the one tab stop (roving focus). */
   #current?: string;
@@ -320,10 +333,54 @@ class Canvas {
     while (step < 10) step *= 2;
     this.#viewport.style.backgroundSize = `${round(step)}px ${round(step)}px`;
     this.#viewport.style.backgroundPosition = `${round(x - step / 2)}px ${round(y - step / 2)}px`;
-    this.#viewport.classList.toggle('far', k <= farZoom);
+    this.#drawTier(k);
     this.#forms.reposition();
     this.#drawNote(this.#store.state);
     this.#minimap.view({ x, y, k }, this.#view?.size ?? { width: this.#viewport.clientWidth, height: this.#viewport.clientHeight });
+    if (this.#viewOpened) this.#rememberView();
+  }
+
+  /**
+   * The zoom tier: `.overview` or `.far` on the viewport, and in overview the
+   * one custom property, --zoom, that keeps rule labels at screen size. Tips
+   * name the node while names are hidden, so a tier change redraws nodes.
+   */
+  #drawTier(k: number) {
+    const tier = tierOf(k);
+    if (tier === 'overview' && this.#labelZoom !== k) {
+      this.#labelZoom = k;
+      this.#viewport.style.setProperty('--zoom', String(round(k * 1000) / 1000));
+    }
+    if (tier === this.#tier) return;
+    this.#tier = tier;
+    this.#viewport.classList.toggle('overview', tier === 'overview');
+    this.#viewport.classList.toggle('far', tier === 'shapes');
+    if (this.#ready) this.#drawNodes(this.#store.state);
+  }
+
+  /** Remembers the view for this ruleset a moment after it stops moving. Storage may be unavailable; the page works without it. */
+  #rememberView() {
+    clearTimeout(this.#rememberTimer);
+    this.#rememberTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(viewStorageKey(this.#store.state), JSON.stringify(this.#view.transform));
+      } catch { /* Storage unavailable or full: the next load shows the first view. */ }
+    }, 300);
+  }
+
+  /** The remembered view for this ruleset, when it still shows at least one node. */
+  #rememberedView(): Transform | undefined {
+    let saved: unknown;
+    try {
+      saved = JSON.parse(localStorage.getItem(viewStorageKey(this.#store.state)) ?? 'null');
+    } catch {
+      return undefined;
+    }
+    if (!saved || typeof saved !== 'object') return undefined;
+    const { x, y, k } = saved as Partial<Transform>;
+    if (typeof x !== 'number' || typeof y !== 'number' || typeof k !== 'number') return undefined;
+    const transform = { x, y, k: Math.max(0.05, Math.min(2, k)) };
+    return showsAny(transform, this.#view.size, this.#rects().values()) ? transform : undefined;
   }
 
   /** Pans, keeping the zoom, so `centre` (canvas units) is at the middle of the canvas. The minimap's press. */
@@ -474,13 +531,13 @@ class Canvas {
     // Saved once, when the final positions are on screen.
     this.#animateTo(after, () => {
       this.#save();
-      this.#view.open(true);
+      this.#view.open([...this.#rects().values()], true);
     });
     this.#store.notify({
       kind: 'info', message: 'Organized',
       action: {
         label: 'Undo',
-        run: () => this.#animateTo(before, () => { this.#save(); this.#view.open(true); }),
+        run: () => this.#animateTo(before, () => { this.#save(); this.#view.open([...this.#rects().values()], true); }),
       },
     });
   }
@@ -537,7 +594,9 @@ class Canvas {
     this.#viewOpened = true;
     this.#updateInsets();
     this.#view.setBounds(this.#bounds());
-    this.#view.open();
+    const remembered = this.#rememberedView();
+    if (remembered) this.#view.set(remembered);
+    else this.#view.open([...this.#rects().values()]);
   }
 
   // The roving focus must name a node that still exists.
@@ -575,13 +634,17 @@ class Canvas {
         findings.pruned.has(rule.id) && 'pruned',
         this.#press?.key === key && this.#press.moved && 'moving',
       ].filter(Boolean).join(' ');
+      // While names are scaled down or hidden, the tooltip names the rule.
+      const named = this.#tier !== 'detail';
       setAttributes(element, {
         'data-node': key, 'data-rule': rule.id, 'data-drop-rule': rule.id, role: 'group', 'aria-roledescription': 'rule',
-        'aria-label': ruleLabel(graph, rule.id, counts), 'data-tip': rule.requirement || undefined,
+        'aria-label': ruleLabel(graph, rule.id, counts),
+        'data-tip': named ? [rule.id, rule.requirement].filter(Boolean).join(' · ') : rule.requirement || undefined,
         'aria-keyshortcuts': 'Enter W A F2 Delete', 'aria-current': selection.rule === rule.id ? 'true' : undefined,
       });
       setText(element.querySelector('.node-name')!, rule.id);
-      this.#drawBadge(element, counts);
+      this.#drawLabel(element.querySelector<HTMLElement>('.node-label')!, rule.id);
+      this.#drawCount(element, counts);
       const edit = element.querySelector('[data-action="edit"]')!;
       setAttributes(edit, { 'aria-label': `Edit ${rule.id} in the code editor` });
       this.#place(element, key);
@@ -606,7 +669,7 @@ class Canvas {
       ].filter(Boolean).join(' ');
       setAttributes(element, {
         'data-node': key, 'data-fact': info.name, 'data-kind': kind, role: 'group', 'aria-roledescription': 'fact',
-        'aria-label': factLabel(info, counts), 'data-tip': factTip(info, missing), 'aria-keyshortcuts': 'W F2 Delete',
+        'aria-label': factLabel(info, counts), 'data-tip': factTip(info, missing, this.#tier !== 'detail'), 'aria-keyshortcuts': 'W F2 Delete',
         'aria-current': selection.fact === info.name ? 'true' : undefined,
       });
       setText(element.querySelector('.node-name')!, info.name);
@@ -616,12 +679,15 @@ class Canvas {
     this.#nodes.end();
   }
 
+  // A rule card: the icon tile (which shows the problem count instead of the
+  // icon when there is one), the name, the overview label, the Edit button
+  // that overlays the end of the card, and the ports.
   #buildRule(node: HTMLDivElement) {
     const edit = h('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm node-edit', 'data-action': 'edit', 'data-tip': 'Edit', tabindex: -1 }, icon('square-pen'));
     node.replaceChildren(
-      h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14)),
+      h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14), h('span', { class: 'node-count' })),
       h('span', { class: 'node-name' }),
-      h('span', { class: 'badge node-badge', hidden: true, 'aria-hidden': 'true' }),
+      h('span', { class: 'node-label', 'aria-hidden': 'true' }),
       edit,
       h('span', { class: 'port port-in', 'data-port': 'in', 'aria-hidden': 'true' }),
       h('span', { class: 'port port-out', 'data-port': 'out', 'aria-hidden': 'true' }),
@@ -638,6 +704,22 @@ class Canvas {
       h('span', { class: 'badge node-badge', hidden: true, 'aria-hidden': 'true' }),
       ...ports,
     );
+  }
+
+  /** A rule's problem count, in its icon tile. */
+  #drawCount(element: HTMLElement, counts: { errors: number; warnings: number } | undefined) {
+    const tile = element.querySelector<HTMLElement>('.node-tile')!;
+    const total = counts ? counts.errors + counts.warnings : 0;
+    tile.className = `node-tile${total ? ` has-count ${counts?.errors ? 'badge-error' : 'badge-warning'}` : ''}`;
+    setText(tile.querySelector('.node-count')!, total ? String(total) : '');
+  }
+
+  /** The overview label: the name in at most two lines, broken at a camel-case hump, each line on its own plate. */
+  #drawLabel(label: HTMLElement, name: string) {
+    if (label.dataset.name === name) return;
+    label.dataset.name = name;
+    const lines = nameLines(name);
+    label.replaceChildren(h('span', { class: 'node-label-text' }, lines[0], ...(lines[1] ? [h('wbr'), lines[1]] : [])));
   }
 
   #drawBadge(element: HTMLElement, counts: { errors: number; warnings: number } | undefined) {
@@ -681,16 +763,19 @@ class Canvas {
         cycle.add(edgeKey({ kind: 'read', rule: wire.to, fact: wire.fact }));
       }
     }
+    const rects = this.#rects();
     this.#wires.begin();
     for (const edge of graph.edges) {
       const key = edgeKey(edge);
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
       const [from, to] = edge.kind === 'produce' ? [rule, fact] : [fact, rule];
-      const source = this.#rect(from), target = this.#rect(to);
+      const source = rects.get(from), target = rects.get(to);
       if (!source || !target) continue;
       const group = this.#wires.part(key, '', g => g.replaceChildren(
         svg('path', { class: 'wire-hit' }), svg('path', { class: 'wire-line' }), svg('path', { class: 'wire-arrow' })));
-      const d = wirePath(source, target);
+      // A forward wire bends around the nodes it does not connect.
+      const obstacles = [...rects].flatMap(([node, rect]) => node === from || node === to ? [] : [rect]);
+      const d = wirePath(source, target, edge.kind === 'produce', obstacles);
       const [hit, line, head] = group.children;
       setAttributes(hit!, { d });
       setAttributes(line!, { d });
@@ -704,6 +789,7 @@ class Canvas {
         touches(selectedKey) && 'near',
         touches(lit) && 'lit',
         dim && 'dim',
+        Math.abs(target.x - (source.x + source.width)) > longWire && 'long',
       ].filter(Boolean).join(' '));
       setAttributes(group, { 'data-edge': key });
     }
@@ -1065,7 +1151,23 @@ class Canvas {
 
   #openPlaceholder(kind: PlaceholderKind, at: Point, context: { read?: Fact; rule?: string }) {
     const point = { x: Math.round(at.x), y: Math.round(at.y) };
+    this.#readableAround(point);
     this.#forms.placeholder(kind, point, context, (op, key) => this.#create(op, key, point));
+  }
+
+  /**
+   * A naming form draws at screen size, so below the detail tier the canvas
+   * first zooms to Actual size about `point` (canvas units), keeping it where
+   * it is on screen, and the node the form becomes appears at the size of the
+   * form. Nothing moves at the detail tier.
+   */
+  #readableAround(point: Point) {
+    if (tierOf(this.#view.transform.k) === 'detail') return;
+    const at = this.#toScreen(point);
+    const box = this.#viewport.getBoundingClientRect();
+    this.#view.zoomTo(formZoom, { x: box.left + this.#viewport.clientLeft + at.x, y: box.top + this.#viewport.clientTop + at.y });
+    // The form must fit: keep its corner at least a form's size inside the canvas.
+    this.#view.reveal({ x: point.x, y: point.y, width: placeholderSize.fact.width, height: placeholderSize.rule.height }, 48);
   }
 
   /** Sends an operation that creates node `key`, which appears at `at`, selected and focused. */
@@ -1248,8 +1350,10 @@ class Canvas {
   }
 
   #rename(key: string) {
-    const rect = this.#rect(key);
+    let rect = this.#rect(key);
     if (!rect) return;
+    this.#readableAround({ x: rect.x, y: rect.y });
+    rect = this.#rect(key)!;
     const kind = key.startsWith('rule:') ? 'rule' : 'fact';
     this.#forms.rename(kind, keyName(key), { x: rect.x, y: rect.y }, rect.width * this.#view.transform.k, renamed => {
       this.#focusWhenDrawn = kind === 'rule' ? ruleKey(renamed) : factKey(renamed);

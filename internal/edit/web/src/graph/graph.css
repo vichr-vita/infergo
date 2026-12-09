@@ -44,6 +44,9 @@
 .graph-wires .wire.selected .wire-line { stroke: var(--primary); stroke-width: 2; }
 .graph-wires .wire.selected .wire-arrow { fill: var(--primary); }
 .graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow { opacity: 0.25; }
+/* A wire spanning more than about two steps is faint at rest, and full again when an end is hovered, focused, or selected. */
+.graph-wires .wire.long:not(.near, .lit, .selected, .error, .cycle) .wire-line,
+.graph-wires .wire.long:not(.near, .lit, .selected, .error, .cycle) .wire-arrow { opacity: 0.4; }
 .graph-wires .wire-pending { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 2; vector-effect: non-scaling-stroke; }
 
 /* Nodes. */
@@ -70,7 +73,7 @@
 .node-rule {
   height: 36px;
   gap: 8px;
-  padding: 0 5px 0 8px;
+  padding: 0 12px 0 8px;
   border-radius: var(--radius);
   background: var(--card);
   box-shadow: var(--shadow-xs);
@@ -81,15 +84,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
+  box-sizing: border-box;
+  min-width: 20px;
   height: 20px;
   border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--muted-foreground);
 }
-.node-rule .node-edit { visibility: hidden; }
+/* With problems, the tile shows their count in place of the icon, in the badge colours. */
+.node-count { display: none; padding: 0 3px; font: 500 var(--text-2xs)/16px var(--font-sans); }
+.node-tile.has-count > svg { display: none; }
+.node-tile.has-count > .node-count { display: inline; }
+/* The Edit button overlays the end of the card on a plate of the card's surface, so the card's width never changes. */
+.node-rule .node-edit { position: absolute; right: 5px; top: 5px; visibility: hidden; background: var(--card); }
+.node-rule .node-edit:hover { background: linear-gradient(var(--accent) 0 0), var(--card); }
 .node-rule:hover .node-edit, .node-rule:focus-within .node-edit, .node-rule.selected .node-edit { visibility: visible; }
 @media (pointer: coarse) { .node-rule .node-edit { visibility: visible; } }
+.node-label { display: none; }
 
 .node-fact {
   height: 26px;
@@ -135,12 +146,62 @@
 .node.valid { border-style: dashed; border-color: var(--primary); }
 .node.aimed { border-style: solid; border-color: var(--primary); background: linear-gradient(var(--primary-surface) 0 0), var(--card); }
 .node.refused { border-style: solid; border-color: var(--warning); }
-.node.dim { opacity: 0.4; }
+.node.dim { border-color: var(--border); box-shadow: none; }
+/* Dimmed contents, not the node: its surface stays opaque, so no wire shows through. */
+.node.dim > :not(.port) { opacity: 0.4; }
 .node.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-ring); }
 .node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.node.moving { z-index: 1; box-shadow: var(--shadow-md); cursor: grabbing; transition: none; }
+.node.moving { z-index: 2; box-shadow: var(--shadow-md); cursor: grabbing; transition: none; }
 
-/* Zoomed far out, names are unreadable anyway: nodes become plain shapes. Nothing moves, only text and icons hide. */
+/* Overview, from zoom 0.35 to 0.6: every rule name at a constant 11 px on screen
+   (--zoom is the zoom, set on the viewport only when it changes), whole, on at
+   most two lines broken at a camel-case hump, each line on a plate of the
+   card's surface. Rules paint over facts so a label reads over the results
+   under it; it takes no pointer events, so those stay pressable. Facts are bare
+   shapes. Ports, the Edit button, and counts hide; a rule with problems keeps a
+   mark. */
+/* Borders stay 1 px on screen, so a card still reads as a card. */
+.graph-viewport.overview .node { border-width: calc(1px / var(--zoom, 1)); }
+.graph-viewport.overview .node-rule { z-index: 1; border-color: var(--input); }
+.graph-viewport.overview .node-rule.has-error { border-color: var(--error); }
+.graph-viewport.overview .node.selected, .graph-viewport.overview .node.lit { border-color: var(--primary); }
+.graph-viewport.overview .node-rule.moving { z-index: 2; }
+.graph-viewport.overview .node-label {
+  display: block;
+  position: absolute;
+  left: 4px;
+  top: 3px;
+  max-width: calc(100% - 8px);
+  color: var(--foreground);
+  font: 600 calc(var(--text-2xs) / var(--zoom, 1))/1.2 var(--font-mono);
+  white-space: normal;
+  overflow-wrap: normal;
+  pointer-events: none;
+}
+.node-label-text { padding: 0 calc(2px / var(--zoom, 1)); border-radius: var(--radius-sm); background: var(--card); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.graph-viewport.overview .node-rule.pruned .node-label { color: var(--muted-foreground); }
+.graph-viewport.overview .node-name, .graph-viewport.overview .node-tile, .graph-viewport.overview .node-icon,
+.graph-viewport.overview .node-badge, .graph-viewport.overview .node-edit, .graph-viewport.overview .port { visibility: hidden; }
+/* The problem mark: an 8 px dot on the card's top-right corner, clear of the label, in the badge's colour; errors also keep the red border. */
+.graph-viewport.overview .node-rule.has-error::after, .graph-viewport.overview .node-rule.has-warning::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: calc(8px / var(--zoom, 1));
+  height: calc(8px / var(--zoom, 1));
+  translate: 50% -50%;
+  border-radius: var(--radius-full);
+  background: var(--warning);
+}
+.graph-viewport.overview .node-rule.has-error::after { background: var(--error); }
+/* Facts: derived ones filled, inputs hollow with a heavier outline, requested outputs in the accent. */
+.graph-viewport.overview .node-fact { background: linear-gradient(color-mix(in srgb, var(--muted-foreground) 22%, transparent) 0 0), var(--background); }
+.graph-viewport.overview .node-fact.kind-input { border-color: var(--edge); background: var(--background); }
+.graph-viewport.overview .node-fact.kind-output { border-color: var(--primary-border); background: linear-gradient(color-mix(in srgb, var(--primary) 40%, transparent) 0 0), var(--background); }
+.graph-viewport.overview .node-fact.selected { background: var(--primary); }
+
+/* Below zoom 0.35 every node is a plain shape. Nothing moves, only text and icons hide. */
 .graph-viewport.far .node-name, .graph-viewport.far .node-icon, .graph-viewport.far .node-tile,
 .graph-viewport.far .node-badge, .graph-viewport.far .node-edit { visibility: hidden; }
 /* A 1 px border scaled this far is a hairline, so the shapes carry a fill: rules darker than facts, as in the minimap. */

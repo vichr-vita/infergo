@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { edgePan, edgePanning, edgeSpeed, firstView, fitTransform, readableZoom, revealShift } from './view';
+import { edgePan, edgePanning, edgeSpeed, firstView, fitTransform, revealShift, showsAny, tierOf, zoomTiers } from './view';
 
 const size = { width: 700, height: 600 };
 const node = { x: 100, y: 100, width: 280, height: 150 };
@@ -64,18 +64,50 @@ test('fit centres the whole graph in the room the controls leave, never past Act
   assert.deepEqual(inset, { x: 80 + (604 - 200) / 2, y: 250, k: 1 });
 });
 
-test('the first view fits when names stay readable, else starts at the left end at Actual size', () => {
+test('the first view fits when rule names stay readable, else starts at the left end at the overview floor', () => {
   const insets = { top: 24, right: 24, bottom: 24, left: 88 };
-  const small = { x: 0, y: 0, width: 1000, height: 600 };
-  assert.deepEqual(firstView(small, 1440, 856, insets), fitTransform(small, 1440, 856, insets));
-  // Fits at 0.6 or more: still Fit, below Actual size.
-  const medium = { x: 0, y: 0, width: 2000, height: 400 };
-  assert.equal(firstView(medium, 1440, 856, insets).k, (1440 - 88 - 24) / 2000);
-  assert.ok(readableZoom <= (1440 - 88 - 24) / 2000);
-  const wide = { x: -50, y: 10, width: 6000, height: 800 };
+  const small = [{ x: 0, y: 0, width: 1000, height: 600 }];
+  assert.deepEqual(firstView(small, 1440, 856, insets), fitTransform(small[0]!, 1440, 856, insets));
+  // Fits at the overview floor or more: still Fit, where rule names draw at screen size.
+  const medium = [{ x: 0, y: 0, width: 3200, height: 400 }];
+  assert.equal(firstView(medium, 1440, 856, insets).k, (1440 - 88 - 24) / 3200);
+  assert.ok(zoomTiers.overview <= (1440 - 88 - 24) / 3200);
+  const wide = [{ x: -50, y: 10, width: 6000, height: 800 }];
   const view = firstView(wide, 1440, 856, insets);
-  assert.equal(view.k, 1);
-  // The left end of the drawing sits at the inset, and its vertical middle at the middle of the room.
-  assert.equal(view.x + wide.x, 88);
-  assert.equal(view.y + wide.y + wide.height / 2, 24 + (856 - 48) / 2);
+  assert.equal(view.k, zoomTiers.overview);
+  // The left end of the drawing sits at the inset, to the whole pixel.
+  assert.ok(Math.abs(view.x + wide[0]!.x * view.k - 88) <= 0.5);
+});
+
+test('the first view centres on the nodes at the left end, never on the empty middle an outlier makes', () => {
+  const insets = { top: 24, right: 24, bottom: 24, left: 88 };
+  // A row of nodes near the top, wide enough not to fit, and one node 3,000 units below.
+  const row = Array.from({ length: 30 }, (_, index) => ({ x: index * 200, y: 0, width: 160, height: 36 }));
+  const outlier = { x: 400, y: 3000, width: 160, height: 36 };
+  const view = firstView([...row, outlier], 1440, 856, insets);
+  // The row's middle is at the middle of the room, so the row is in view.
+  assert.ok(Math.abs(view.y + 18 * view.k - (24 + (856 - 48) / 2)) <= 0.5);
+  assert.ok(showsAny(view, { width: 1440, height: 856 }, row));
+});
+
+test('the zoom tier: detail from 0.6, overview from 0.35, plain shapes below', () => {
+  assert.equal(tierOf(1), 'detail');
+  assert.equal(tierOf(0.6), 'detail');
+  assert.equal(tierOf(0.59), 'overview');
+  assert.equal(tierOf(0.35), 'overview');
+  assert.equal(tierOf(0.34), 'shapes');
+});
+
+test('a remembered view is used only while it still shows a node', () => {
+  const size = { width: 1000, height: 600 };
+  const rects = [{ x: 0, y: 0, width: 160, height: 36 }];
+  assert.ok(showsAny({ x: 10, y: 10, k: 1 }, size, rects));
+  // Panned so the node is just off the left edge, or far below.
+  assert.ok(!showsAny({ x: -161, y: 0, k: 1 }, size, rects));
+  assert.ok(!showsAny({ x: 0, y: -5000, k: 0.5 }, size, rects));
+  // A node partly in view counts.
+  assert.ok(showsAny({ x: -150, y: 0, k: 1 }, size, rects));
+  // Nonsense from storage never counts.
+  assert.ok(!showsAny({ x: Number.NaN, y: 0, k: 1 }, size, rects));
+  assert.ok(!showsAny({ x: 0, y: 0, k: 0 }, size, rects));
 });
