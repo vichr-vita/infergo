@@ -434,7 +434,8 @@ func (e *edit) renameRule(typed map[string][]typedFile, op protocol.Op) (string,
 			e.in(r.file).replace(at, at+len(op.Rule), op.To)
 		}
 	}
-	return fmt.Sprintf("Renamed rule %s to %s. Callers in other packages are not updated", op.Rule, op.To), nil
+	e.remark = "Callers in other packages are not updated"
+	return fmt.Sprintf("Renamed rule %s to %s", op.Rule, op.To), nil
 }
 
 // ruleAt returns the ID of the rule declared at index in f, or "".

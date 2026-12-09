@@ -132,6 +132,7 @@ func TestApply(t *testing.T) {
 		file  string // defaults to rules.go
 		want  []substitution
 		label string
+		note  string
 	}{
 		// add_read
 		{name: "add_read single line", op: protocol.Op{Op: "add_read", Rule: "Single", Fact: "c", Type: "string"},
@@ -153,7 +154,7 @@ func TestApply(t *testing.T) {
 		// remove_read
 		{name: "remove_read only field", op: protocol.Op{Op: "remove_read", Rule: "Single", Fact: "a"},
 			want:  []substitution{{"func Single(a int)", "func Single()"}},
-			label: "Removed read a from Single; 1 use remains in its body"},
+			label: "Removed read a from Single", note: "1 use remains in its body"},
 		{name: "remove_read first of lines", op: protocol.Op{Op: "remove_read", Rule: "Lines", Fact: "a"},
 			want: []substitution{{"Lines(\n\ta int,\n\tc string,\n)", "Lines(\n\tc string,\n)"}}},
 		{name: "remove_read last of lines", op: protocol.Op{Op: "remove_read", Rule: "Lines", Fact: "c"},
@@ -164,7 +165,7 @@ func TestApply(t *testing.T) {
 			want: []substitution{{"func Group(a, c int)", "func Group(c int)"}}},
 		{name: "remove_read keeps context", op: protocol.Op{Op: "remove_read", Rule: "WithContext", Fact: "a"},
 			want:  []substitution{{"(ctx context.Context, a int)", "(ctx context.Context)"}},
-			label: "Removed read a from WithContext; 2 uses remain in its body"},
+			label: "Removed read a from WithContext", note: "2 uses remain in its body"},
 
 		// add_produce
 		{name: "add_produce single", op: protocol.Op{Op: "add_produce", Rule: "Single", Fact: "x", Type: "int"},
@@ -286,8 +287,8 @@ func TestApply(t *testing.T) {
 			if len(result.Files) != 1 {
 				t.Errorf("changed %d files, want 1", len(result.Files))
 			}
-			if test.label != "" && result.Label != test.label {
-				t.Errorf("label %q, want %q", result.Label, test.label)
+			if test.label != "" && (result.Label != test.label || result.Note != test.note) {
+				t.Errorf("label %q, note %q, want %q, %q", result.Label, result.Note, test.label, test.note)
 			}
 			checkRewrite(t, files, result)
 		})

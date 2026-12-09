@@ -133,15 +133,14 @@ func (e *edit) removeRead(op protocol.Op) (string, error) {
 		return "", err
 	}
 	fe.touch(r.index, "", r.model.ID)
-	label := fmt.Sprintf("Removed read %s from %s", op.Fact, r.model.ID)
 	switch uses := countUses(r.decl.Body, op.Fact); uses {
 	case 0:
 	case 1:
-		label += "; 1 use remains in its body"
+		e.remark = "1 use remains in its body"
 	default:
-		label += fmt.Sprintf("; %d uses remain in its body", uses)
+		e.remark = fmt.Sprintf("%d uses remain in its body", uses)
 	}
-	return label, nil
+	return fmt.Sprintf("Removed read %s from %s", op.Fact, r.model.ID), nil
 }
 
 // countUses counts identifiers named name in a body, other than field and

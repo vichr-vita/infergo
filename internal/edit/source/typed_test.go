@@ -253,8 +253,8 @@ func TestRenameRuleUpdatesTests(t *testing.T) {
 	if got := string(result.Files["bonus_test.go"]); got != wantTests {
 		t.Fatalf("bonus_test.go was not updated:\n%s", got)
 	}
-	if !strings.Contains(result.Label, "Callers in other packages are not updated") {
-		t.Errorf("label %q", result.Label)
+	if result.Label != "Renamed rule RoleRate to RoleRateBasisPoints" || result.Note != "Callers in other packages are not updated" {
+		t.Errorf("label %q, note %q", result.Label, result.Note)
 	}
 	regenerateAndTest(t, dir)
 }
