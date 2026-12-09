@@ -18,7 +18,7 @@ const savedAsShown = async (page, editor) => {
   await expect.poll(async () => JSON.stringify(rounded(saved(editor) ?? {})) === JSON.stringify(rounded(await positions(page)))).toBe(true);
 };
 
-test('dragging a node moves it by the drag distance over the zoom, and saves every position', async ({ app: page, editor }) => {
+test('dragging a rule moves it and its stacked result by the drag distance over the zoom, and saves every position', async ({ app: page, editor }) => {
   const bonus = editor.read('bonus.go'), facts = editor.read('facts.go');
   await fit(page);
   const { k } = await transform(page);
@@ -29,8 +29,16 @@ test('dragging a node moves it by the drag distance over the zoom, and saves eve
   const after = await positions(page);
   expect(after['rule:FinalBonus'].x - before['rule:FinalBonus'].x).toBeCloseTo(offset.x / k, 0);
   expect(after['rule:FinalBonus'].y - before['rule:FinalBonus'].y).toBeCloseTo(offset.y / k, 0);
-  // Every other node stayed where it was.
-  expect(gone({ ...before, 'rule:FinalBonus': after['rule:FinalBonus'] }, after)).toEqual([]);
+  // The result stacked under the rule came along at the same offset, and every other node stayed where it was.
+  const result = 'fact:finalBonusCents';
+  expect(after[result].x - before[result].x).toBe(after['rule:FinalBonus'].x - before['rule:FinalBonus'].x);
+  expect(after[result].y - before[result].y).toBe(after['rule:FinalBonus'].y - before['rule:FinalBonus'].y);
+  expect(gone({ ...before, 'rule:FinalBonus': after['rule:FinalBonus'], [result]: after[result] }, after)).toEqual([]);
+
+  // Dragging the result itself moves only the result.
+  await moveTowardCentre(page, result);
+  const detached = await positions(page);
+  expect(gone(after, detached)).toEqual([result]);
 
   // The file appears with every node in it, and the Go files and the history are untouched.
   await savedAsShown(page, editor);
