@@ -3,7 +3,7 @@
 // shortest path to one fault. A fault in the canvas drawing that is not fixed
 // yet is marked with test.fail, so the test passes while the fault is there and
 // fails as soon as it is gone, which is the moment to remove the mark.
-const { test, expect, fit, nodeBoxesAtRest, factNode, transform } = require('./editor-fixture.cjs');
+const { test, expect, fit, nodeBoxesAtRest, factNode, transform, toast, emptySpot, dragTile } = require('./editor-fixture.cjs');
 
 /** How far the wire from `fact` into `rule` starts from the fact's drawn right edge, in canvas units. */
 async function gapAtSource(page, fact, rule) {
@@ -37,3 +37,28 @@ test('a wire still starts at its fact when the zoom changes while the fact shows
 
   await expect.poll(async () => Math.abs(await gapAtSource(page, 'finalBonusCents', 'PaymentReady')), { timeout: 3000 }).toBeLessThanOrEqual(2);
 });
+
+// Found at 390 × 844, where the inspector is a sheet and the toast has no room beside the zoom group.
+for (const { width, height } of [{ width: 320, height: 640 }, { width: 390, height: 844 }]) {
+  test.describe(`${width} × ${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('a toast as wide as it gets covers neither the zoom group nor the toolbar', async ({ app: page }) => {
+      await dragTile(page, 'input', await emptySpot(page));
+      await page.keyboard.type('loyaltyYearsOfServiceAtTheCompany');
+      await page.keyboard.press('Enter');
+      await expect(toast(page)).toContainText('Added input');
+      await expect(page.locator('#inspector')).toHaveAttribute('data-kind', 'fact');
+
+      const shown = await toast(page).boundingBox();
+      for (const selector of ['.graph-zoom', '.graph-toolbar']) {
+        const control = await page.locator(selector).boundingBox();
+        const apart = shown.x >= control.x + control.width || control.x >= shown.x + shown.width
+          || shown.y >= control.y + control.height || control.y >= shown.y + shown.height;
+        expect(apart, `the toast ${JSON.stringify(shown)} and ${selector} ${JSON.stringify(control)}`).toBe(true);
+      }
+      // A press on Fit reaches Fit.
+      await page.locator('[data-action="fit"]').click({ timeout: 2000 });
+    });
+  });
+}
