@@ -39,7 +39,8 @@ export type Held = {
 
 /** What the toast reports: the newest receipt, a refusal, a failed request, an info notice, or where Edit opened. */
 export type Notice =
-  | { kind: 'receipt'; action: 'apply' | 'undo' | 'redo'; receipt: Receipt }
+  /** `about` names the rules and facts the write was about, nearest first; the toast's Edit opens the first rule of them that exists. */
+  | { kind: 'receipt'; action: 'apply' | 'undo' | 'redo'; receipt: Receipt; about?: readonly Selection[] }
   | { kind: 'refusal'; refusal: Refusal }
   | { kind: 'error'; message: string }
   /** Something that changed no Go file, such as Organize. `action` is its one button. */
@@ -111,6 +112,9 @@ export class Store {
   #dirty = false;
   #previewSeq = 0;
   #unsubscribe?: () => void;
+  #contexts = new Map<number, WriteContext>();
+  #restoring?: { revision: number; selection: Selection; about: readonly Selection[] };
+  #restoreListeners = new Set<(focus: Selection) => void>();
 
   private constructor(api: Api, model: Model) {
     this.#api = api;
@@ -264,7 +268,7 @@ export class Store {
 
   /** Applies an op. The new model arrives on the event stream; the receipt or refusal lands in `notice`. */
   apply(op: Op): Promise<Result<ApplyReply>> {
-    return this.#write('apply', () => this.#api.apply(op));
+    return this.#write('apply', () => this.#api.apply(op), op);
   }
 
   undo(): Promise<Result<ApplyReply>> {
@@ -305,6 +309,16 @@ export class Store {
     if (result.kind === 'ok') this.#set({ valuesEnabled: enabled, ...(enabled ? {} : { values: undefined }) });
     else this.#set({ notice: noticeFor(result) });
     return result;
+  }
+
+  /**
+   * Calls `listener` once an undo or redo has landed in the model, with the node
+   * to focus: the rule or fact of the selection it gave back, else the nearest
+   * node the undone write was about. The canvas moves focus there.
+   */
+  onRestore(listener: (focus: Selection) => void): () => void {
+    this.#restoreListeners.add(listener);
+    return () => this.#restoreListeners.delete(listener);
   }
 
   /** Clears the notice. */
@@ -358,14 +372,42 @@ export class Store {
     }
   }
 
-  async #write(action: 'apply' | 'undo' | 'redo', send: () => Promise<Result<ApplyReply>>): Promise<Result<ApplyReply>> {
+  // An apply records what it was about and the selection before it; an undo gives that selection back,
+  // and a redo the one the undo took away, once the model has caught up with the reply.
+  async #write(action: 'apply' | 'undo' | 'redo', send: () => Promise<Result<ApplyReply>>, op?: Op): Promise<Result<ApplyReply>> {
+    const selection = this.#state.selection;
     this.#set({ writing: this.#state.writing + 1 });
     const result = await send();
-    this.#set({
-      writing: this.#state.writing - 1,
-      notice: result.kind === 'ok' ? { kind: 'receipt', action, receipt: result.value.receipt } : noticeFor(result),
-    });
+    if (result.kind !== 'ok') {
+      this.#set({ writing: this.#state.writing - 1, notice: noticeFor(result) });
+      return result;
+    }
+    const { receipt, revision } = result.value;
+    let context = this.#contexts.get(receipt.id);
+    if (action === 'apply' && op) this.#contexts.set(receipt.id, context = { before: selection, about: aboutOf(op) });
+    else if (context && action === 'undo') context.after = selection;
+    if (context && action !== 'apply') this.#restoring = { revision, selection: action === 'undo' ? context.before : context.after ?? {}, about: context.about };
+    this.#set({ writing: this.#state.writing - 1, notice: { kind: 'receipt', action, receipt, ...(context ? { about: context.about } : {}) } });
+    this.#restore();
     return result;
+  }
+
+  // Gives back the selection an undo or redo is due to restore once the model has its revision, and tells the
+  // listeners which node to focus: that selection's, else the nearest one the write was about that still exists.
+  #restore() {
+    const pending = this.#restoring;
+    if (!pending || this.#state.model.revision < pending.revision) return;
+    this.#restoring = undefined;
+    const { graph } = this.#state;
+    const exists = (selection: Selection) => selection.rule ? graph.rules.has(selection.rule)
+      : selection.fact ? graph.facts.has(selection.fact)
+      : selection.edge ? graph.edges.some(edge => edgeKey(edge) === edgeKey(selection.edge!)) : false;
+    let focus: Selection | undefined;
+    if (exists(pending.selection)) {
+      this.select(pending.selection);
+      focus = pending.selection.edge ? { rule: pending.selection.edge.rule } : pending.selection;
+    } else focus = pending.about.find(exists);
+    if (focus) for (const listener of [...this.#restoreListeners]) listener(focus);
   }
 
   #listen() {
@@ -417,6 +459,29 @@ export class Store {
     if (!previewOp) { this.#previewSeq++; next.preview = undefined; }
     this.#set(next);
     if (previewOp) void this.#requestPreview(previewOp);
+    this.#restore();
+  }
+}
+
+/** What a write took away, kept by receipt id so its Undo and Redo can give it back. */
+type WriteContext = {
+  /** The selection before the write: what its Undo gives back. */
+  before: Selection;
+  /** The selection before its last Undo: what Redo gives back. */
+  after?: Selection;
+  /** The rules and facts the op named, nearest first. */
+  about: readonly Selection[];
+};
+
+/** The rules and facts an op is about, nearest first: a renamed thing by its new name, then its old one. */
+function aboutOf(op: Op): Selection[] {
+  switch (op.op) {
+    case 'add_rule': return [{ rule: op.name }];
+    case 'rename_rule': return [{ rule: op.to }, { rule: op.rule }];
+    case 'rename_fact': return [{ fact: op.to }, { fact: op.fact }, ...(op.rule ? [{ rule: op.rule }] : [])];
+    case 'add_input': case 'remove_input': case 'set_requested': return [{ fact: op.fact }];
+    case 'delete_rule': case 'set_requirement': return [{ rule: op.rule }];
+    default: return [{ rule: op.rule }, { fact: op.fact }];
   }
 }
 

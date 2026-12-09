@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { EventHandlers } from '../api';
 import { mockApi } from '../mock';
 import type { Receipt } from '../protocol';
-import { Store } from '../store';
+import { Store, type State } from '../store';
 import { toastSlices, toastView, type ToastView } from './toast';
 
 const receipt: Receipt = { id: 99, label: 'Deleted rule RoleRate', source: 'editor', files: [], time: '2026-12-09T10:00:00Z', note: '2 uses remain in its body' };
@@ -30,4 +30,15 @@ test('the toast offers Undo once the history arrives after the receipt', async (
   handlers!.history({ entries: [receipt], cursor: 0 });
   assert.deepEqual(views.at(-1)?.action, { label: 'Redo' });
   store.dispose();
+});
+
+test('a receipt with a note has the warning icon and Edit at the rule it changed; one without stays plain', () => {
+  const graph = { rules: new Map([['RoleRate', {}]]) } as unknown as State['graph'];
+  const base = { history: { entries: [receipt], cursor: 1 }, graph } as unknown as State;
+  const noted = toastView({ ...base, notice: { kind: 'receipt', action: 'apply', receipt, about: [{ rule: 'Gone' }, { rule: 'RoleRate' }] } });
+  assert.equal(noted?.icon, 'triangle-alert');
+  assert.equal(noted?.edit, 'RoleRate');
+  const plain = toastView({ ...base, notice: { kind: 'receipt', action: 'apply', receipt: { ...receipt, note: undefined }, about: [{ rule: 'RoleRate' }] } });
+  assert.equal(plain?.icon, 'circle-check');
+  assert.equal(plain?.edit, undefined);
 });

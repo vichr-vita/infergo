@@ -1,15 +1,16 @@
 // The toast: `state.notice` at the bottom centre of the canvas, one at a time.
 // main.ts mounts it once into #toast-host. A receipt shows its label with Undo
-// or Redo, and an info icon whose tooltip holds the receipt's note when it has
-// one; a refusal and an error show their message with a warning or error
-// look, an info notice shows its message and its optional action, and the
-// confirmation of Edit shows only the file and line it opened. A label too
-// long for the toast is cut with an ellipsis and whole in its tooltip. The
-// toast leaves after 6 s (the Edit confirmation after 2 s), when the next
-// notice replaces it, or when its button is used. The same notice again only
-// restarts its timer. The timer pauses while the pointer or keyboard focus is
-// on it. It never takes focus, and it is not a live region: main.ts announces
-// notices itself.
+// or Redo; a receipt with a note has the warning look, shows the note as a
+// second, quieter line, offers Edit at the rule it changed, and stays until it
+// is dismissed or the next notice replaces it. A refusal and an error show
+// their message with a warning or error look, an info notice shows its message
+// and its optional action, and the confirmation of Edit shows only the file
+// and line it opened. A label too long for the toast is cut with an ellipsis
+// and whole in its tooltip. Any other toast leaves after 6 s (the Edit
+// confirmation after 2 s), when the next notice replaces it, or when its button
+// is used. The same notice again only restarts its timer. The timer pauses
+// while the pointer or keyboard focus is on it. It never takes focus, and it is
+// not a live region: main.ts announces notices itself.
 import { h, holdsFocus, setText } from '../dom';
 import { icon, type IconName } from '../icons';
 import { canUndo, type Notice, type State, type Store } from '../store';
@@ -20,26 +21,32 @@ const openedLifetime = 2000;
 /** What the toast's one button does: undo or redo the receipt, or the info notice's own action. */
 export type ToastAction = { label: 'Undo' } | { label: 'Redo' } | { label: string; run: () => void };
 
-/** What the toast shows for a notice. `note` is a receipt's remark, behind the info icon. */
-export type ToastView = { kind: string; icon: IconName; text: string; note?: string; tip?: string; action?: ToastAction };
+/**
+ * What the toast shows for a notice. `note` is a receipt's remark, on a second line; such a toast stays until
+ * dismissed. `edit` is the rule its Edit button opens in the code editor.
+ */
+export type ToastView = { kind: string; icon: IconName; text: string; note?: string; edit?: string; tip?: string; action?: ToastAction };
 
 /**
  * The slices of state the toast draws from. A receipt's Undo depends on the
  * history as well as the notice, and the history can arrive after the notice,
  * so the toast redraws when either changes.
  */
-export const toastSlices = (state: State) => [state.notice, state.history] as const;
+export const toastSlices = (state: State) => [state.notice, state.history, state.graph] as const;
 
 export function mountToast(host: HTMLElement, store: Store) {
   const glyph = h('span', { class: 'toast-icon' });
   const message = h('span', { class: 'toast-message' });
-  const note = h('span', { class: 'toast-note', 'aria-hidden': 'true', hidden: true }, icon('info', 14));
-  const description = h('span', { id: 'toast-note', class: 'sr-only' });
+  const note = h('span', { class: 'toast-note', id: 'toast-note', hidden: true });
+  const text = h('span', { class: 'toast-text' }, message, note);
+  const edit = h('button', { type: 'button', class: 'btn btn-sm btn-ghost toast-edit', 'data-action': 'toast-edit', hidden: true }, 'Edit');
   const action = h('button', { type: 'button', class: 'btn btn-sm btn-ghost toast-action', 'data-action': 'toast-action', hidden: true });
-  const toast = h('div', { class: 'toast', id: 'toast', hidden: true }, glyph, message, note, description, action);
+  const dismiss = h('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-icon toast-dismiss', 'data-action': 'toast-dismiss', 'aria-label': 'Dismiss', 'data-tip': 'Dismiss', hidden: true }, icon('x'));
+  const toast = h('div', { class: 'toast', id: 'toast', hidden: true }, glyph, text, edit, action, dismiss);
   host.append(toast);
 
   let run: (() => void) | undefined;
+  let editing: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let shownIcon: IconName | undefined;
   let shownNotice: Notice | undefined;
@@ -52,7 +59,7 @@ export function mountToast(host: HTMLElement, store: Store) {
 
   const arm = () => {
     clearTimeout(timer);
-    if (!hovered && !keyboard && !toast.hidden) timer = setTimeout(() => store.dismissNotice(), shownLifetime);
+    if (!hovered && !keyboard && !toast.hidden && shownLifetime !== Infinity) timer = setTimeout(() => store.dismissNotice(), shownLifetime);
   };
   const hide = () => {
     clearTimeout(timer);
@@ -80,6 +87,13 @@ export function mountToast(host: HTMLElement, store: Store) {
     go?.();
   });
 
+  edit.addEventListener('click', () => {
+    const rule = editing;
+    store.dismissNotice();
+    if (rule) void store.openInEditor({ rule });
+  });
+  dismiss.addEventListener('click', () => store.dismissNotice());
+
   const runOf = (chosen: ToastAction | undefined): (() => void) | undefined => {
     if (!chosen) return undefined;
     if ('run' in chosen) return chosen.run;
@@ -102,17 +116,20 @@ export function mountToast(host: HTMLElement, store: Store) {
     shownNotice = notice;
     lingering = false;
     const repeat = !toast.hidden && toast.dataset.kind === shown.kind && message.textContent === shown.text;
-    shownLifetime = shown.kind === 'opened' ? openedLifetime : lifetime;
+    shownLifetime = shown.note ? Infinity : shown.kind === 'opened' ? openedLifetime : lifetime;
     toast.dataset.kind = shown.kind;
-    toast.className = `toast toast-${shown.kind === 'refusal' ? 'warning' : shown.kind === 'error' ? 'error' : 'neutral'}`;
+    toast.className = `toast toast-${shown.kind === 'refusal' || shown.note ? 'warning' : shown.kind === 'error' ? 'error' : 'neutral'}`;
     if (shownIcon !== shown.icon) { glyph.replaceChildren(icon(shown.icon)); shownIcon = shown.icon; }
     if (shown.tip) glyph.dataset.tip = shown.tip;
     else delete glyph.dataset.tip;
     setText(message, shown.text);
     note.hidden = !shown.note;
-    setText(description, shown.note ?? '');
-    if (shown.note) { note.dataset.tip = shown.note; toast.setAttribute('aria-describedby', description.id); }
-    else { delete note.dataset.tip; toast.removeAttribute('aria-describedby'); }
+    setText(note, shown.note ?? '');
+    if (shown.note) toast.setAttribute('aria-describedby', note.id);
+    else toast.removeAttribute('aria-describedby');
+    editing = shown.edit;
+    edit.hidden = !shown.edit && !holdsFocus(edit);
+    dismiss.hidden = !shown.note && !holdsFocus(dismiss);
     run = runOf(shown.action);
     action.removeAttribute('aria-disabled');
     if (shown.action) setText(action, shown.action.label);
@@ -148,7 +165,9 @@ export function toastView(state: State): ToastView | undefined {
       let action: ToastAction | undefined;
       if (notice.action !== 'undo' && entries[cursor - 1]?.id === receipt.id && canUndo(state)) action = { label: 'Undo' };
       else if (notice.action === 'undo' && entries[cursor]?.id === receipt.id) action = { label: 'Redo' };
-      return { kind: 'receipt', icon: 'circle-check', text: `${verb}${receipt.label}`, ...(receipt.note ? { note: receipt.note } : {}), ...(action ? { action } : {}) };
+      if (!receipt.note) return { kind: 'receipt', icon: 'circle-check', text: `${verb}${receipt.label}`, ...(action ? { action } : {}) };
+      const edit = notice.about?.map(about => about.rule).find(rule => rule !== undefined && state.graph.rules.has(rule));
+      return { kind: 'receipt', icon: 'triangle-alert', text: `${verb}${receipt.label}`, note: receipt.note, ...(edit ? { edit } : {}), ...(action ? { action } : {}) };
     }
     case 'refusal': return { kind: 'refusal', icon: 'triangle-alert', text: notice.refusal.message };
     case 'error': return { kind: 'error', icon: 'circle-alert', text: notice.message };
