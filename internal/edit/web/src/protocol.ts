@@ -17,6 +17,8 @@ export const paths = {
   undo: '/api/undo',
   redo: '/api/redo',
   values: '/api/values',
+  layout: '/api/layout', // GET reads the saved positions, PUT replaces them
+  open: '/api/open',
 } as const;
 
 /** Query parameter carrying the session token on every /api request and on the page URL. */
@@ -189,3 +191,19 @@ export type ValuesRequest = { enabled: boolean };
 
 /** Body of every failure that is not a Refusal. */
 export type ErrorReply = { error: string };
+
+/** A point on the canvas, in canvas units (CSS pixels at zoom 1). */
+export type Point = { x: number; y: number };
+
+/**
+ * The saved node positions, stored in infergo.layout.json beside the rule
+ * files. Keys are `rule:<id>` or `fact:<name>` and values are top-left
+ * corners. An empty `nodes` means nothing was arranged yet.
+ */
+export type Layout = { version: 1; nodes: Record<string, Point> };
+
+/** Body of POST /api/open: the rule or the fact to show in the code editor. */
+export type OpenRequest = { rule: string } | { fact: string };
+
+/** Reply to POST /api/open: where the code editor was pointed. */
+export type OpenReply = { file: string; line: number };

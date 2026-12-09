@@ -4,7 +4,8 @@
 // for the dev page and the unit tests. The shipped bundle contains only this one.
 import {
   eventNames, paths, refusalStatus, tokenParam,
-  type ApplyReply, type ErrorReply, type EventPayloads, type Model, type Op, type PreviewReply, type Refusal,
+  type ApplyReply, type ErrorReply, type EventPayloads, type Layout, type Model, type Op, type OpenReply, type OpenRequest,
+  type PreviewReply, type Refusal,
 } from './protocol';
 
 /**
@@ -36,6 +37,12 @@ export interface Api {
   redo(): Promise<Result<ApplyReply>>;
   /** Turns scenario runs on or off for the session. */
   setValues(enabled: boolean): Promise<Result<void>>;
+  /** The saved node positions. `nodes` is empty when nothing was arranged yet. */
+  layout(): Promise<Result<Layout>>;
+  /** Replaces the saved node positions. */
+  saveLayout(layout: Layout): Promise<Result<void>>;
+  /** Shows a rule or a fact in the code editor the server was started with. */
+  open(target: OpenRequest): Promise<Result<OpenReply>>;
   /** Opens the event stream. Reconnects by itself until the returned function is called. */
   subscribe(handlers: EventHandlers): () => void;
 }
@@ -56,12 +63,13 @@ export function serverApi(pageUrl: string = location.href): Api {
     return target.toString();
   };
 
-  async function request<T>(path: string, body?: unknown): Promise<Result<T>> {
+  // A request without a body is a GET. One with a body is a POST unless `method` says PUT.
+  async function request<T>(path: string, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<Result<T>> {
     let response: Response;
     try {
-      response = await fetch(url(path), body === undefined && path === paths.model
+      response = await fetch(url(path), body === undefined
         ? { method: 'GET' }
-        : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+        : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     } catch (error) {
       return { kind: 'failed', error: `Server unreachable: ${error instanceof Error ? error.message : String(error)}` };
     }
@@ -91,6 +99,12 @@ export function serverApi(pageUrl: string = location.href): Api {
       const result = await request<unknown>(paths.values, { enabled });
       return result.kind === 'ok' ? { kind: 'ok', value: undefined } : result;
     },
+    layout: () => request<Layout>(paths.layout),
+    saveLayout: async layout => {
+      const result = await request<unknown>(paths.layout, layout, 'PUT');
+      return result.kind === 'ok' ? { kind: 'ok', value: undefined } : result;
+    },
+    open: target => request<OpenReply>(paths.open, target),
     subscribe(handlers) {
       let source: EventSource | undefined;
       let attempt = 0;

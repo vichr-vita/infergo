@@ -8,7 +8,7 @@ import {
   type Graph, type Verdict, type Wire,
 } from './derive';
 import type {
-  ApplyReply, Change, Check, Diagnostic, Fact, History, Model, Op, Receipt, Refusal, Rule, Values,
+  ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Rule, Values,
 } from './protocol';
 
 export type { Graph, Verdict, Wire } from './derive';
@@ -41,10 +41,22 @@ export type Held = {
 export type Notice =
   | { kind: 'receipt'; action: 'apply' | 'undo' | 'redo'; receipt: Receipt }
   | { kind: 'refusal'; refusal: Refusal }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string }
+  /** Something that changed no Go file, such as Organize. `action` is its one button. */
+  | { kind: 'info'; message: string; action?: { label: string; run: () => void } };
 
-/** What the user selected. Each part is independent; a region sets the parts it owns. */
-export type Selection = { rule?: string; fact?: string; wire?: Wire };
+/**
+ * A wire between a rule node and a fact node. `read`: the fact flows into the
+ * rule (a parameter). `produce`: the rule produces the fact (a named result).
+ */
+export type Edge = { kind: 'read' | 'produce'; rule: string; fact: string };
+
+/**
+ * What the user selected: a rule node, a fact node, or an edge. Callers pass
+ * the whole selection, with at most one of `rule`, `fact`, and `edge` set.
+ * `wire` is the old rule-to-rule wire and goes away with the old canvas.
+ */
+export type Selection = { rule?: string; fact?: string; edge?: Edge; wire?: Wire };
 
 export type State = {
   /** The newest model from the server, replaced whole on every model event. */
@@ -288,6 +300,30 @@ export class Store {
 
   redo(): Promise<Result<ApplyReply>> {
     return this.#write('redo', () => this.#api.redo());
+  }
+
+  /** Shows a rule or a fact in the code editor. A failure lands in `notice`; success needs no message. */
+  async openInEditor(target: OpenRequest): Promise<Result<OpenReply>> {
+    const result = await this.#api.open(target);
+    if (result.kind !== 'ok') this.#set({ notice: noticeFor(result) });
+    return result;
+  }
+
+  /** The saved node positions. */
+  loadLayout(): Promise<Result<Layout>> {
+    return this.#api.layout();
+  }
+
+  /** Replaces the saved node positions. A failure lands in `notice`. */
+  async saveLayout(layout: Layout): Promise<Result<void>> {
+    const result = await this.#api.saveLayout(layout);
+    if (result.kind !== 'ok') this.#set({ notice: noticeFor(result) });
+    return result;
+  }
+
+  /** Shows a notice that no request produced, such as the receipt of Organize with its Undo. */
+  notify(notice: Notice) {
+    this.#set({ notice });
   }
 
   /** Turns scenario runs on or off. Values clear when turned off. */

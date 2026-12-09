@@ -11,6 +11,7 @@ import { deriveGraph, verdict, verdictMessage, wirePath, type Wire } from './der
 import { fixtures } from './fixtures.check';
 import type {
   ApplyReply, Change, Check, Contract, ContractField, Diagnostic, Fact, Fix, History, Model, Op, PreviewReply, Receipt, Refusal, Rule,
+  Layout, OpenReply,
 } from './protocol';
 
 export type MockOptions = {
@@ -99,6 +100,9 @@ export function mockApi(options: MockOptions = {}): MockApi {
     return value();
   }
 
+  /** The saved positions. They last as long as the page, like the mock's files. */
+  let layout: Layout = { version: 1, nodes: {} };
+
   function step(direction: 'undo' | 'redo'): Result<ApplyReply> {
     const entry = direction === 'undo' ? entries[cursor - 1] : entries[cursor];
     if (!entry) return { kind: 'refused', refusal: { reason: 'not_found', message: direction === 'undo' ? 'Nothing to undo' : 'Nothing to redo' } };
@@ -130,6 +134,21 @@ export function mockApi(options: MockOptions = {}): MockApi {
       valuesOn = enabled;
       if (enabled && lastCheck?.ok) emit('values', { ...fixtures.values, revision: model.revision });
       return { kind: 'ok', value: undefined };
+    }),
+    layout: () => respond(() => ({ kind: 'ok', value: structuredClone(layout) })),
+    saveLayout: next => respond(() => {
+      layout = structuredClone(next);
+      return { kind: 'ok', value: undefined };
+    }),
+    open: target => respond<OpenReply>(() => {
+      const rule = 'rule' in target
+        ? model.rules.find(candidate => candidate.id === target.rule)
+        : model.rules.find(candidate => candidate.produces.some(fact => fact.name === target.fact));
+      if (rule) return { kind: 'ok', value: { file: rule.file, line: rule.line } };
+      const contract = 'fact' in target ? [model.inputs, model.outputs].find(candidate => candidate.fields.some(field => field.fact === target.fact)) : undefined;
+      const field = contract?.fields.find(candidate => 'fact' in target && candidate.fact === target.fact);
+      if (contract && field) return { kind: 'ok', value: { file: contract.file, line: field.line } };
+      return { kind: 'refused', refusal: { reason: 'not_found', message: `No ${'rule' in target ? `rule ${target.rule}` : `fact ${target.fact}`} in this ruleset` } };
     }),
     subscribe(handlers) {
       subscribers.add(handlers);
