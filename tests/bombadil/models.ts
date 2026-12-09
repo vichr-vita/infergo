@@ -197,16 +197,6 @@ export const toast = extract(state => {
   }
 })
 
-// The History popover's entries, newest first. The list is drawn while the popover is closed too.
-export const history = extract(state => {
-  const rows = [...state.document.querySelectorAll<HTMLElement>('#history-popover .history-row')]
-  return {
-    ids: rows.map(row => row.dataset.key ?? ''),
-    // The newest applied entry: what Undo takes back.
-    current: rows.find(row => row.classList.contains('current'))?.dataset.key ?? null,
-  }
-})
-
 export function samePositions(a: Record<string, Point>, b: Record<string, Point>, tolerance = 0.5): boolean {
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every(key => {

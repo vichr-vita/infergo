@@ -1,7 +1,7 @@
-// Find marks the match it counts, and shows it.
+// Find marks the match it counts, and shows the match it chooses.
 import { always } from '@antithesishq/bombadil'
 import { extract } from '@antithesishq/bombadil/browser'
-import { settled } from '../checkpoint.ts'
+import { settleTag, settled } from '../checkpoint.ts'
 import { CANVAS, rectOf } from '../models.ts'
 
 // The Find field while it is open: its count, and the node marked as the current match.
@@ -27,18 +27,25 @@ const find = extract(state => {
   }
 })
 
+const counted = (count: string) => /^[1-9]\d*\/\d+$/.test(count)
+
 // At rest, a count of "i/n" with i of 1 or more means exactly one node is
-// marked, its name holds the query, and it is on screen. Any other count means none is marked.
-export const findShowsItsMatch = always(() => {
+// marked and its name holds the query. Any other count means none is marked.
+export const findMarksItsMatch = always(() => {
   const now = find.current
   if (!settled() || now === null) {
     return true
   }
-  const position = /^([1-9]\d*)\/\d+$/.exec(now.count)
-  if (!position) {
+  if (!counted(now.count)) {
     return now.marked.length === 0
   }
   const [match] = now.marked
-  return now.marked.length === 1 && match !== undefined && match.onScreen
-    && match.key.toLowerCase().includes(now.query.trim().toLowerCase())
+  return now.marked.length === 1 && match !== undefined && match.key.toLowerCase().includes(now.query.trim().toLowerCase())
+})
+
+// The sequence is a new query or Enter in Find -> settle (see checkpoint.ts): the match Find chose is on screen.
+// Later the author may pan away from it, so only this settle is judged.
+export const findShowsTheMatchItChooses = always(() => {
+  const now = find.current
+  return !settled() || settleTag() !== 'found' || now === null || !counted(now.count) || now.marked.every(match => match.onScreen)
 })

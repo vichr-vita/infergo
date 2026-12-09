@@ -169,13 +169,17 @@ export const opens = actions(() => (stage.current?.nodes ?? []).flatMap((node): 
 const focus = extract(state => {
   const active = state.document.activeElement
   const typing = active !== null && active.matches('input, textarea')
+  const names = [...state.document.querySelectorAll<HTMLElement>(NODE)].map(node => (node.dataset.node ?? '').replace(/^(rule|fact):/, ''))
   return {
     typing,
     // The form for a new input has a second field, for the type.
     type: active !== null && active.matches('input.placeholder-type'),
+    find: active !== null && active.matches('#find'),
+    empty: active instanceof HTMLInputElement && active.value === '',
     // A few names already on the canvas, to type a name that is taken.
-    taken: [...state.document.querySelectorAll<HTMLElement>(NODE)].slice(0, 40).filter((_, i) => i % 7 === 0)
-      .map(node => (node.dataset.node ?? '').replace(/^(rule|fact):/, '')),
+    taken: names.slice(0, 40).filter((_, i) => i % 7 === 0),
+    // Pieces of names from all over the canvas, to search for: each matches at least the node it was cut from.
+    pieces: [...new Set(names.map(name => name.slice(1, 6)))].filter((_, i) => i % 3 === 0),
   }
 })
 
@@ -211,15 +215,39 @@ const chord = registerCustomAction('chord', async (document, _window, key: strin
   }))
 })
 
+// Find opened from the keyboard. The canvas keys include it too; this gives it a weight of its own.
+export const finds = actions(() => [press(KEY.slash)]).when(() => !focus.current.typing)
+
 export const chords = weighted([
   [2, actions(() => [chord('z', 'ctrl'), chord('Z', 'ctrl+shift'), chord('y', 'ctrl')])],
   [3, actions(() => ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map(key => chord(key, 'alt')))],
 ]).when(() => !focus.current.typing)
 
+// Selects the focused field's text, so what is typed next replaces it.
+const selectAll = registerCustomAction('selectAll', async document => {
+  const active = document.activeElement
+  if (active instanceof HTMLInputElement) {
+    active.select()
+  }
+})
+
+// What gets typed into Find: first a piece of a name on the canvas, which matches, then mostly Enter or Shift+Enter
+// to step through the matches. A second piece typed after the first usually matches nothing, which Find must count as 0.
+const pieces = actions(() => focus.current.pieces.map((piece): ActionTemplate => ({ TypeText: { text: { Regexp: piece } } })))
+const finding = weighted([
+  [1, pieces.when(() => focus.current.empty)],
+  [1, weighted([
+    [8, actions(() => [press(KEY.enter), chord('Enter', 'shift')])],
+    [2, actions(() => [selectAll()])],
+    [2, pieces],
+    [1, actions(() => [press(KEY.escape), press(KEY.backspace)])],
+  ]).when(() => !focus.current.empty)],
+])
+
 // What gets typed into the focused field: mostly a fresh rule or fact name, now
 // and then a name that is taken or a Go type, then Enter to submit. Bombadil's
 // own input generator adds arbitrary text at a low weight (exploration.ts).
-export const typing = weighted([
+const naming = weighted([
   [5, actions((): ActionTemplate[] => (focus.current.type
     ? [{ TypeText: { text: { Regexp: 'bool|string|uint64|int|Role|\\*uint64|\\[\\]string|map\\[string\\]int' } } }]
     : [
@@ -229,4 +257,9 @@ export const typing = weighted([
   [1, actions(() => focus.current.taken.map((name): ActionTemplate => ({ TypeText: { text: { Regexp: name } } })))],
   [6, actions(() => [press(KEY.enter)])],
   [1, actions(() => [press(KEY.escape), press(KEY.tab), press(KEY.backspace)])],
+])
+
+export const typing = weighted([
+  [1, finding.when(() => focus.current.find)],
+  [1, naming.when(() => !focus.current.find)],
 ]).when(() => focus.current.typing)

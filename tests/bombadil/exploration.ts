@@ -16,7 +16,7 @@ import {
   settleIdle,
   undoRect,
 } from './checkpoint.ts'
-import { canvasKeys, chords, moves, opens, pans, selects, tileDrags, typing, typingFocus, wirings } from './editorActions.ts'
+import { canvasKeys, chords, finds, moves, opens, pans, selects, tileDrags, typing, typingFocus, wirings } from './editorActions.ts'
 import { inside, toast, type Rect } from './models.ts'
 import { watchToast, watching, watchingToast } from './watch.ts'
 
@@ -57,6 +57,7 @@ const gestures = weighted([
   [3, pans],
   [10, canvasKeys],
   [3, chords],
+  [4, finds],
   [3, scroll],
   [1, reload],
   [2, idle],

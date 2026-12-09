@@ -3,9 +3,10 @@
 //
 //   change -> settle                      the page and the server agree after every change
 //   settle -> Reload -> settle            what the page shows is what the server stored
-//   settle -> Undo -> settle -> Redo -> settle    Redo brings back exactly what Undo took
+//   settle -> Undo -> settle -> Redo -> settle    each place in the history has the bytes it had before
 //   settle -> Organize -> settle          the new arrangement is checked at rest
 //   settle -> Organize -> toast Undo -> settle    the toast's Undo puts every node back
+//   a new query or Enter in Find -> settle    the match Find chose is checked at rest
 //
 // `settle` waits until the page is at rest, then asks the server for its model
 // (parsed from the Go files on disk) and for the saved positions
@@ -61,6 +62,10 @@ export type Audit = {
   positions: Record<string, Point>
   // A node has moved between two settles since the page loaded, so the page must have saved the arrangement.
   rearranged: boolean
+  // The newest history entry that is applied, which is what Undo takes back, or 'start' when none is.
+  entry: string
+  // The file hashes an earlier settle found at this same entry, when they differ from `files`; otherwise null.
+  rewritten: Record<string, string> | null
 }
 
 type AuditWindow = Window & { __bombadilAudit?: Audit }
@@ -73,11 +78,31 @@ type ServerModel = {
   rules: { id: string; reads: { name: string }[]; produces: { name: string }[] }[]
 }
 
+// The History popover's entries, which are drawn while the popover is closed too. The server sends the history
+// before the compiler's verdict, so a page at rest has it.
+const historyRows = (page: Page) => [...page.document.querySelectorAll<HTMLElement>('#history-popover .history-row')]
+
 // Everything a change on the page can alter that a property compares: the graph, the positions, and the history.
 function pageSignature(page: Page): string {
-  const rows = [...page.document.querySelectorAll<HTMLElement>('#history-popover .history-row')]
-    .map(row => `${row.dataset.key}${row.classList.contains('current') ? '*' : ''}`)
+  const rows = historyRows(page).map(row => `${row.dataset.key}${row.classList.contains('current') ? '*' : ''}`)
   return JSON.stringify([readGraph(page), readPositions(page), rows])
+}
+
+// Where sessionStorage keeps the file hashes first seen at each history entry. It outlives a reload and ends with the round.
+const SEEN_AT_ENTRY = '__bombadilSeenAtEntry'
+
+// The hashes an earlier settle found at `entry` when they differ from `files`, else null. The first hashes seen at an
+// entry are kept: entry ids are never reused, and an entry is applied only on top of the entries it was made on, so
+// every return to it by Undo or Redo must find the same bytes.
+function rewrittenSince(window: Window, entry: string, files: Record<string, string>): Record<string, string> | null {
+  const seen = JSON.parse(window.sessionStorage.getItem(SEEN_AT_ENTRY) ?? '{}') as Record<string, Record<string, string>>
+  const before = seen[entry]
+  if (before === undefined) {
+    window.sessionStorage.setItem(SEEN_AT_ENTRY, JSON.stringify({ ...seen, [entry]: files }))
+    return null
+  }
+  const same = Object.keys(before).length === Object.keys(files).length && Object.entries(before).every(([path, hash]) => files[path] === hash)
+  return same ? null : before
 }
 
 const pause = (window: Window, millis: number) => new Promise(resolve => window.setTimeout(resolve, millis))
@@ -163,6 +188,8 @@ const settle = registerCustomAction('settle', async (document, window, _tag: str
     page: '',
     positions: readPositions(page),
     rearranged: false,
+    entry: historyRows(page).find(row => row.classList.contains('current'))?.dataset.key ?? 'start',
+    rewritten: null,
   }
   const previous = store.__bombadilAudit
   audit.rearranged = previous !== undefined && (previous.rearranged || Object.entries(audit.positions).some(([key, now]) => {
@@ -171,6 +198,9 @@ const settle = registerCustomAction('settle', async (document, window, _tag: str
   }))
   try {
     Object.assign(audit, await askServer(window))
+    if (quiet) {
+      audit.rewritten = rewrittenSince(window, audit.entry, audit.files)
+    }
   } catch (error) {
     audit.error = error instanceof Error ? error.message : String(error)
   }
@@ -245,6 +275,10 @@ const sequenceControls = extract(state => {
     undo: control('#undo'),
     redo: control('#redo'),
     organize: control('[data-action="organize"]'),
+    // What the Find field holds while the keyboard is in it, else null.
+    finding: state.document.activeElement instanceof HTMLInputElement && state.document.activeElement.matches('#find')
+      ? state.document.activeElement.value
+      : null,
   }
 })
 
@@ -262,8 +296,23 @@ export const organizeUndo = () => {
   return shown !== null && shown.kind === 'info' && shown.action !== null && shown.action.label === 'Undo' ? shown.action.target : null
 }
 
+// The last action made Find choose a match afresh, with the keyboard still in Find: Enter or Shift+Enter (sent by
+// the `chord` action), which step to the next or the previous match, or text typed into the empty or selected field,
+// which is then all the field holds.
+const ENTER = 13
+const searchedFind = () => {
+  const action = lastAction.current
+  const query = sequenceControls.current.finding
+  if (query === null || typeof action !== 'object' || action === null) {
+    return false
+  }
+  return (isAction(action, 'PressKey') && action.PressKey.code === ENTER)
+    || customArguments(action, 'chord')?.[0] === 'Enter'
+    || (isAction(action, 'TypeText') && action.TypeText.text === query)
+}
+
 // True while a sequence has a forced next step and exploration has to wait.
-export const checkpointing = () => reloaded() || clickedUndo() || clickedRedo() || clickedOrganize()
+export const checkpointing = () => reloaded() || clickedUndo() || clickedRedo() || clickedOrganize() || searchedFind()
 
 const afterReload = actions(() => [settle('reloaded')]).when(reloaded)
 const afterUndo = actions(() => [settle('undone')]).when(clickedUndo)
@@ -275,6 +324,7 @@ const afterOrganize = weighted([
     return undo ? [click(undo)] : []
   })],
 ]).when(clickedOrganize)
+const afterFind = actions(() => [settle('found')]).when(searchedFind)
 
 // The forced next step of a running sequence.
 export const checkpoint = weighted([
@@ -282,6 +332,7 @@ export const checkpoint = weighted([
   [1, afterUndo],
   [1, afterRedo],
   [1, afterOrganize],
+  [1, afterFind],
 ])
 
 // A settle after a change. exploration.ts gives it most of the weight while the
