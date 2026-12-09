@@ -1,0 +1,87 @@
+// Organize: the one button that moves nodes the user has placed. It lays the
+// graph out left to right, saves the result, and its toast offers Undo, which
+// puts every node back where it was.
+const { test, expect, bonusNodes, positions, fit, toast, moveTowardCentre, nodeBoxes } = require('./editor-fixture.cjs');
+
+test.describe.configure({ timeout: 90_000 });
+
+const rounded = all => Object.fromEntries(Object.entries(all).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, at]) => [key, { x: Math.round(at.x), y: Math.round(at.y) }]));
+
+/** Keys of the nodes that sit in a different place in `b` than in `a`. */
+const moved = (a, b) => Object.keys(a).filter(key => a[key].x !== b[key].x || a[key].y !== b[key].y);
+
+/** Waits until the page and the layout file agree, which is when an animated move and its save are both done. */
+async function settledAs(page, editor) {
+  await expect.poll(async () => JSON.stringify(rounded(editor.layout()?.nodes ?? {})) === JSON.stringify(rounded(await positions(page)))).toBe(true);
+  return positions(page);
+}
+
+/** Every wire of the page, as { from, to } node keys: a read goes fact to rule, a result rule to fact. */
+const wires = page => page.locator('[data-edge]').evaluateAll(edges => edges.map(edge => {
+  const [kind, rest] = edge.dataset.edge.split(':');
+  const [first, second] = rest.split('>');
+  return kind === 'read' ? { from: `fact:${first}`, to: `rule:${second}` } : { from: `rule:${first}`, to: `fact:${second}` };
+}));
+
+test('Organize rearranges the nodes, saves them, and its Undo puts every node back, on screen and in the file', async ({ app: page, editor }) => {
+  await fit(page);
+  await moveTowardCentre(page, 'rule:FinalBonus');
+  await moveTowardCentre(page, 'rule:TenureAward', { x: 50, y: 70 });
+  const before = await settledAs(page, editor);
+  const fileBefore = editor.layout();
+  const bonus = editor.read('bonus.go');
+
+  await page.locator('[data-action="organize"]').click();
+  await expect(toast(page)).toContainText('Organized');
+  const undo = toast(page).locator('[data-action="toast-action"]');
+  await expect(undo).toHaveText('Undo');
+  const organized = await settledAs(page, editor);
+  expect(moved(before, organized).length).toBeGreaterThan(0);
+  expect(Object.keys(editor.layout().nodes)).toHaveLength(bonusNodes);
+  expect(editor.read('bonus.go')).toBe(bonus);
+  // Organize is not a Go change: it has no history entry.
+  await expect(page.locator('#undo')).toBeDisabled();
+
+  await undo.click();
+  // The nodes glide back over 200 ms, then the file is saved again.
+  await expect.poll(() => positions(page)).toEqual(before);
+  await expect.poll(() => editor.layout()).toEqual(fileBefore);
+});
+
+test('Organize on a fresh page saves the layout file for the first time', async ({ app: page, editor }) => {
+  expect(editor.exists('infergo.layout.json')).toBe(false);
+  await page.locator('[data-action="organize"]').click();
+  await expect(toast(page)).toContainText('Organized');
+  await settledAs(page, editor);
+  expect(Object.keys(editor.layout().nodes)).toHaveLength(bonusNodes);
+});
+
+test('after Organize every producer is left of its readers and no two nodes overlap', async ({ app: page, editor }) => {
+  await fit(page);
+  // Scramble two nodes so the result is not just the layout the page opened with.
+  await moveTowardCentre(page, 'rule:FinalBonus');
+  await moveTowardCentre(page, 'rule:CappedBonus', { x: 60, y: 50 });
+  await settledAs(page, editor);
+
+  await page.locator('[data-action="organize"]').click();
+  await expect(toast(page)).toContainText('Organized');
+  const all = await settledAs(page, editor);
+
+  for (const { from, to } of await wires(page)) {
+    expect(all[from].x, `${from} is left of ${to}`).toBeLessThan(all[to].x);
+  }
+
+  // Organize shows the whole graph again when it is done; read the boxes once the view is at rest.
+  await fit(page);
+  const boxes = await nodeBoxes(page);
+  expect(Object.keys(boxes)).toHaveLength(bonusNodes);
+  const keys = Object.keys(boxes);
+  const overlaps = [];
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      const a = boxes[keys[i]], b = boxes[keys[j]];
+      if (a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5) overlaps.push(`${keys[i]} / ${keys[j]}`);
+    }
+  }
+  expect(overlaps).toEqual([]);
+});

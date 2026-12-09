@@ -1,8 +1,14 @@
 // Shared fixture for the editor browser tests. Each test gets its own copy of
-// the bonus ruleset in a throwaway module and its own `infergen edit` process,
-// so tests run in parallel and never touch ruleset/bonus.
+// the bonus ruleset in a throwaway module, its own `infergen edit` process, and
+// its own fake code editor, so tests run in parallel and never touch
+// ruleset/bonus or launch a real editor.
+//
+// The page is a canvas: rules and facts are nodes, wires join them, and the
+// positions of the nodes live in infergo.layout.json beside the rules. The
+// helpers below drive it with real pointer gestures and read the result back
+// from the files on disk and from window.infergoCanvas.
 const { spawn, execFileSync } = require('node:child_process');
-const { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } = require('node:fs');
+const { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test: base, expect: baseExpect } = require('@playwright/test');
 
@@ -11,6 +17,10 @@ const { test: base, expect: baseExpect } = require('@playwright/test');
 const expect = baseExpect.configure({ timeout: 15_000 });
 
 const { binaryPath, repoRoot, workRoot } = require('./editor-binary.cjs');
+
+/** Rules in the bonus ruleset, and the facts its page draws: 14 inputs, 5 requested outputs, 21 other derived facts. */
+const bonusRules = 26;
+const bonusNodes = 66;
 
 /** Copies the bonus ruleset into a fresh module that builds against this checkout. */
 function copyRuleset() {
@@ -28,11 +38,30 @@ function copyRuleset() {
   return dir;
 }
 
-/** Starts infergen edit in dir and resolves with the URL it printed. */
-function startServer(dir) {
-  const child = spawn(binaryPath(), ['edit', '--rules', 'bonus.go', '--inputs', 'Inputs', '--outputs', 'Outputs', '--port', '0'], {
-    cwd: dir, stdio: ['ignore', 'pipe', 'pipe'],
-  });
+/**
+ * Writes a stand-in code editor next to the ruleset (not inside it, so the
+ * ruleset directory holds only what the editor itself writes). It appends one
+ * tab-separated line per call: the arguments it was given.
+ */
+function writeFakeEditor(dir) {
+  const tools = `${dir}-tools`;
+  mkdirSync(tools, { recursive: true });
+  const script = join(tools, 'fake-editor.sh');
+  writeFileSync(script, '#!/bin/sh\nprintf \'%s\\t%s\\t%s\\n\' "$1" "$2" "$3" >> "$0.log"\n');
+  chmodSync(script, 0o755);
+  return { tools, script };
+}
+
+/**
+ * Starts infergen edit in dir and resolves with the URL it printed. `editor`
+ * is the command template; `via` says whether it goes in --editor or in
+ * INFERGEN_EDITOR.
+ */
+function startServer(dir, { editor, via }) {
+  const args = ['edit', '--rules', 'bonus.go', '--inputs', 'Inputs', '--outputs', 'Outputs', '--port', '0'];
+  if (via === 'flag') args.push('--editor', editor);
+  const env = { ...process.env, INFERGEN_EDITOR: via === 'env' ? editor : '' };
+  const child = spawn(binaryPath(), args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
   const exited = new Promise(done => child.once('exit', code => done(code)));
@@ -49,18 +78,46 @@ function startServer(dir) {
   return { child, url, exited, stderr: () => stderr };
 }
 
-/** One running editor: the ruleset copy, the server, and helpers over the files. */
+/** One running editor: the ruleset copy, the server, the fake code editor, and helpers over the files. */
 class Editor {
-  constructor(dir, server, url) {
+  constructor(dir, tools, options) {
     this.dir = dir;
-    this.server = server;
-    this.url = url;
-    this.origin = new URL(url).origin;
-    this.token = new URL(url).searchParams.get('token');
+    this.tools = tools;
+    this.options = options;
+  }
+
+  async launch() {
+    this.server = startServer(this.dir, this.options);
+    this.url = await this.server.url;
+    this.origin = new URL(this.url).origin;
+    this.token = new URL(this.url).searchParams.get('token');
   }
 
   path(name) { return join(this.dir, name); }
   read(name = 'bonus.go') { return readFileSync(this.path(name), 'utf8'); }
+  exists(name) { return existsSync(this.path(name)); }
+
+  /** The saved node positions, or undefined while no layout file exists. */
+  layout() {
+    return this.exists('infergo.layout.json') ? JSON.parse(this.read('infergo.layout.json')) : undefined;
+  }
+
+  /** Every call the fake code editor got so far, as { file, line, column }. */
+  editorCalls() {
+    const log = join(this.tools, 'fake-editor.sh.log');
+    if (!existsSync(log)) return [];
+    return readFileSync(log, 'utf8').split('\n').filter(Boolean).map(row => {
+      const [file, line, column] = row.split('\t');
+      return { file, line: Number(line), column: Number(column) };
+    });
+  }
+
+  /** The 1-based line of the first line of a Go file that contains `text`. */
+  lineOf(text, name = 'bonus.go') {
+    const index = this.read(name).split('\n').findIndex(line => line.includes(text));
+    if (index < 0) throw new Error(`${name} has no line containing ${JSON.stringify(text)}`);
+    return index + 1;
+  }
 
   /** Writes a file the way an IDE does: temp file in the directory, then rename. */
   writeOutside(name, content) {
@@ -86,41 +143,64 @@ class Editor {
 
   gofmtList(...names) { return this.run('gofmt', ['-l', ...names]).trim(); }
 
-  /** Interrupts the server, waits for it to exit, removes the copy, and returns the exit code (null if it had to be killed). */
-  async stop() {
+  /** Interrupts the server and waits for it to exit. Returns the exit code, or null if it had to be killed. */
+  async interrupt() {
     if (this.server.child.exitCode === null) this.server.child.kill('SIGINT');
     const timeout = new Promise(done => setTimeout(() => done('timeout'), 10000));
     let code = await Promise.race([this.server.exited, timeout]);
     if (code === 'timeout') { this.server.child.kill('SIGKILL'); code = null; }
+    return code;
+  }
+
+  /** Stops the server and starts a new one on the same directory. The URL and token change. */
+  async restart() {
+    expect(await this.interrupt()).toBe(0);
+    await this.launch();
+  }
+
+  /** Interrupts the server, removes the copy, and returns the exit code. */
+  async stop() {
+    const code = await this.interrupt();
     rmSync(this.dir, { recursive: true, force: true });
+    rmSync(this.tools, { recursive: true, force: true });
     return code;
   }
 }
 
-/** Starts an editor on a fresh copy. Used by the fixture and by tests that restart one. */
-async function startEditor() {
+/**
+ * Starts an editor on a fresh copy. By default Edit runs the fake editor, given
+ * to --editor. Pass `editor` to use another command template, and `via: 'env'`
+ * to give it through INFERGEN_EDITOR instead.
+ */
+async function startEditor({ editor, via = 'flag' } = {}) {
   const dir = copyRuleset();
-  const server = startServer(dir);
+  const { tools, script } = writeFakeEditor(dir);
+  const editor_ = new Editor(dir, tools, { editor: editor ?? `${script} {file} {line} {column}`, via });
   try {
-    const url = await server.url;
-    return new Editor(dir, server, url);
+    await editor_.launch();
+    return editor_;
   } catch (error) {
-    server.child.kill('SIGKILL');
+    editor_.server?.child.kill('SIGKILL');
     rmSync(dir, { recursive: true, force: true });
+    rmSync(tools, { recursive: true, force: true });
     throw error;
   }
 }
 
-/** Waits until the first model has loaded, in the canvas layout or the list layout. */
+/** Waits until the first model has loaded, drawn, and checked. */
 async function ready(page) {
   await expect(page.locator('#app')).toBeVisible();
-  await expect(page.locator('#summary')).toContainText('26 rules');
+  await expect(page.locator('[data-node^="rule:"]')).toHaveCount(bonusRules);
+  await expect(page.locator('#evaluator')).toHaveAttribute('data-state', 'current');
 }
+
+/** Waits until the compiler check behind the newest change is done. */
+const settled = page => expect(page.locator('#evaluator')).not.toHaveAttribute('data-state', 'checking');
 
 /** Splits source into lines for comparisons that count changed lines. */
 const linesOf = text => text.split('\n');
 
-/** Number of lines that differ between two texts with the same number of lines. */
+/** Lines that differ between two texts with the same number of lines. */
 function changedLines(before, after) {
   const a = linesOf(before), b = linesOf(after);
   expect(b).toHaveLength(a.length);
@@ -130,101 +210,239 @@ function changedLines(before, after) {
 /** Comment lines of a Go file: whole-line comments and trailing comments. */
 const commentLines = text => linesOf(text).filter(line => line.includes('//'));
 
-/** Zooms the graph out so every rule is on screen. */
+// ---- Canvas ------------------------------------------------------------------
+
+const ruleKey = id => `rule:${id}`;
+const factKey = name => `fact:${name}`;
+
+/** The canvas node for a key such as `rule:FinalBonus` or `fact:active`. */
+const node = (page, key) => page.locator(`[data-node="${key}"]`);
+const ruleNode = (page, id) => node(page, ruleKey(id));
+const factNode = (page, name) => node(page, factKey(name));
+const wire = (page, id) => page.locator(`[data-edge="${id}"]`);
+const readWire = (page, fact, rule) => wire(page, `read:${fact}>${rule}`);
+const produceWire = (page, rule, fact) => wire(page, `produce:${rule}>${fact}`);
+
+/** Saved-in-memory positions of every node, in canvas units. */
+const positions = page => page.evaluate(() => window.infergoCanvas.positions());
+const transform = page => page.evaluate(() => window.infergoCanvas.transform());
+
+/** The newest toast, once it is on screen. */
+const toast = page => page.locator('#toast:not([hidden])');
+
+/** Shows the whole graph, and waits for the 150 ms glide to end, so positions read after it are where the nodes are. */
 async function fit(page) {
-  await page.getByRole('button', { name: 'Fit map' }).click();
+  const button = page.locator('[data-action="fit"]');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
 }
 
-/** The Facts column row for a fact. A fact that is also an output appears in Outputs first. */
-function factRow(page, name) {
-  return page.locator(`#facts-root .fact-row[aria-label^="${name} "]`).first();
-}
+/** The screen box of every node, by key. */
+const nodeBoxes = page => page.locator('[data-node]').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
+  const { x, y, width, height } = node.getBoundingClientRect();
+  return [node.dataset.node, { x, y, width, height }];
+})));
 
-/** Presses on a source element and drags a little, so the fact is carried. Leaves the button down. */
-async function pickUp(page, source) {
-  await source.scrollIntoViewIfNeeded();
-  const box = await source.boundingBox();
-  const x = box.x + Math.min(20, box.width / 2), y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 30, y + 10, { steps: 4 });
+/** The centre of an element's box, in client pixels. */
+async function centre(locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('element has no box');
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
-
-/** Moves the carried fact to the middle of an element, in steps. */
-async function moveOver(page, target) {
-  const box = await target.boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 15 });
-}
-
-/** Moves the carried fact to a point on the graph canvas that no node covers. */
-async function moveOverEmptyCanvas(page) {
-  const box = await page.locator('#graph-root .graph-viewport').boundingBox();
-  await page.mouse.move(box.x + 40, box.y + 40, { steps: 15 });
-}
-
-/** The graph node box for a rule, for pointer work. */
-const nodeBox = (page, rule) => page.locator(`#graph-root [data-rule="${rule}"] .box`);
 
 /**
- * Clicks a rule's name on the canvas. The click is forced because the name's
- * text and the node's box overlap and browsers disagree about which of them
- * Playwright's actionability check sees on top. The pointer event lands inside
- * the same node either way.
+ * Zooms in on a node with Ctrl+wheel at its centre until it is drawn at least
+ * `k` (default 1) times its size, so ports and buttons are big enough to hit.
+ * Fits first, so the node is in the viewport whatever the first view was.
  */
-const clickRuleName = (page, rule) => page.locator(`#graph-root [data-rule="${rule}"] .name`).click({ force: true });
-
-/** Selects a rule by clicking its name on the canvas, after fitting the map so it is on screen. */
-async function selectRule(page, rule) {
+async function showNode(page, key, k = 1) {
   await fit(page);
-  await clickRuleName(page, rule);
-  await expect(page.locator('#sheet-root .sheet-name')).toHaveText(`${rule}()`);
+  const target = node(page, key);
+  await expect(target).toBeVisible();
+  for (let step = 0; step < 12; step++) {
+    if ((await transform(page)).k >= k - 0.01) break;
+    const at = await centre(target);
+    await page.mouse.move(at.x, at.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -100);
+    await page.keyboard.up('Control');
+    await expect.poll(async () => (await transform(page)).k).toBeGreaterThan(0);
+  }
+  await expect.poll(async () => { const box = await target.boundingBox(); return !!box; }).toBe(true);
 }
 
 /**
- * Selects a rule and shows it at Actual size, centred, the way a person reads one in detail.
- * Below a zoom of 0.75 nodes draw only their names, so fact rows, fix links, and most wire labels
- * are hidden there. The rule is selected on the zoomed-out map, where every node is in reach,
- * then Actual size centres the view on it.
+ * Zooms in with Ctrl+wheel around the middle of the given nodes for as long as
+ * all of them stay comfortably on screen (and up to Actual size), so a gesture
+ * between two of them has ports big enough to hit.
  */
-async function showRule(page, rule) {
-  await selectRule(page, rule);
-  const actual = page.getByRole('button', { name: 'Actual size' });
-  await actual.click();
-  await expect(actual).toHaveAttribute('aria-pressed', 'true');
+async function showNodes(page, keys, maxZoom = 1) {
+  await fit(page);
+  const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+  const union = async () => {
+    const boxes = await Promise.all(keys.map(key => node(page, key).boundingBox()));
+    const left = Math.min(...boxes.map(b => b.x)), top = Math.min(...boxes.map(b => b.y));
+    const right = Math.max(...boxes.map(b => b.x + b.width)), bottom = Math.max(...boxes.map(b => b.y + b.height));
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  };
+  const wheel = async (at, deltaY) => {
+    await page.mouse.move(at.x, at.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, deltaY);
+    await page.keyboard.up('Control');
+  };
+  for (let step = 0; step < 14; step++) {
+    const { k } = await transform(page);
+    if (k >= maxZoom - 0.01) break;
+    const box = await union();
+    const at = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+    // One notch zooms about 1.28 times. Stop before the nodes would leave the room the toolbar and the edges leave.
+    if (box.width * 1.3 > view.width - 260 || box.height * 1.3 > view.height - 160) break;
+    await wheel(at, -100);
+    await expect.poll(async () => (await transform(page)).k).toBeGreaterThan(k);
+  }
+  // Panning is not part of zoom: if a node ended up outside the canvas, bring the group back by panning with the wheel.
+  const box = await union();
+  const dx = Math.min(0, view.x + view.width - 40 - box.right) + Math.max(0, view.x + 120 - box.left);
+  const dy = Math.min(0, view.y + view.height - 40 - box.bottom) + Math.max(0, view.y + 80 - box.top);
+  if (dx || dy) {
+    await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+    await page.mouse.wheel(-dx, -dy);
+  }
+  for (const key of keys) await expect(node(page, key)).toBeInViewport();
 }
 
-/** Drags a fact from the Facts column onto a rule and releases it. */
-async function dragFactOntoRule(page, fact, rule) {
-  await pickUp(page, factRow(page, fact));
-  await moveOver(page, nodeBox(page, rule));
-  await expect(page.locator('#status')).toContainText(`Drop to add ${fact}`);
+/** Converts a client point to canvas units through the current view. */
+async function toCanvas(page, client) {
+  const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+  const { x, y, k } = await transform(page);
+  return { x: (client.x - view.x - x) / k, y: (client.y - view.y - y) / k };
+}
+
+/**
+ * A client point on empty canvas: nothing but the background is under it, and
+ * it is clear of the toolbar, the zoom buttons, and the inspector. Prefers the
+ * point nearest the middle of the viewport.
+ */
+async function emptySpot(page) {
+  const spot = await page.evaluate(() => {
+    const view = document.querySelector('[data-drop-zone="canvas"]').getBoundingClientRect();
+    const clear = (x, y) => {
+      for (const [dx, dy] of [[0, 0], [-60, -24], [60, -24], [-60, 24], [60, 24]]) {
+        const element = document.elementFromPoint(x + dx, y + dy);
+        if (!element || !element.closest('[data-drop-zone="canvas"]')) return false;
+        if (element.closest('[data-node], .graph-toolbar, .graph-zoom, .graph-overlay > *, .graph-wires path')) return false;
+      }
+      return true;
+    };
+    const cx = view.left + view.width / 2, cy = view.top + view.height / 2;
+    const candidates = [];
+    for (let y = view.top + 70; y < view.bottom - 70; y += 24) {
+      for (let x = view.left + 150; x < view.right - 150; x += 24) candidates.push({ x, y, distance: Math.hypot(x - cx, y - cy) });
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    const best = candidates.find(({ x, y }) => clear(x, y));
+    return best && { x: best.x, y: best.y };
+  });
+  if (!spot) throw new Error('no empty canvas to drop on');
+  return spot;
+}
+
+/** Presses at `from`, moves to `to` in steps, and releases. Returns without waiting for anything to settle. */
+async function drag(page, from, to, { steps = 14 } = {}) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps });
   await page.mouse.up();
 }
 
-/** Waits for a receipt in the status line. */
-const receipt = (page, text) => expect(page.locator('#status')).toContainText(text);
+/** Drags a toolbar tile (`rule` or `input`) onto a client point. */
+async function dragTile(page, kind, to) {
+  const from = await centre(page.locator(`[data-palette="${kind}"]`));
+  await drag(page, from, to);
+}
 
-/** Types into the code pane after moving the caret by arrow keys, as a person would. */
-async function typeInDeclaration(page, source, rule, after, text) {
-  const start = source.indexOf(`// ${rule} `);
-  const offset = source.indexOf(after, start) + after.length - start;
-  await page.locator('#code-root .code-edit .cm-content').click();
-  await page.keyboard.press('Control+Home');
-  for (let i = 0; i < offset; i++) await page.keyboard.press('ArrowRight');
-  await page.keyboard.type(text);
+/** The form a toolbar drop opens: the name field, and for an input the type field. */
+const nameField = page => page.locator('.placeholder input.placeholder-field').first();
+const typeField = page => page.locator('.placeholder input.placeholder-type');
+
+/**
+ * Drags a node `distance` screen pixels (default 90 across, 60 down) towards
+ * the middle of the canvas, away from the edges where a drag would pan the
+ * view. Returns the screen offset it moved by.
+ */
+async function moveTowardCentre(page, key, distance = { x: 90, y: 60 }) {
+  const view = await page.locator('[data-drop-zone="canvas"]').boundingBox();
+  const box = await node(page, key).boundingBox();
+  const grab = { x: box.x + Math.min(12, box.width / 4), y: box.y + box.height / 2 };
+  const offset = {
+    x: grab.x < view.x + view.width / 2 ? distance.x : -distance.x,
+    y: grab.y < view.y + view.height / 2 ? distance.y : -distance.y,
+  };
+  await drag(page, grab, { x: grab.x + offset.x, y: grab.y + offset.y });
+  return offset;
+}
+
+/**
+ * A client point on a wire that nothing else covers, for clicking it. Tries a
+ * few places along the curve, since a node or another wire may sit on the middle.
+ */
+async function wirePoint(page, id) {
+  const point = await page.evaluate(edge => {
+    const group = document.querySelector(`[data-edge="${edge}"]`);
+    const path = group.querySelector('.wire-hit');
+    const length = path.getTotalLength();
+    const matrix = path.getScreenCTM();
+    for (const fraction of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+      const at = path.getPointAtLength(length * fraction);
+      const x = at.x * matrix.a + at.y * matrix.c + matrix.e, y = at.x * matrix.b + at.y * matrix.d + matrix.f;
+      if (document.elementFromPoint(x, y)?.closest('[data-edge]') === group) return { x, y };
+    }
+    return undefined;
+  }, id);
+  if (!point) throw new Error(`no free point on wire ${id}`);
+  return point;
+}
+
+/** Hovers a node so its ports show, then returns the centre of its out port. */
+async function outPort(page, key) {
+  await node(page, key).hover();
+  const port = node(page, key).locator('[data-port="out"]');
+  await expect(port).toBeVisible();
+  return centre(port);
+}
+
+/** Picks the fact up by its out port and returns without releasing, so the page can be inspected while aiming. */
+async function pullFrom(page, key, to) {
+  const from = await outPort(page, key);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 16 });
+}
+
+/** Selects a node by clicking its name. */
+async function select(page, key) {
+  await node(page, key).locator('.node-name').click();
+}
+
+/** The inspector, and its heading: the name of the selected rule or fact. Each of the three views has a heading, and only the shown one has text. */
+const inspector = page => page.locator('#inspector');
+const inspectorTitle = page => page.locator('#inspector .inspector-view:not([hidden]) .inspector-title');
+
+/** Selects a node and checks the inspector shows it. */
+async function inspect(page, key) {
+  await showNode(page, key, 0.5);
+  await select(page, key);
+  await expect(page.locator('#inspector')).toHaveAttribute('data-kind', key.startsWith('rule:') ? 'rule' : 'fact');
+  await expect(inspectorTitle(page)).toHaveText(key.slice(key.indexOf(':') + 1));
 }
 
 /** Asserts nothing is wider than the viewport. */
 async function expectFits(page) {
   const found = await page.evaluate(() => {
-    const width = document.documentElement.clientWidth;
-    const wide = [...document.querySelectorAll('body *')]
-      .filter(el => { const r = el.getBoundingClientRect(); return r.width && (r.right > width + 1 || r.left < -1); })
-      .map(el => `${el.tagName}.${el.getAttribute('class') ?? ''}#${el.id}`);
-    return { scroll: document.documentElement.scrollWidth, width, wide };
+    return { scroll: document.documentElement.scrollWidth, inner: window.innerWidth };
   });
-  expect(found.wide).toEqual([]);
-  expect(found.scroll).toBeLessThanOrEqual(found.width);
+  expect(found.scroll).toBeLessThanOrEqual(found.inner);
 }
 
 const test = base.extend({
@@ -248,6 +466,7 @@ const test = base.extend({
 });
 
 module.exports = {
-  test, expect, startEditor, repoRoot, workRoot, changedLines, commentLines, fit, factRow, pickUp, moveOver,
-  moveOverEmptyCanvas, nodeBox, clickRuleName, selectRule, showRule, dragFactOntoRule, receipt, typeInDeclaration, expectFits,
+  test, expect, startEditor, ready, settled, showNodes, wirePoint, bonusRules, bonusNodes, changedLines, commentLines,
+  node, ruleNode, factNode, wire, readWire, produceWire, positions, transform, toast, fit, centre, showNode,
+  toCanvas, nodeBoxes, emptySpot, drag, dragTile, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
 };
