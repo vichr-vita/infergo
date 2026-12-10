@@ -11,6 +11,7 @@
 // viewport: it shifts by a small fraction of the pan (the far one least) and
 // spreads a little with the zoom, so moving the view gives parallax and the
 // sky has no edge.
+import { currentTheme } from '../theme';
 import type { Transform } from './view';
 
 type Size = { width: number; height: number };
@@ -142,7 +143,7 @@ export class Starfield {
   }
 
   #draw() {
-    if (document.documentElement.dataset.theme !== 'space' || !this.#last) return;
+    if (currentTheme() !== 'space' || !this.#last) return;
     const { transform, size } = this.#last;
     const ratio = devicePixelRatio || 1;
     const width = Math.max(1, Math.round(size.width * ratio)), height = Math.max(1, Math.round(size.height * ratio));

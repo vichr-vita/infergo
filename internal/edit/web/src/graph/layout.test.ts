@@ -387,13 +387,22 @@ test('a backward wire between nodes too close for corners goes around both', () 
   assert.ok(lane < 0 || lane > 66);
 });
 
-test('a bent path moves with its two ends and keeps its first and last stretch level', () => {
-  const curve = 'M0,0 C40,0 60,50 100,50';
-  assert.equal(bentPath(curve, { x: 0, y: 0 }, { x: 0, y: 0 }), curve);
+test('a bent wire moves with its two ends and keeps its first and last stretch level', () => {
+  const still = { x: 0, y: 0 };
+  const curve = { curve: { start: { x: 0, y: 0 }, segments: [[{ x: 40, y: 0 }, { x: 60, y: 50 }, { x: 100, y: 50 }]] as [Point, Point, Point][] } };
+  assert.equal(bentPath(curve, still, still), 'M0,0 C40,0 60,50 100,50');
   assert.equal(bentPath(curve, { x: 0, y: 10 }, { x: 4, y: -20 }), 'M0,10 C40,10 64,30 104,30');
-  // A detour of six points: the two in the middle move by a third and two thirds of the way between the ends' shifts.
-  assert.equal(bentPath('M0,0 L10,0 Q20,0 20,10 L20,30 L40,30', { x: 0, y: 0 }, { x: 30, y: 0 }), 'M0,0 L10,0 Q30,0 40,10 L50,30 L70,30');
-  assert.equal(bentPath('M-6,-3.5 L0,0 L-6,3.5 Z', { x: 2, y: 1 }, { x: 2, y: 1 }), 'M-4,-2.5 L2,1 L-4,4.5 Z');
+  // A detour of six corners: the two in the middle move by a third and two thirds of the way between the ends' shifts,
+  // and each corner is rounded where it lands, so its radius does not stretch with the wire.
+  const detour = { corners: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 60 }, { x: 90, y: 60 }, { x: 90, y: 120 }, { x: 150, y: 120 }], radius: 10 };
+  assert.equal(bentPath(detour, still, still), 'M0,0 L20,0 Q30,0 30,10 L30,50 Q30,60 40,60 L80,60 Q90,60 90,70 L90,110 Q90,120 100,120 L150,120');
+  assert.equal(
+    bentPath(detour, still, { x: 0, y: 30 }),
+    'M0,0 L20,0 Q30,0 30,10 L30,60 Q30,70 39.9,71.6 L80.1,78.4 Q90,80 90,90 L90,140 Q90,150 100,150 L150,150',
+  );
+  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 300, y: 80, width: 100, height: 36 };
+  const route = wireRoute(from, to);
+  assert.equal(bentPath(route.shape, still, still), route.d, 'a route unbent is the route as drawn');
 });
 
 test('a loose wire is one curve whichever way it runs; a held one runs backward around its two nodes', () => {

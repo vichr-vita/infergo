@@ -581,28 +581,36 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
   return { positions: next, memory, changed };
 }
 
-/**
- * The path `d` with its start moved by `from` and its end by `to`: what a
- * wire's route becomes while its two nodes are drawn off their anchors. The
- * first two points move with the start and the last two with the end, so the
- * wire still leaves and arrives level, and every point between moves by its
- * share of the way from one to the other. `d` holds only absolute M, L, C
- * and Q commands, as `wireRoute` and `arrowPath` write them.
- */
-export function bentPath(d: string, from: Point, to: Point): string {
-  if (!from.x && !from.y && !to.x && !to.y) return d;
-  const pair = /(-?[\d.]+),(-?[\d.]+)/g;
-  const last = (d.match(pair)?.length ?? 0) - 1;
-  let index = 0;
-  return d.replace(pair, (_, x: string, y: string) => {
-    const share = last < 3 ? index / Math.max(1, last) : Math.min(1, Math.max(0, (index - 1) / (last - 2)));
-    index++;
-    return `${r(Number(x) + from.x + (to.x - from.x) * share)},${r(Number(y) + from.y + (to.y - from.y) * share)}`;
-  });
-}
+/** A wire's geometry: one run of cubic Béziers, or the corners of a line whose corners are rounded off. */
+export type Shape = { curve: Curve } | { corners: Point[]; radius: number };
 
-/** A wire as drawn: its SVG path, and whether it runs under a node it does not connect. */
-export type Route = { d: string; crosses: boolean };
+/** A wire as drawn: its shape, that shape's SVG path, and whether it runs under a node it does not connect. */
+export type Route = { shape: Shape; d: string; crosses: boolean };
+
+const curved = (curve: Curve): Route => ({ shape: { curve }, d: curvePath(curve), crosses: false });
+const cornered = (corners: Point[], radius: number): Route => ({ shape: { corners, radius }, d: rounded(corners, radius), crosses: false });
+
+/**
+ * The path of `shape` with its start moved by `from` and its end by `to`:
+ * what a wire's route becomes while its two nodes are drawn off their
+ * anchors. The first two points move with the start and the last two with
+ * the end, so the wire still leaves and arrives level, and every point
+ * between moves by its share of the way from one to the other. A curve's
+ * points are its ends and its controls; a cornered line's are its corners,
+ * which are rounded off after they have moved.
+ */
+export function bentPath(shape: Shape, from: Point, to: Point): string {
+  const points = 'curve' in shape ? [shape.curve.start, ...shape.curve.segments.flat()] : shape.corners;
+  const last = points.length - 1;
+  const moved = points.map((point, index) => {
+    const share = last < 3 ? index / Math.max(1, last) : Math.min(1, Math.max(0, (index - 1) / (last - 2)));
+    return { x: point.x + from.x + (to.x - from.x) * share, y: point.y + from.y + (to.y - from.y) * share };
+  });
+  if (!('curve' in shape)) return rounded(moved, shape.radius);
+  const segments: [Point, Point, Point][] = [];
+  for (let index = 1; index < moved.length; index += 3) segments.push([moved[index]!, moved[index + 1]!, moved[index + 2]!]);
+  return curvePath({ start: moved[0]!, segments });
+}
 
 /**
  * The wire between two node rects, from the middle of the source's right edge
@@ -619,15 +627,13 @@ export type Route = { d: string; crosses: boolean };
 export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly Rect[] = [], trunks: readonly Rect[] = []): Route {
   const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   const polyline = (points: Point[]): Route => {
-    return { d: rounded(points, detourSpacing.radius), crosses: hitCount(sample(points), nodes) > 0 };
+    return { ...cornered(points, detourSpacing.radius), crosses: hitCount(sample(points), nodes) > 0 };
   };
-  if (produce && stacked(from, to)) {
-    return { d: rounded(elbowPoints(from, end), elbow.radius), crosses: false };
-  }
+  if (produce && stacked(from, to)) return cornered(elbowPoints(from, end), elbow.radius);
   const start = { x: from.x + from.width, y: from.y + from.height / 2 };
   if (end.x >= start.x) {
     const curve = forwardCurve(start, end, [...nodes, ...trunks]);
-    return { d: curvePath(curve), crosses: hitCount(trace(curve), nodes) > 0 };
+    return { ...curved(curve), crosses: hitCount(trace(curve), nodes) > 0 };
   }
   if (produce) {
     const points = branchPoints(from, to, end);
@@ -647,7 +653,7 @@ export function looseRoute(from: Rect, to: Rect, produce = false): Route {
   if (produce && stacked(from, to)) return wireRoute(from, to, produce);
   const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   const bend = Math.max(24, Math.min(160, Math.abs(end.x - start.x) / 2));
-  return { d: curvePath({ start, segments: [[{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end]] }), crosses: false };
+  return curved({ start, segments: [[{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end]] });
 }
 
 /**
@@ -949,5 +955,5 @@ export const arrow = { length: 6, half: 3.5 };
 /** The arrowhead of a wire into `to`, its tip on the target's left edge. */
 export function arrowPath(to: Rect): string {
   const tip = { x: to.x, y: to.y + to.height / 2 };
-  return `M${tip.x - arrow.length},${tip.y - arrow.half} L${tip.x},${tip.y} L${tip.x - arrow.length},${tip.y + arrow.half} Z`;
+  return `M${r(tip.x - arrow.length)},${r(tip.y - arrow.half)} L${r(tip.x)},${r(tip.y)} L${r(tip.x - arrow.length)},${r(tip.y + arrow.half)} Z`;
 }

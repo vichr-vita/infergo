@@ -142,12 +142,13 @@ test('a body the held one is dragged across steps aside, then slips back behind 
   assert.ok(Math.abs(simulation.offset('inTheWay')?.y ?? 0) < 0.01, 'and is back on its anchor once the held body has passed');
 });
 
-test('a body pushed by the held one pushes the next along, and all hang still while it is held', () => {
+test('a body pushed by the held one pushes the next along and that one pushes nothing, and all hang still while it is held', () => {
   const simulation = new Simulation();
   const bodies: Body[] = [
     { keys: ['held'], rect: { x: 0, y: 0, width: 200, height: 36 } },
     { keys: ['below'], rect: { x: 0, y: 100, width: 200, height: 36 } },
     { keys: ['lower'], rect: { x: 0, y: 150, width: 200, height: 36 } },
+    { keys: ['lowest'], rect: { x: 0, y: 200, width: 200, height: 36 } },
   ];
   simulation.setWorld(bodies, [], 0);
   simulation.drag({ x: 0, y: 90 });
@@ -156,6 +157,7 @@ test('a body pushed by the held one pushes the next along, and all hang still wh
   const below = 100 + simulation.offset('below')!.y, lower = 150 + simulation.offset('lower')!.y;
   assert.ok(below >= 90 + 36, `below has moved out from under the held body: ${below}`);
   assert.ok(lower >= below + 36, `and has pushed lower out of its own way: ${lower}`);
+  assert.equal(simulation.offset('lowest'), undefined, 'the push stops there');
 });
 
 test('a glide returns every node on its own, all in step, and without overshooting by more than a unit', () => {
@@ -226,7 +228,7 @@ test('in Light nothing follows the held body or steps aside for it', () => {
   assert.deepEqual(simulation.displaced(), []);
 });
 
-test('let go, the pull stays in the neighbourhood of what was held, and so does a kick', () => {
+test('let go, the pull stays in the neighbourhood of what was held, and a kick moves the kicked body alone', () => {
   const simulation = new Simulation();
   const { bodies, links } = chain(6);
   simulation.setWorld(bodies, links, 0);
@@ -238,10 +240,10 @@ test('let go, the pull stays in the neighbourhood of what was held, and so does 
   settle(simulation, 6, () => { stirred ||= !!simulation.offset('n4') || !!simulation.offset('n5'); });
   assert.equal(stirred, false, 'bodies four and five wires away never move');
   simulation.kick('n5', { x: 0, y: 300 });
-  let near = 0;
-  settle(simulation, 6, () => { near = Math.max(near, Math.abs(simulation.offset('n4')?.y ?? 0)); stirred ||= !!simulation.offset('n1'); });
-  assert.ok(near > 1, `the kicked body's neighbour follows: ${near}`);
-  assert.equal(stirred, false, 'a body four wires from the kick does not');
+  let swung = 0;
+  settle(simulation, 6, () => { swung = Math.max(swung, Math.abs(simulation.offset('n5')?.y ?? 0)); stirred ||= !!simulation.offset('n4'); });
+  assert.ok(swung > 5, `the kicked body swings: ${swung}`);
+  assert.equal(stirred, false, 'the body wired to it does not follow');
 });
 
 test('a body pulled against one that made room stops a margin from it and hangs still', () => {

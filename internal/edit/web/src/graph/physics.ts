@@ -42,6 +42,8 @@ export const springs = {
   giveWay: 0.15,
   /** and changing the side they leave by only when another ends this much nearer their anchor. */
   sideHold: 16,
+  /** Only the bodies in the held one's way and the bodies in theirs give way: the push goes this many bodies out. */
+  rings: 2,
   /** A wire that runs left to right at rest keeps at least this gap between its ends, or its resting gap if smaller. */
   flowGap: 8,
   /**
@@ -78,11 +80,11 @@ export class Simulation {
   /** For each link, how far its source may gain on its target along x; undefined for a wire that runs backwards at rest. */
   #room: (number | undefined)[] = [];
   /**
-   * For each link, whether it pulls. Only the wires of a body the motion started from do, so a drag moves the nodes
-   * wired to the dragged one and not the graph, and so does what follows when it is let go. None does in Light.
+   * For each link, whether it pulls. Only the wires of the body last held do, so a drag moves the nodes wired to the
+   * dragged one and not the graph, and so does what follows when it is let go. None does in Light.
    */
   #pulling: boolean[] = [];
-  /** The nodes the motion under way started from: the held body's, and those kicked or displaced since the last rest. */
+  /** The nodes of the body held now or last, until the graph next rests: the only ones whose wires pull. */
   #sources = new Set<string>();
   /**
    * The nodes the author let go of since the last rest. No wire pulls them and the flow does not move them, so a node
@@ -158,17 +160,10 @@ export class Simulation {
     this.#stir();
   }
 
-  /** Marks the wires that pull: those of the bodies the motion started from, and none in Light. */
+  /** Marks the wires that pull: those of the body held now or last, and none in Light. */
   #share() {
     const started = this.#bodies.map(body => !this.calm && body.keys.some(key => this.#sources.has(key)));
     this.#pulling = this.#links.map(({ from, to }) => started[from]! || started[to]!);
-  }
-
-  /** Counts the body `index` among those the motion started from, unless a body is held: then the motion is its. */
-  #startFrom(index: number) {
-    if (this.#held >= 0) return;
-    for (const key of this.#bodies[index]!.keys) this.#sources.add(key);
-    this.#share();
   }
 
   /** Moves the held body `offset` away from where it was picked up. Its neighbours follow on the next steps. */
@@ -221,14 +216,16 @@ export class Simulation {
     this.#gliding = this.#awake;
   }
 
-  /** Adds `velocity` to the body holding node `key`: the tug of a new wire, the shock of a node landing. Nothing in Light. */
+  /**
+   * Adds `velocity` to the body holding node `key`: the tug of a new wire, the shock of a node landing. The body
+   * swings on its own spring and its wires pull nothing along. Nothing in Light.
+   */
   kick(key: string, velocity: Point) {
     const index = this.#index.get(key);
     const state = index === undefined || index === this.#held || this.calm ? undefined : this.#states[index];
     if (!state) return;
     state.vx += velocity.x;
     state.vy += velocity.y;
-    this.#startFrom(index!);
     this.#stir();
   }
 
@@ -239,7 +236,6 @@ export class Simulation {
     if (!state) return;
     state.x = offset.x;
     state.y = offset.y;
-    this.#startFrom(index!);
     this.#stir();
   }
 
@@ -340,21 +336,24 @@ export class Simulation {
   }
 
   /**
-   * While a body is held, the bodies in its way part from it, and the bodies
-   * in their way part from them, outward from the held body. A body closer
-   * than `margin` to one already settled this step, and closer than it rested,
-   * leaves by the side whose way out ends nearest its own anchor: above or
-   * below for a wide node, whichever side the held one came from. So a node
-   * the held one is dragged across steps aside and then slips back behind it
-   * rather than being pushed along. It moves a share of the way each step
-   * and stops closing on what it left; its spring brings the other axis
-   * home. The held body never gives way. Returns the held body and those
-   * that made room.
+   * Called each step while a body is held. Moves the bodies in its way aside
+   * and returns the held body with those that moved.
+   *
+   * - Who moves: a body closer than `margin` to the held one, and then a body
+   *   closer than `margin` to one of those. The push stops after `rings`
+   *   bodies, so a crowded column does not shuffle along its whole length.
+   *   Bodies whose anchors already sit that close are left alone.
+   * - Which way: out by the side that ends nearest its own anchor, which for
+   *   a wide node is above or below. A body the held one is dragged across
+   *   therefore steps aside and slips back behind it. It changes side only
+   *   when another is `sideHold` nearer, so it does not flicker between two.
+   * - How far: `giveWay` of the distance to just clear, each step. Its own
+   *   spring brings the other axis home.
    */
   #makeRoom(): Set<number> {
     const count = this.#bodies.length, states = this.#states;
     const settled = new Set([this.#held]);
-    for (let walls = [this.#held]; walls.length;) {
+    for (let walls = [this.#held], ring = 0; walls.length && ring < springs.rings; ring++) {
       const pushed: number[] = [];
       for (const wall of walls) {
         const a = this.#box(wall);
@@ -397,15 +396,18 @@ export class Simulation {
   }
 
   /**
-   * A wire never pulls one body into another. Of two free bodies whose boxes
-   * come closer than `margin` and whose anchors do not, the one further from
-   * its anchor backs up along its own offset until they are clear, and stops
-   * moving outward. Backing up only shortens an offset, so it pushes nothing
-   * on and cannot keep the graph awake. Bodies that made room for the held
-   * one (`parted`) stay where that put them; the other of the pair backs up.
-   * A body just let go of that is on its way to its anchor (a slide off the
-   * node it was set down on, a cancelled move) passes over whatever lies
-   * between, as a glide does: stopping it short would throw it there at once.
+   * Called each step after the forces. Keeps a wire's pull from drawing one
+   * body into another: where two bodies come closer than `margin` and their
+   * anchors do not, one of them backs up along its own offset until they are
+   * clear, and stops moving outward.
+   *
+   * - Which one: the body further from its anchor, unless it made room for
+   *   the held body this step (`parted`); then the other one.
+   * - Backing up only shortens an offset, so it pushes nothing on and cannot
+   *   keep the graph awake.
+   * - A body the author has just let go of is not stopped on its way to its
+   *   anchor (a slide off the node it was set down on, a cancelled move): it
+   *   passes over what lies between, as a glide does.
    */
   // shortcut: every pair is looked at on every step, here and in #makeRoom and setWorld, which is a few thousand
   // box tests for the tens of nodes a ruleset has; bucket the bodies in a grid when rulesets reach a thousand nodes.

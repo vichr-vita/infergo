@@ -43,6 +43,7 @@ import { icon } from '../icons';
 import type { Diagnostic, Fact, Layout, Op, Point } from '../protocol';
 import type { Region, Shell } from '../region';
 import { matchesQuery, validTargets, type State, type Store } from '../store';
+import { currentTheme } from '../theme';
 import { applyAndSettle } from '../widgets/actions';
 import { matchCount, orderMatches, stepMatch } from './find';
 import { Forms, type Place, type PlaceholderKind } from './forms';
@@ -50,7 +51,7 @@ import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
   arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
-  type Measure, type NodeContent, type Rect, type Size,
+  type Measure, type NodeContent, type Rect, type Route, type Size,
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
 import { Parts, round, setAttributes, svg } from './paint';
@@ -133,10 +134,10 @@ const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Whether the mode is Light, where the springs are the calm ones (physics.ts). */
-const calmTheme = () => document.documentElement.dataset.theme !== 'space';
+const calmTheme = () => currentTheme() === 'light';
 
 /** One-shot impulses, in canvas units per second, and how far a landing node's shock reaches. */
-const impulse = { snap: 340, shock: 380, shockReach: 340 };
+const impulse = { snap: 340, shock: 380, shockReach: 180 };
 /** Offsets are drawn to this many screen pixels: see #shown. */
 const drawnStep = 1;
 
@@ -272,7 +273,7 @@ class Canvas {
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
   /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
-  #routes = new Map<string, { d: string; head: string; from: string; to: string }>();
+  #routes = new Map<string, { route: Route; target: Rect; from: string; to: string }>();
   #minimap = new Minimap(centre => this.#centreOn(centre));
   #sky = new Starfield();
 
@@ -1534,7 +1535,7 @@ class Canvas {
       const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
       const produce = edge.kind === 'produce';
       const route = gliding ? looseRoute(source, target, produce) : held.has(from) || held.has(to) ? heldRoute(source, target, produce) : wireRoute(source, target, produce, nodes, others);
-      this.#routes.set(key, { d: route.d, head: arrowPath(target), from, to });
+      this.#routes.set(key, { route, target, from, to });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
       setAttributes(group, { 'data-edge': key });
@@ -1545,14 +1546,15 @@ class Canvas {
 
   /** Draws wire `key` along its route, bent so that each end is where its node is drawn now (#shown). */
   #bend(key: string, group = this.#wires.get(key)) {
-    const route = this.#routes.get(key);
-    if (!group || !route) return;
-    const from = this.#drift(route.from), to = this.#drift(route.to);
-    const d = bentPath(route.d, from, to);
+    const wire = this.#routes.get(key);
+    if (!group || !wire) return;
+    const from = this.#drift(wire.from), to = this.#drift(wire.to);
+    const still = from === onAnchor && to === onAnchor;
+    const d = still ? wire.route.d : bentPath(wire.route.shape, from, to);
     const [hit, line, head] = group.children;
     setAttributes(hit!, { d });
     setAttributes(line!, { d });
-    setAttributes(head!, { d: bentPath(route.head, to, to) });
+    setAttributes(head!, { d: arrowPath(still ? wire.target : { ...wire.target, x: wire.target.x + to.x, y: wire.target.y + to.y }) });
   }
 
   /**
@@ -2014,11 +2016,11 @@ class Canvas {
   }
 
   /**
-   * In Space a node set down on top of another does not stay there, where the
-   * nodes that stepped aside for it would spring back underneath: it and the
-   * results it carries take the nearest free spot, whichever way that lies.
-   * Returns the node and how far its anchor moved, or undefined when the spot
-   * was free.
+   * A node set down on top of another does not stay there, in either mode:
+   * it and the results it carries take the nearest free spot, whichever way
+   * that lies. The saved layout is the same whatever the mode, and in Space
+   * the nodes that stepped aside have room to spring back. Returns the node
+   * and how far its anchor moved, or undefined when the spot was free.
    */
   #clearDrop(press: { key: string; carried: readonly { key: string }[] }): { key: string; by: Point } | undefined {
     const keys = new Set([press.key, ...press.carried.map(result => result.key)]);
@@ -2041,8 +2043,7 @@ class Canvas {
       this.#press = undefined;
       if (press.moved) {
         this.#endMove(press);
-        // In Light nothing stepped aside for it, and it stays where it was put, on another node or not.
-        const slid = this.#sim.calm ? undefined : this.#clearDrop(press);
+        const slid = this.#clearDrop(press);
         this.#letGo(false, slid);
         this.#view.setBounds(this.#bounds());
         this.#save();

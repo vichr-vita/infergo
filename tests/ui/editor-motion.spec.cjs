@@ -4,7 +4,7 @@
 // stay on their ports, and nothing runs once the graph is at rest. Under
 // prefers-reduced-motion none of it happens.
 const {
-  test, expect, ready, bonusNodes, node, ruleNode, readWire, positions, nodeBoxesAtRest, overlappingBoxes, motion, atRest, centre, drag, dragTile, emptySpot, drawnWires, toast, transform,
+  test, expect, startEditor, ready, bonusNodes, node, ruleNode, readWire, positions, nodeBoxesAtRest, overlappingBoxes, motion, atRest, centre, drag, dragTile, emptySpot, drawnWires, toast, transform,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -86,7 +86,7 @@ test('in Space a dragged rule tugs the nodes wired to it and nudges aside the on
   expect((await motion(page)).frames).toBe(frames);
 });
 
-test('in Light a drag moves only the dragged rule, and one set down on another stays there', async ({ app: page }) => {
+test('in Light a drag moves only the dragged rule', async ({ app: page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await atRest(page);
   const before = await positions(page);
@@ -99,13 +99,6 @@ test('in Light a drag moves only the dragged rule, and one set down on another s
   await atRest(page);
   const after = await positions(page);
   expect(Object.keys(before).filter(key => before[key].x !== after[key].x || before[key].y !== after[key].y).sort()).toEqual(['fact:baseBonusCents', 'rule:BaseBonus']);
-
-  const from = await centre(ruleNode(page, 'BaseBonus')), onto = await centre(ruleNode(page, 'ExceptionalPerformance'));
-  await pickUp(page, 'BaseBonus', { x: onto.x - from.x, y: onto.y - from.y });
-  const held = (await positions(page))['rule:BaseBonus'];
-  await page.mouse.up();
-  await atRest(page);
-  expect((await positions(page))['rule:BaseBonus']).toEqual(held);
 });
 
 test('Organize saves the new layout at once, glides every node onto it, and stops', async ({ app: page, editor }) => {
@@ -156,23 +149,35 @@ test('under reduced motion a drag moves only the dragged node, Organize jumps, n
   expect(await motion(page)).toEqual({ running: false, frames: 0, offsets: {} });
 });
 
-test('in Space a rule set down on top of another slides to the nearest free spot, and that spot is what is saved', async ({ page, editor }) => {
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto(editor.url);
-  await ready(page);
-  await atRest(page);
-  const from = await centre(ruleNode(page, 'BaseBonus')), onto = await centre(ruleNode(page, 'ExceptionalPerformance'));
-  await pickUp(page, 'BaseBonus', { x: onto.x - from.x, y: onto.y - from.y });
-  const held = (await positions(page))['rule:BaseBonus'];
-  await page.mouse.up();
-  await atRest(page);
-  const after = await positions(page);
-  expect(after['rule:BaseBonus'].x).toBeCloseTo(held.x, 0);
-  expect(after['rule:BaseBonus'].y).not.toBeCloseTo(held.y, 0);
-  const boxes = await nodeBoxesAtRest(page);
-  expect(overlappingBoxes(boxes).filter(pair => pair.includes('rule:BaseBonus') || pair.includes('fact:baseBonusCents'))).toEqual([]);
-  expect(await drawn(page)).toEqual(after);
-  await expect.poll(() => JSON.stringify(rounded(editor.layout()?.nodes ?? {}))).toBe(JSON.stringify(rounded(after)));
+// The mode is a display preference: it must not decide what goes into the saved layout.
+test('a rule set down on top of another slides to the nearest free spot, the same one in Space and in Light, and that spot is what is saved', async ({ page, editor }) => {
+  const second = await startEditor();
+  try {
+    const rest = {};
+    for (const [theme, colorScheme, server] of [['space', 'dark', editor], ['light', 'light', second]]) {
+      await page.emulateMedia({ colorScheme });
+      await page.goto(server.url);
+      await ready(page);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await atRest(page);
+      const from = await centre(ruleNode(page, 'BaseBonus')), onto = await centre(ruleNode(page, 'ExceptionalPerformance'));
+      await pickUp(page, 'BaseBonus', { x: onto.x - from.x, y: onto.y - from.y });
+      const held = (await positions(page))['rule:BaseBonus'];
+      await page.mouse.up();
+      await atRest(page);
+      const after = await positions(page);
+      expect(after['rule:BaseBonus'].x, theme).toBeCloseTo(held.x, 0);
+      expect(after['rule:BaseBonus'].y, theme).not.toBeCloseTo(held.y, 0);
+      const boxes = await nodeBoxesAtRest(page);
+      expect(overlappingBoxes(boxes).filter(pair => pair.includes('rule:BaseBonus') || pair.includes('fact:baseBonusCents')), theme).toEqual([]);
+      expect(await drawn(page), theme).toEqual(after);
+      await expect.poll(() => JSON.stringify(rounded(server.layout()?.nodes ?? {})), theme).toBe(JSON.stringify(rounded(after)));
+      rest[theme] = rounded(after);
+    }
+    expect(rest.light).toEqual(rest.space);
+  } finally {
+    expect(await second.stop()).toBe(0);
+  }
 });
 
 /** Records the class of each one-shot effect as the canvas adds it, since each removes itself within a second. */

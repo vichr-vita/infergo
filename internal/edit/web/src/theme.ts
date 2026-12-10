@@ -37,8 +37,8 @@ function remember(theme: Theme) {
   try { localStorage.setItem(storageKey, theme); } catch { /* storage unavailable: the pick lasts this visit */ }
 }
 
-/** The page's current mode. */
-function currentTheme(): Theme {
+/** The page's current mode. Everything that behaves differently in Space reads it here. */
+export function currentTheme(): Theme {
   return document.documentElement.dataset.theme === 'space' ? 'space' : 'light';
 }
 
