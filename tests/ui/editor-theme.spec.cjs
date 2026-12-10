@@ -60,7 +60,7 @@ test('a first visit follows the system until the toggle picks a mode, which a re
 test('the sky shows stars in Space mode, nothing in Light mode, and draws only when the view changes', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
   await expect(page.locator('.graph-sky')).toBeVisible();
-  expect(await litPixels(page)).toBeGreaterThan(100);
+  await expect.poll(() => litPixels(page)).toBeGreaterThan(100);
 
   // At rest the sky is not drawn again.
   const atRest = await draws(page);
@@ -71,8 +71,19 @@ test('the sky shows stars in Space mode, nothing in Light mode, and draws only w
   const before = await page.locator('.graph-sky').evaluate(canvas => canvas.toDataURL());
   const from = await emptySpot(page);
   await drag(page, from, { x: from.x - 200, y: from.y + 120 });
-  expect(await draws(page)).toBeGreaterThan(atRest);
+  // The sky is drawn on the frame after the view changes.
+  await expect.poll(() => draws(page)).toBeGreaterThan(atRest);
   expect(await page.locator('.graph-sky').evaluate(canvas => canvas.toDataURL())).not.toBe(before);
+
+  // However many times the view changes within a frame, the sky is drawn once.
+  const burst = await page.locator('.graph-viewport').evaluate(async viewport => {
+    const start = window.infergoSky.draws();
+    for (let step = 0; step < 30; step++) viewport.dispatchEvent(new WheelEvent('wheel', { deltaX: 3, deltaY: 2, clientX: 700, clientY: 450, bubbles: true, cancelable: true }));
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return window.infergoSky.draws() - start;
+  });
+  expect(burst).toBe(1);
 
   // In Light mode the sky is hidden and a pan does not draw it. With reduced
   // motion the switch is instant, so the canvas takes the pan at once.
@@ -83,6 +94,7 @@ test('the sky shows stars in Space mode, nothing in Light mode, and draws only w
   const inLight = await draws(page);
   const again = await emptySpot(page);
   await drag(page, again, { x: again.x + 150, y: again.y - 80 });
+  await page.evaluate(() => new Promise(requestAnimationFrame));
   expect(await draws(page)).toBe(inLight);
   expect(errors).toEqual([]);
 });

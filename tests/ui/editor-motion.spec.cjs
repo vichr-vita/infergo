@@ -56,9 +56,9 @@ test('in Space a dragged rule tugs the nodes wired to it and nudges aside the on
   expect(held.frames).toBeGreaterThan(idle);
   // The rule that reads its result has followed it part of the way up.
   expect(held.offsets['rule:PerformanceBonus'].y).toBeLessThan(-5);
-  expect(held.offsets['rule:PerformanceBonus'].y).toBeGreaterThan(-120);
-  // The rule it now hangs over has stepped down out of its way.
-  expect(held.offsets['rule:ExceptionalPerformance'].y).toBeGreaterThan(5);
+  expect(held.offsets['rule:PerformanceBonus'].y).toBeGreaterThan(-50);
+  // The rule it now hangs over has stepped out of its way, up or down, by the side that has room.
+  expect(Math.abs(held.offsets['rule:ExceptionalPerformance'].y)).toBeGreaterThan(5);
   // The dragged rule and the result stacked under it are where the pointer put them, with no offset of their own.
   expect(held.offsets['rule:BaseBonus']).toBeUndefined();
   expect(held.offsets['fact:baseBonusCents']).toBeUndefined();

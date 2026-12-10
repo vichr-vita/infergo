@@ -405,17 +405,18 @@ test('a bent wire moves with its two ends and keeps its first and last stretch l
   assert.equal(bentPath(route.shape, still, still), route.d, 'a route unbent is the route as drawn');
 });
 
-test('a loose wire is one curve whichever way it runs; a held one runs backward around its two nodes', () => {
+test('a loose wire is one curve whichever way it runs; a held one turns round above its two nodes with no corner in it', () => {
   const left = { x: 0, y: 0, width: 100, height: 36 }, right = { x: 300, y: 80, width: 100, height: 36 };
   assert.equal(looseRoute(left, right).d, wireRoute(left, right).d);
   assert.equal(heldRoute(left, right).d, wireRoute(left, right).d);
   assert.match(looseRoute(right, left).d, /^M400,98 C[^CLQ]+$/, 'a backward loose one loops round in a single curve');
   // Level with each other, that curve would be a line through both names.
   const level = { ...right, y: 0 };
-  assert.equal(heldRoute(level, left).d, wireRoute(level, left).d, 'held, it takes the detour');
+  // Held, it leaves by a half turn down to the lane a detour takes, 16 below both, runs back along it, and turns up into its port.
+  assert.equal(heldRoute(level, left).d, 'M400,18 C422.7,18 422.7,52 400,52 C264.7,52 129.3,52 -6,52 C-28.7,52 -28.7,18 -6,18');
   // Nothing but its own two nodes shapes it.
   const between = { x: 150, y: 40, width: 100, height: 36 };
-  assert.notEqual(wireRoute(level, left, false, [between]).d, heldRoute(level, left).d);
+  assert.ok(!wireRoute(level, left, false, [between]).d.includes(heldRoute(level, left).d));
 });
 
 test('the nearest free spot is the least move out of the way, sideways when the column is full', () => {

@@ -111,6 +111,7 @@ export class Starfield {
   readonly veil = document.createElement('div');
   readonly #stars = generateSky();
   #last: { transform: Transform; size: Size } | undefined;
+  #pending: number | undefined;
   #colours: Record<Tint, string> | undefined;
   #halos: Record<Tint, HTMLCanvasElement> | undefined;
 
@@ -127,10 +128,17 @@ export class Starfield {
     this.#watchPixelRatio();
   }
 
-  /** Draws the sky for the view `transform` on a canvas of `size` CSS pixels. */
+  /**
+   * Draws the sky for the view `transform` on a canvas of `size` CSS pixels, on the next frame: however many times
+   * the view changes within a frame, the sky is drawn once, for the last of them.
+   */
   view(transform: Transform, size: { width: number; height: number }) {
     this.#last = { transform: { ...transform }, size: { ...size } };
-    this.#draw();
+    if (currentTheme() !== 'space') return;
+    this.#pending ??= requestAnimationFrame(() => {
+      this.#pending = undefined;
+      this.#draw();
+    });
   }
 
   // Redraws on a move to another screen or a browser zoom. The query matches

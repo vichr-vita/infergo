@@ -494,7 +494,7 @@
 @keyframes node-land { from { opacity: 0; } }
 /* The first draw in Space: the graph fades in while it gathers (#arrive). */
 @keyframes scene-arrive { from { opacity: 0; } }
-.graph-scene.arriving { animation: scene-arrive 480ms var(--ease) 1; }
+.graph-scene.arriving { animation: scene-arrive 200ms var(--ease) 1; }
 .graph-wires .wire.fresh .wire-line { animation: wire-snap 600ms var(--ease) 1; }
 .graph-wires .wire.fresh .wire-arrow { animation: wire-snap-head 600ms var(--ease) 1; }
 .node.fresh { animation: node-land 300ms var(--ease) 1; }

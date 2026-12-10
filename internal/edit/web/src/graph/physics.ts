@@ -28,8 +28,8 @@ export const springs = {
   damping: 13,
   /** A wire pulls its two ends' offsets together with this acceleration per unit of difference, */
   coupling: 180,
-  /** and feels a difference of at most this much, so a long drag leads its neighbours only a little way. */
-  reach: 190,
+  /** and feels a difference of at most this much, so however far the drag, a neighbour leans under 50 units after it. */
+  reach: 60,
   /**
    * Light mode is still: no wire pulls, nothing is kicked, and nothing steps aside for the held body. Only a glide
    * moves there, and it is over in a third of a second.
@@ -42,8 +42,6 @@ export const springs = {
   giveWay: 0.15,
   /** and changing the side they leave by only when another ends this much nearer their anchor. */
   sideHold: 16,
-  /** Only the bodies in the held one's way and the bodies in theirs give way: the push goes this many bodies out. */
-  rings: 2,
   /** A wire that runs left to right at rest keeps at least this gap between its ends, or its resting gap if smaller. */
   flowGap: 8,
   /**
@@ -52,9 +50,13 @@ export const springs = {
    */
   glideStiffness: 600,
   glideDamping: 46,
-  /** A body closer than this to its anchor and slower than this is at rest. */
-  restOffset: 0.05,
-  restSpeed: 2,
+  /**
+   * A body closer than this to its anchor and slower than this is at rest, and is put on its anchor. Half a unit is
+   * under a screen pixel at every zoom but the nearest, and offsets are drawn in whole pixels, so the last of a
+   * swing would draw nothing: resting there ends the frame loop a third of a second sooner.
+   */
+  restOffset: 0.5,
+  restSpeed: 8,
   /** While a body is held, the rest hang where the pulls balance: at rest once a frame moves none of them this far. */
   restShift: 0.02,
   /**
@@ -107,8 +109,14 @@ export class Simulation {
   /** Time handed to advance and not yet stepped through. */
   #owed = 0;
 
+  #calm = false;
+
   /** Whether the springs are the calm ones of Light mode. The canvas sets it. */
-  calm = false;
+  get calm(): boolean { return this.#calm; }
+  set calm(calm: boolean) {
+    this.#calm = calm;
+    this.#share();
+  }
 
   /** Whether another step would move anything. The canvas runs its frame loop only while this is true. */
   get awake(): boolean { return this.#awake; }
@@ -337,62 +345,73 @@ export class Simulation {
 
   /**
    * Called each step while a body is held. Moves the bodies in its way aside
-   * and returns the held body with those that moved.
+   * and returns the held body with those in its way.
    *
-   * - Who moves: a body closer than `margin` to the held one, and then a body
-   *   closer than `margin` to one of those. The push stops after `rings`
-   *   bodies, so a crowded column does not shuffle along its whole length.
-   *   Bodies whose anchors already sit that close are left alone.
+   * - Who moves: a body closer than `margin` to the held one, unless their
+   *   anchors already sit that close. Nothing is pushed on: a body moves
+   *   only where it has room.
    * - Which way: out by the side that ends nearest its own anchor, which for
-   *   a wide node is above or below. A body the held one is dragged across
-   *   therefore steps aside and slips back behind it. It changes side only
-   *   when another is `sideHold` nearer, so it does not flicker between two.
+   *   a wide node is above or below, among the sides where it would end
+   *   clear of every other body. With no such side it stays under the held
+   *   one. A body the held one is dragged across therefore steps aside and
+   *   slips back behind it. It changes side only when another is `sideHold`
+   *   nearer, so it does not flicker between two.
    * - How far: `giveWay` of the distance to just clear, each step. Its own
    *   spring brings the other axis home.
    */
   #makeRoom(): Set<number> {
     const count = this.#bodies.length, states = this.#states;
-    const settled = new Set([this.#held]);
-    for (let walls = [this.#held], ring = 0; walls.length && ring < springs.rings; ring++) {
-      const pushed: number[] = [];
-      for (const wall of walls) {
-        const a = this.#box(wall);
-        for (let index = 0; index < count; index++) {
-          if (settled.has(index) || this.#together.has(Math.min(wall, index) * count + Math.max(wall, index))) continue;
-          const b = this.#box(index);
-          const overX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + springs.margin;
-          const overY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + springs.margin;
-          if (overX <= 0 || overY <= 0) continue;
-          const state = states[index]!, rect = this.#bodies[index]!.rect;
-          // The four ways out, each as the offset along its axis at which the body just clears the wall on that
-          // side: left, right, up, down.
-          const ways = [
-            a.x - springs.margin - rect.width - rect.x, a.x + a.width + springs.margin - rect.x,
-            a.y - springs.margin - rect.height - rect.y, a.y + a.height + springs.margin - rect.y,
-          ];
-          // How far from its anchor each leaves it: no way at all where the anchor is clear on that side already.
-          const far = (side: number) => side % 2 ? Math.max(0, ways[side]!) : Math.max(0, -ways[side]!);
-          // The one it is already leaving by is the side its centre lies on, along the axis of least overlap.
-          const current = overX < overY ? (b.x + b.width / 2 < a.x + a.width / 2 ? 0 : 1) : (b.y + b.height / 2 < a.y + a.height / 2 ? 2 : 3);
-          let best = current;
-          for (let side = 0; side < 4; side++) if (far(side) < far(best) - (best === current ? springs.sideHold : 0)) best = side;
-          // It moves toward where it just clears the wall and no further: the way home from there is its spring's.
-          if (best < 2) {
-            const shift = (ways[best]! - state.x) * springs.giveWay;
-            state.x += shift;
-            if (state.vx * shift < 0) state.vx = 0;
-          } else {
-            const shift = (ways[best]! - state.y) * springs.giveWay;
-            state.y += shift;
-            if (state.vy * shift < 0) state.vy = 0;
-          }
-          settled.add(index);
-          pushed.push(index);
-        }
+    const inTheWay = new Set([this.#held]);
+    const a = this.#box(this.#held);
+    for (let index = 0; index < count; index++) {
+      if (index === this.#held || this.#together.has(Math.min(this.#held, index) * count + Math.max(this.#held, index))) continue;
+      const b = this.#box(index);
+      const overX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + springs.margin;
+      const overY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + springs.margin;
+      if (overX <= 0 || overY <= 0) continue;
+      inTheWay.add(index);
+      const state = states[index]!, rect = this.#bodies[index]!.rect;
+      // The four ways out, each as the offset along its axis at which the body just clears the held one on that
+      // side: left, right, up, down.
+      const ways = [
+        a.x - springs.margin - rect.width - rect.x, a.x + a.width + springs.margin - rect.x,
+        a.y - springs.margin - rect.height - rect.y, a.y + a.height + springs.margin - rect.y,
+      ];
+      // How far from its anchor each leaves it: no way at all where the anchor is clear on that side already, and
+      // none where another body stands.
+      const far = (side: number) => {
+        const out = side < 2 ? { ...b, x: rect.x + ways[side]! } : { ...b, y: rect.y + ways[side]! };
+        if (this.#crowds(index, out)) return Infinity;
+        return side % 2 ? Math.max(0, ways[side]!) : Math.max(0, -ways[side]!);
+      };
+      // The one it is already leaving by is the side its centre lies on, along the axis of least overlap.
+      const current = overX < overY ? (b.x + b.width / 2 < a.x + a.width / 2 ? 0 : 1) : (b.y + b.height / 2 < a.y + a.height / 2 ? 2 : 3);
+      const fars = [far(0), far(1), far(2), far(3)];
+      let best = current;
+      for (let side = 0; side < 4; side++) if (fars[side]! < fars[best]! - (best === current ? springs.sideHold : 0)) best = side;
+      if (fars[best] === Infinity) continue;
+      // It moves toward where it just clears the held one and no further: the way home from there is its spring's.
+      if (best < 2) {
+        const shift = (ways[best]! - state.x) * springs.giveWay;
+        state.x += shift;
+        if (state.vx * shift < 0) state.vx = 0;
+      } else {
+        const shift = (ways[best]! - state.y) * springs.giveWay;
+        state.y += shift;
+        if (state.vy * shift < 0) state.vy = 0;
       }
-      walls = pushed;
     }
-    return settled;
+    return inTheWay;
+  }
+
+  /** Whether body `index`, were it drawn in `box`, would be closer than `margin` to a body other than the held one and those its anchor is that close to. */
+  #crowds(index: number, box: Rect): boolean {
+    const count = this.#bodies.length;
+    for (let other = 0; other < count; other++) {
+      if (other === index || other === this.#held || this.#together.has(Math.min(index, other) * count + Math.max(index, other))) continue;
+      if (overlaps(box, this.#box(other), springs.margin)) return true;
+    }
+    return false;
   }
 
   /**

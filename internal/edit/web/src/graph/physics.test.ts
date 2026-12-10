@@ -35,7 +35,7 @@ test('a dragged body leads the bodies wired to it a little way and no others, an
   settle(simulation);
   assert.equal(simulation.awake, false, 'asleep while held still');
   const first = simulation.offset('n1')!.y;
-  assert.ok(first > 20 && first < springs.reach / 2, `the neighbour follows part of the way: ${first}`);
+  assert.ok(first > 20 && first < 45, `the neighbour follows a few dozen units and no more: ${first}`);
   assert.equal(simulation.offset('n2'), undefined, 'a body two wires away does not move');
   assert.equal(simulation.offset('n0'), undefined, 'the held body is on its anchor, which the pointer moves');
   assert.equal(simulation.offset('apart'), undefined, 'a body with no wire to it does not move');
@@ -142,22 +142,31 @@ test('a body the held one is dragged across steps aside, then slips back behind 
   assert.ok(Math.abs(simulation.offset('inTheWay')?.y ?? 0) < 0.01, 'and is back on its anchor once the held body has passed');
 });
 
-test('a body pushed by the held one pushes the next along and that one pushes nothing, and all hang still while it is held', () => {
+test('a body in the way of the held one leaves by a side where it has room, stays where it has none, and pushes nothing on', () => {
+  const held = { keys: ['held'], rect: { x: 0, y: 0, width: 200, height: 36 } };
+  const below = { keys: ['below'], rect: { x: 0, y: 100, width: 200, height: 36 } };
+  const lower = { keys: ['lower'], rect: { x: 0, y: 150, width: 200, height: 36 } };
   const simulation = new Simulation();
-  const bodies: Body[] = [
-    { keys: ['held'], rect: { x: 0, y: 0, width: 200, height: 36 } },
-    { keys: ['below'], rect: { x: 0, y: 100, width: 200, height: 36 } },
-    { keys: ['lower'], rect: { x: 0, y: 150, width: 200, height: 36 } },
-    { keys: ['lowest'], rect: { x: 0, y: 200, width: 200, height: 36 } },
-  ];
-  simulation.setWorld(bodies, [], 0);
+  simulation.setWorld([held, below, lower], [], 0);
+  // The held body covers the top of `below`, whose nearest way out is down, where `lower` stands.
   simulation.drag({ x: 0, y: 90 });
   const frames = settle(simulation);
   assert.ok(frames < 2 / frame, `hanging still within two seconds: ${frames} frames`);
-  const below = 100 + simulation.offset('below')!.y, lower = 150 + simulation.offset('lower')!.y;
-  assert.ok(below >= 90 + 36, `below has moved out from under the held body: ${below}`);
-  assert.ok(lower >= below + 36, `and has pushed lower out of its own way: ${lower}`);
-  assert.equal(simulation.offset('lowest'), undefined, 'the push stops there');
+  assert.ok(100 + simulation.offset('below')!.y + 36 <= 90, `below has left upward, the side with room: ${simulation.offset('below')!.y}`);
+  assert.equal(simulation.offset('lower'), undefined, 'and nothing was pushed on');
+
+  // With a body above it too, and walls left and right, it has nowhere to go and stays under the held one.
+  const boxedIn = new Simulation();
+  boxedIn.setWorld([
+    held, below, lower,
+    { keys: ['upper'], rect: { x: 0, y: 46, width: 200, height: 36 } },
+    { keys: ['left'], rect: { x: -220, y: 100, width: 200, height: 36 } },
+    { keys: ['right'], rect: { x: 220, y: 100, width: 200, height: 36 } },
+  ], [], 0);
+  boxedIn.drag({ x: 0, y: 90 });
+  settle(boxedIn);
+  assert.equal(boxedIn.offset('below'), undefined, 'no room on any side');
+  assert.deepEqual(boxedIn.displaced().filter(key => key !== 'upper'), [], 'and none of its neighbours moved for it');
 });
 
 test('a glide returns every node on its own, all in step, and without overshooting by more than a unit', () => {

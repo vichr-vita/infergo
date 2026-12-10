@@ -659,12 +659,25 @@ export function looseRoute(from: Rect, to: Rect, produce = false): Route {
 /**
  * The wire of a node while it is dragged. It goes around no node but its own
  * two, so nothing else the pointer passes changes its shape: the plain curve
- * when it runs forward, and `wireRoute`'s way around its two nodes when it
- * runs backward, where one curve would lie across both names. `wireRoute`
- * draws it again, around the others, when the node is let go.
+ * when it runs forward. Backward, one curve would lie across both names, so
+ * it turns round out of the source's port, runs back along the lane a
+ * `detour` would take (between the two nodes, or above or below both), and
+ * turns round again into the target's port: two half turns and a straight,
+ * with no corner in it. `wireRoute` draws it again, around the others, when
+ * the node is let go.
  */
 export function heldRoute(from: Rect, to: Rect, produce = false): Route {
-  return to.x - arrow.length < from.x + from.width ? wireRoute(from, to, produce) : looseRoute(from, to, produce);
+  const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
+  if (end.x >= start.x || (produce && stacked(from, to))) return looseRoute(from, to, produce);
+  const lane = detour(start, end, from, to)[2]!.y;
+  // A control point two thirds of the turn's width out makes the turn very nearly half a circle.
+  const out = start.x + Math.abs(lane - start.y) * 2 / 3, into = end.x - Math.abs(lane - end.y) * 2 / 3;
+  const along = (share: number) => ({ x: start.x + (end.x - start.x) * share, y: lane });
+  return curved({ start, segments: [
+    [{ x: out, y: start.y }, { x: out, y: lane }, along(0)],
+    [along(1 / 3), along(2 / 3), along(1)],
+    [{ x: into, y: lane }, { x: into, y: end.y }, end],
+  ] });
 }
 
 /** The SVG path of `wireRoute`. */

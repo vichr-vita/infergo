@@ -138,6 +138,8 @@ const calmTheme = () => currentTheme() === 'light';
 
 /** One-shot impulses, in canvas units per second, and how far a landing node's shock reaches. */
 const impulse = { snap: 340, shock: 380, shockReach: 180 };
+/** A node set down on top of another slides at most this far to a free spot: about a rule with its result, and a gap. */
+const slideMost = 96;
 /** Offsets are drawn to this many screen pixels: see #shown. */
 const drawnStep = 1;
 
@@ -584,9 +586,9 @@ class Canvas {
 
   /**
    * Where node `key` is drawn now: its anchor, plus its offset while the
-   * simulation moves it, in steps of `drawnStep` screen pixels. A pull fades
-   * along the wires but reaches most of the graph, and the steps keep a
-   * frame's work to the nodes that visibly move.
+   * simulation moves it, in steps of `drawnStep` screen pixels, so a node
+   * that creeps the last of the way home takes a new place on few frames and
+   * its text is never drawn between two pixels.
    */
   #shown(key: string): Point | undefined {
     const at = this.#positions.get(key), drift = this.#drift(key);
@@ -2016,11 +2018,11 @@ class Canvas {
   }
 
   /**
-   * A node set down on top of another does not stay there, in either mode:
-   * it and the results it carries take the nearest free spot, whichever way
-   * that lies. The saved layout is the same whatever the mode, and in Space
-   * the nodes that stepped aside have room to spring back. Returns the node
-   * and how far its anchor moved, or undefined when the spot was free.
+   * A node set down on top of another takes the nearest free spot, with the
+   * results it carries, when one lies within `slideMost` of where it was let
+   * go, whichever way that is. The same in both modes, so the mode never
+   * decides what is saved. Returns the node and how far its anchor moved, or
+   * undefined when it stays where it was let go.
    */
   #clearDrop(press: { key: string; carried: readonly { key: string }[] }): { key: string; by: Point } | undefined {
     const keys = new Set([press.key, ...press.carried.map(result => result.key)]);
@@ -2030,6 +2032,8 @@ class Canvas {
     if (!own || !others.some(rect => overlaps(own, rect))) return undefined;
     const free = nearestFree(own, others);
     const by = { x: free.x - own.x, y: free.y - own.y };
+    // A nudge, not a move: with no room nearby the node stays where its author put it, on the other one.
+    if (Math.hypot(by.x, by.y) > slideMost) return undefined;
     for (const key of keys) {
       const at = this.#positions.get(key);
       if (at) this.#positions.set(key, { x: at.x + by.x, y: at.y + by.y });
