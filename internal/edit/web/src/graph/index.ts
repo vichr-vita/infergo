@@ -22,20 +22,9 @@
 // see layout.ts. They are saved through the store whenever the user moves,
 // creates, or organizes, and never just because the page opened.
 //
-// Motion. `#positions` are the anchors: what is saved, navigated, and fitted.
-// While something disturbs the graph, the simulation (physics.ts) holds each
-// node's offset from its anchor, and a node is drawn at anchor plus offset
-// (#shown). A wire is routed between anchors and bent to follow its two nodes
-// (#bend). The frame loop (#tick) runs only while the simulation is awake,
-// and never under prefers-reduced-motion.
-//
-// What a frame draws depends on these fields:
-//   #anchorsMoved  an anchor changed since the last frame (a drag, a glide's start): the frame draws everything
-//                  that hangs on anchors (#drawPositions); otherwise only the nodes adrift and their wires (#drawMotion)
-//   #adrift        the nodes the last frame drew off their anchors, so the next can put them back exactly
-//   #onFrame       what moves the view in step with a glide (Organize keeps a node still on screen); dropped as
-//                  soon as the author moves the view, which #following tells from the glide's own view changes
-//   #fresh         wires and nodes just made, lit for 700 ms; not tied to the loop
+// Motion. `#positions` are the anchors, and a node is drawn at its anchor plus
+// the offset Motion gives it (#shown): motion.ts has the springs, the frame
+// loop, the glide, and the one-shot effects.
 import { deleteNote, edgeKey, factKey, factKind, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
@@ -43,7 +32,6 @@ import { icon } from '../icons';
 import type { Diagnostic, Fact, Layout, Op, Point } from '../protocol';
 import type { Region, Shell } from '../region';
 import { matchesQuery, validTargets, type State, type Store } from '../store';
-import { currentTheme } from '../theme';
 import { applyAndSettle } from '../widgets/actions';
 import { matchCount, orderMatches, stepMatch } from './find';
 import { Forms, type Place, type PlaceholderKind } from './forms';
@@ -55,7 +43,7 @@ import {
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
 import { Parts, round, setAttributes, svg } from './paint';
-import { Simulation, type Body, type Link } from './physics';
+import { Motion, type Held } from './motion';
 import { Starfield } from './starfield';
 import { besideBox, clampBox, clearOf, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
@@ -131,25 +119,12 @@ const formProblemRoom = 32;
 /** Where the last pan and zoom of a ruleset are remembered in localStorage. */
 const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${state.model.files.map(file => file.path).join(',')}`;
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** Whether the mode is Light, where the springs are the calm ones (physics.ts). */
-const calmTheme = () => currentTheme() === 'light';
-
-/** One-shot impulses, in canvas units per second, and how far a landing node's shock reaches. */
-const impulse = { snap: 340, shock: 380, shockReach: 180 };
 /** A node set down on top of another slides at most this far to a free spot: about a rule with its result, and a gap. */
 const slideMost = 96;
 /** Offsets are drawn to this many screen pixels: see #shown. */
 const drawnStep = 1;
 
-/** The first draw in Space: every node starts this share of its distance from the middle further out, at most `spreadMost` units. */
-const arrival = { spread: 0.3, spreadMost: 160 };
-
 const onAnchor: Point = { x: 0, y: 0 };
-
-/** How long a new wire and a new node keep the class their one-shot animation runs on, in milliseconds. */
-const freshFor = 700;
 
 /** Problems the compiler reported, by node and edge. */
 type Findings = {
@@ -349,21 +324,25 @@ class Canvas {
   #pull?: { rule: string; pointerId: number; start: Point; last: Point; point: Point; moved: boolean };
   #tile?: TileDrag;
 
-  #sim = new Simulation();
-  /** The pending frame of the motion loop, the time of the last one, and how many it has drawn. */
-  #frame?: number;
-  #frameTime?: number;
-  #frames = 0;
-  /** The nodes the last frame drew away from their anchors: the next frame draws them again, back on them if need be. */
-  #adrift = new Set<string>();
-  /** True when an anchor moved since the last frame, which then redraws everything that depends on anchors. */
-  #anchorsMoved = false;
-  /** Moves the view after each frame of a glide, in step with it, until the author moves the view (see #applyTransform). */
-  #onFrame?: () => void;
-  /** True while `#onFrame` runs, which tells its own view changes from the author's. */
-  #following = false;
-  /** Wires and nodes that have just appeared, while their one-shot animations run. */
-  #fresh = new Set<string>();
+  #motion = new Motion({
+    graph: () => this.#store.state.graph,
+    anchors: () => this.#positions,
+    rects: () => this.#rects(),
+    held: () => this.#held(),
+    drawPositions: () => this.#drawPositions(),
+    drawDrifted: keys => this.#drawDrifted(keys),
+    drawWires: () => this.#drawWires(this.#store.state),
+    viewGliding: () => this.#view.gliding,
+    freshEnded: key => {
+      this.#nodes.get(key)?.classList.remove('fresh');
+      this.#drawWireStates(this.#store.state);
+    },
+    scene: this.#scene,
+    nodeLayer: this.#nodeLayer,
+    topWires: this.#topSvg,
+    node: key => this.#nodes.get(key),
+    wirePath: key => this.#wires.get(key)?.querySelector('.wire-line')?.getAttribute('d') ?? undefined,
+  });
 
   constructor(root: HTMLElement, store: Store, shell: Shell) {
     this.#root = root;
@@ -396,8 +375,6 @@ class Canvas {
       const idle = !active || active === document.body || root.contains(active) || !!document.getElementById('toast-host')?.contains(active);
       if (key && idle && this.#nodes.get(key) && !this.#forms.isOpen) this.#moveTo(key, true);
     });
-    // Light has the calm springs; a switch in the middle of a motion changes them at once.
-    document.addEventListener('infergo:theme', () => { this.#sim.calm = calmTheme(); });
     document.addEventListener('infergo:find-step', event => this.#syncFind((event as CustomEvent<{ delta: 1 | -1 }>).detail.delta));
     document.addEventListener('infergo:find-close', event => {
       if (!this.#findCurrent || !this.#nodes.get(this.#findCurrent)) return;
@@ -421,8 +398,7 @@ class Canvas {
   }
 
   motion(): { running: boolean; frames: number; offsets: Record<string, Point> } {
-    const offsets = Object.fromEntries(this.#sim.displaced().map(key => [key, this.#sim.offset(key)!]));
-    return { running: this.#frame !== undefined, frames: this.#frames, offsets };
+    return this.#motion.snapshot();
   }
 
   truncated(): string[] {
@@ -472,8 +448,7 @@ class Canvas {
   }
 
   #applyTransform({ x, y, k }: Transform) {
-    // A view change that is not the glide's own is the author's: the view stops following the glide.
-    if (!this.#following) this.#onFrame = undefined;
+    this.#motion.viewMoved();
     this.#scene.style.transform = `translate(${round(x)}px, ${round(y)}px) scale(${round(k * 1000) / 1000})`;
     // The dot grid: a dot every 20 canvas units, every 40 or 80 when that would crowd under 10 px.
     let step = 20 * k;
@@ -597,7 +572,7 @@ class Canvas {
 
   /** How far node `key` is drawn from its anchor: `onAnchor` itself when it is on it. */
   #drift(key: string): Point {
-    const offset = this.#sim.offset(key);
+    const offset = this.#motion.offset(key);
     if (!offset) return onAnchor;
     const step = drawnStep / this.#view.transform.k;
     return { x: Math.round(offset.x / step) * step, y: Math.round(offset.y / step) * step };
@@ -638,7 +613,7 @@ class Canvas {
     this.#graph = state.graph;
     this.#ready = true;
     this.#render();
-    this.#arrive();
+    this.#motion.arrive();
   }
 
   /**
@@ -670,10 +645,10 @@ class Canvas {
     this.#memory = memory;
     this.#graph = graph;
     if (changed && this.#arranged) this.#save();
-    this.#syncWorld();
+    this.#motion.syncWorld();
     // An undo or an edit in the IDE may bring many wires at once; only a wire or two reads as a snap.
-    if (joined.length <= 2) for (const edge of joined) this.#snap(edge);
-    for (const key of landed) this.#land(key);
+    if (joined.length <= 2) for (const edge of joined) this.#motion.snap(edge);
+    for (const key of landed) this.#motion.land(key);
   }
 
   /** Saves every position, so the file always describes what is on screen. A save requested during one runs after it. */
@@ -695,97 +670,20 @@ class Canvas {
 
   // ---- Motion -------------------------------------------------------------
 
-  /** Whether the canvas may move by itself: never under prefers-reduced-motion. */
-  #lively(): boolean { return !reducedMotion(); }
-
   /**
-   * Gives the simulation the bodies and wires of the graph as it is anchored
-   * now: a rule and the results docked under it are one body, every other
-   * fact its own, and the nodes of a move under way are the held body, at
-   * the anchors they were picked up from. Called whenever an anchor, a size,
-   * or the model changes, and when a move starts or ends.
+   * The nodes of a move under way, for Motion's world: the pressed node and
+   * the results it carries, at the anchors they were picked up from, and how
+   * far the pressed node's anchor is from there now.
    */
-  #syncWorld() {
-    const graph = this.#store.state.graph;
-    const rects = this.#rects();
+  #held(): Held | undefined {
     const press = this.#press?.moved ? this.#press : undefined;
-    const sized = (key: string, at: Point) => { const size = this.#sizes.get(key); if (size) rects.set(key, rectAt(at, size)); };
-    if (press) {
-      sized(press.key, press.origin);
-      for (const result of press.carried) sized(result.key, result.origin);
-    }
-    const bodies: Body[] = [];
-    const bodyOf = new Map<string, number>();
-    const add = (keys: string[]) => {
-      const rect = boundsOf(keys.flatMap(key => rects.get(key) ?? []));
-      if (!rect) return;
-      for (const key of keys) bodyOf.set(key, bodies.length);
-      bodies.push({ keys, rect });
-    };
-    if (press) add([press.key, ...press.carried.map(result => result.key)]);
-    for (const id of graph.rules.keys()) {
-      if (!bodyOf.has(ruleKey(id))) add([ruleKey(id), ...dockedResults(graph, id, rects).filter(key => !bodyOf.has(key))]);
-    }
-    for (const key of rects.keys()) if (!bodyOf.has(key)) add([key]);
-    const links = new Map<number, Link>();
-    for (const edge of graph.edges) {
-      const rule = bodyOf.get(ruleKey(edge.rule)), fact = bodyOf.get(factKey(edge.fact));
-      if (rule === undefined || fact === undefined || rule === fact) continue;
-      const [from, to] = edge.kind === 'produce' ? [rule, fact] : [fact, rule];
-      links.set(from * bodies.length + to, { from, to });
-    }
-    this.#sim.calm = calmTheme();
-    this.#sim.setWorld(bodies, [...links.values()], press ? 0 : -1);
-    if (press) this.#sim.drag({ x: (this.#positions.get(press.key)?.x ?? press.origin.x) - press.origin.x, y: (this.#positions.get(press.key)?.y ?? press.origin.y) - press.origin.y });
-  }
-
-  /** Starts the frame loop if the simulation has something to move and the loop is not running. */
-  #wake() {
-    if (this.#frame !== undefined || !this.#sim.awake) return;
-    this.#frameTime = undefined;
-    this.#frame = requestAnimationFrame(now => this.#tick(now));
-  }
-
-  /**
-   * One frame of motion: steps the simulation by the time since the last
-   * frame, then draws what moved. When the simulation falls asleep the loop
-   * ends, and nothing runs again until something disturbs the graph.
-   */
-  #tick(now: number) {
-    const seconds = this.#frameTime === undefined ? 1 / 60 : (now - this.#frameTime) / 1000;
-    this.#frameTime = now;
-    this.#frames++;
-    const gliding = this.#sim.gliding;
-    const awake = this.#sim.advance(seconds);
-    if (this.#anchorsMoved) this.#drawPositions();
-    else this.#drawMotion();
-    // A glide of the view (Fit, a reveal) is the author's too, and following would cut it short.
-    if (this.#view.gliding) this.#onFrame = undefined;
-    this.#following = true;
-    this.#onFrame?.();
-    this.#following = false;
-    if (awake) { this.#frame = requestAnimationFrame(next => this.#tick(next)); return; }
-    this.#frame = undefined;
-    this.#onFrame = undefined;
-    // A glide moved every node on its own; at rest they are bodies again, and the wires take their routes.
-    if (gliding) { this.#syncWorld(); this.#drawWires(this.#store.state); }
-  }
-
-  /** Redraws the nodes the simulation has moved since they were last drawn, and the wires at their ports. */
-  #drawMotion() {
-    const adrift = new Set(this.#sim.displaced());
-    const changed = new Set<string>();
-    for (const key of new Set([...adrift, ...this.#adrift])) {
-      const element = this.#nodes.get(key);
-      if (element && this.#place(element, key)) changed.add(key);
-    }
-    this.#adrift = adrift;
-    if (!changed.size) return;
-    const state = this.#store.state;
-    for (const [key, route] of this.#routes) if (changed.has(route.from) || changed.has(route.to)) this.#bend(key);
-    this.#drawWireStates(state);
-    this.#drawPending(state);
-    this.#drawNote(state);
+    if (!press) return undefined;
+    const picked = new Map<string, Rect>();
+    const sized = (key: string, at: Point) => { const size = this.#sizes.get(key); if (size) picked.set(key, rectAt(at, size)); };
+    sized(press.key, press.origin);
+    for (const result of press.carried) sized(result.key, result.origin);
+    const at = this.#positions.get(press.key) ?? press.origin;
+    return { keys: [press.key, ...press.carried.map(result => result.key)], picked, offset: { x: at.x - press.origin.x, y: at.y - press.origin.y } };
   }
 
   /**
@@ -800,122 +698,7 @@ class Canvas {
     for (const key of this.#positions.keys()) from.set(key, this.#shown(key)!);
     for (const [key, at] of target) if (this.#positions.has(key)) this.#positions.set(key, at);
     this.#view.setBounds(this.#bounds());
-    if (this.#lively()) this.#startGlide(from);
-    else this.#sim.rest();
-    this.#onFrame = this.#sim.awake ? frame : undefined;
-    if (!this.#sim.awake) {
-      // Nothing to glide: the nodes are on their new anchors already.
-      this.#syncWorld();
-      this.#drawPositions();
-      frame?.();
-    }
-    this.#wake();
-  }
-
-  /** Glides every node from where `from` has it to its anchor, all in step. */
-  #startGlide(from: ReadonlyMap<string, Point>) {
-    const offsets = new Map<string, Point>();
-    for (const [key, at] of this.#positions) {
-      const was = from.get(key) ?? at;
-      offsets.set(key, { x: was.x - at.x, y: was.y - at.y });
-    }
-    this.#sim.glide(offsets);
-    this.#drawPositions();
-  }
-
-  /** The first draw in Space: the graph fades in as it gathers from a spread about its middle. Light draws it in place. */
-  #arrive() {
-    if (!this.#lively() || this.#sim.calm || !this.#positions.size) return;
-    this.#scene.classList.add('arriving');
-    setTimeout(() => this.#scene.classList.remove('arriving'), freshFor);
-    const bounds = this.#bounds();
-    const middle = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-    const from = new Map<string, Point>();
-    for (const [key, rect] of this.#rects()) {
-      const dx = (rect.x + rect.width / 2 - middle.x) * arrival.spread, dy = (rect.y + rect.height / 2 - middle.y) * arrival.spread;
-      const scale = Math.min(1, arrival.spreadMost / Math.max(1, Math.hypot(dx, dy)));
-      from.set(key, { x: rect.x + dx * scale, y: rect.y + dy * scale });
-    }
-    this.#startGlide(from);
-    this.#wake();
-  }
-
-  /**
-   * A wire that has just joined two nodes is lit for a moment. In Space it
-   * also tugs them toward each other and carries a spark from its source to
-   * its target.
-   */
-  #snap(edge: Edge) {
-    this.#freshen(edgeKey(edge));
-    const rule = this.#rect(ruleKey(edge.rule)), fact = this.#rect(factKey(edge.fact));
-    if (!rule || !fact || !this.#lively() || this.#sim.calm) return;
-    // The wire is drawn by the render this model change is part of; the spark follows it on the next frame.
-    requestAnimationFrame(() => this.#spark(edgeKey(edge)));
-    const dx = fact.x + fact.width / 2 - rule.x - rule.width / 2, dy = fact.y + fact.height / 2 - rule.y - rule.height / 2;
-    const length = Math.max(1, Math.hypot(dx, dy));
-    const velocity = { x: dx / length * impulse.snap, y: dy / length * impulse.snap };
-    this.#sim.kick(ruleKey(edge.rule), velocity);
-    this.#sim.kick(factKey(edge.fact), { x: -velocity.x, y: -velocity.y });
-    this.#wake();
-  }
-
-  /**
-   * One spark along wire `key`, from its source to its target: a dot that
-   * follows the wire's path once (graph.css) and removes itself. Where the
-   * browser cannot move an element along a path there is no spark.
-   */
-  #spark(key: string) {
-    const d = this.#wires.get(key)?.querySelector('.wire-line')?.getAttribute('d');
-    if (!d || !CSS.supports('offset-path', 'path("M0 0")')) return;
-    const spark = svg('g', { class: 'wire-spark' });
-    spark.append(svg('circle', { class: 'spark-halo', r: 9 }), svg('circle', { r: 3 }));
-    spark.style.setProperty('offset-path', `path("${d}")`);
-    spark.addEventListener('animationend', () => spark.remove());
-    this.#topSvg.append(spark);
-  }
-
-  /**
-   * A node that has just been placed is lit for a moment. In Space it also
-   * pops in, sends one ripple outward, and pushes the nodes around it away
-   * for a moment.
-   */
-  #land(key: string) {
-    this.#freshen(key);
-    const rect = this.#rect(key);
-    if (!rect || !this.#lively() || this.#sim.calm) return;
-    const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    const ripple = h('div', { class: 'graph-ripple', 'aria-hidden': 'true' });
-    const reach = { width: rect.width + 48, height: rect.height + 48 };
-    // `translate`, not `transform`: the ripple's keyframes animate `scale`, which applies after `translate` and before `transform`.
-    ripple.style.cssText = `width:${round(reach.width)}px;height:${round(reach.height)}px;translate:${round(centre.x - reach.width / 2)}px ${round(centre.y - reach.height / 2)}px`;
-    ripple.addEventListener('animationend', () => ripple.remove());
-    this.#nodeLayer.before(ripple);
-    // The pop is added to the node's own transform, which places it and keeps moving it while the pop plays.
-    requestAnimationFrame(() => this.#nodes.get(key)?.animate(
-      [{ transform: 'scale(0.8)' }, { transform: 'scale(1.06)', offset: 0.6 }, { transform: 'scale(1)' }],
-      { duration: 320, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', composite: 'add' },
-    ));
-    // The results docked under a new rule are part of it: they do not push it.
-    const own = new Set([key, ...(key.startsWith('rule:') ? dockedResults(this.#store.state.graph, keyName(key), this.#rects()) : [])]);
-    for (const [other, box] of this.#rects()) {
-      if (own.has(other)) continue;
-      const dx = box.x + box.width / 2 - centre.x, dy = box.y + box.height / 2 - centre.y;
-      const distance = Math.max(1, Math.hypot(dx, dy));
-      if (distance >= impulse.shockReach) continue;
-      const speed = impulse.shock * (1 - distance / impulse.shockReach);
-      this.#sim.kick(other, { x: dx / distance * speed, y: dy / distance * speed });
-    }
-    this.#wake();
-  }
-
-  /** Marks wire or node `key` as fresh (`.fresh`, which graph.css animates once) for a moment. */
-  #freshen(key: string) {
-    this.#fresh.add(key);
-    setTimeout(() => {
-      this.#fresh.delete(key);
-      this.#nodes.get(key)?.classList.remove('fresh');
-      this.#drawWireStates(this.#store.state);
-    }, freshFor);
+    this.#motion.glide(from, frame);
   }
 
   /**
@@ -993,7 +776,7 @@ class Canvas {
     this.#measureAll(state);
     if (state.graph !== this.#graph) this.#settle(state.graph);
     // Sizes follow the findings, and bodies follow sizes. A glide keeps its own bodies until it ends.
-    else if (!this.#sim.gliding) this.#syncWorld();
+    else if (!this.#motion.gliding) this.#motion.syncWorld();
     const focusedInside = this.#nodeLayer.contains(document.activeElement);
     this.#settleCurrent(state);
     this.#drawNodes(state);
@@ -1341,7 +1124,7 @@ class Canvas {
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         findings.pruned.has(rule.id) && 'pruned',
         this.#isMoving(key) && 'moving',
-        this.#fresh.has(key) && 'fresh',
+        this.#motion.isFresh(key) && 'fresh',
         this.#showing.has(key) && 'showing',
         this.#overview?.rules.get(key)?.lines === 2 && 'two-lines',
         this.#overview?.rules.get(key)?.text !== undefined && 'shortened',
@@ -1377,7 +1160,7 @@ class Canvas {
         lit && 'lit',
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         this.#isMoving(key) && 'moving',
-        this.#fresh.has(key) && 'fresh',
+        this.#motion.isFresh(key) && 'fresh',
         this.#named.has(key) && 'named',
         this.#overview?.facts.get(key)?.rest && 'rest',
         this.#overview?.facts.get(key)?.text !== undefined && 'shortened',
@@ -1470,10 +1253,8 @@ class Canvas {
     return moved;
   }
 
-  /** Redraws everything that depends on where nodes are, after an anchor moved. */
+  /** Redraws everything that depends on where nodes are, after an anchor moved. Only Motion calls it (Stage.drawPositions), so it knows what is drawn adrift. */
   #drawPositions() {
-    this.#anchorsMoved = false;
-    this.#adrift = new Set(this.#sim.displaced());
     for (const [key, item] of this.#nodes.entries()) this.#place(item.element, key);
     const state = this.#store.state;
     const press = this.#press?.moved ? this.#press : undefined;
@@ -1489,6 +1270,21 @@ class Canvas {
     this.#drawNote(state);
     this.#drawMinimap(state);
     this.#scheduleSettle();
+  }
+
+  /** A frame of motion (Stage.drawDrifted): places the nodes `keys` where they are drawn now and, if that moved any, bends their wires. */
+  #drawDrifted(keys: ReadonlySet<string>) {
+    const changed = new Set<string>();
+    for (const key of keys) {
+      const element = this.#nodes.get(key);
+      if (element && this.#place(element, key)) changed.add(key);
+    }
+    if (!changed.size) return;
+    const state = this.#store.state;
+    for (const [key, route] of this.#routes) if (changed.has(route.from) || changed.has(route.to)) this.#bend(key);
+    this.#drawWireStates(state);
+    this.#drawPending(state);
+    this.#drawNote(state);
   }
 
   /**
@@ -1522,7 +1318,7 @@ class Canvas {
     if (!only) this.#routes.clear();
     const press = this.#press?.moved ? this.#press : undefined;
     const held = new Set(press ? [press.key, ...press.carried.map(result => result.key)] : []);
-    const gliding = this.#sim.gliding;
+    const gliding = this.#motion.gliding;
     for (const edge of graph.edges) {
       const key = edgeKey(edge);
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
@@ -1602,7 +1398,7 @@ class Canvas {
         cycle.has(key) && 'cycle',
         selectedEdge === key && 'selected',
         this.#openWire === key && 'open',
-        this.#fresh.has(key) && 'fresh',
+        this.#motion.isFresh(key) && 'fresh',
         touches(selectedKey) && 'near',
         touches(lit) && 'lit',
       ].filter(Boolean);
@@ -1958,8 +1754,7 @@ class Canvas {
         for (const result of press.carried) this.#nodes.get(result.key)?.classList.add('moving');
         this.#viewport.classList.add('moving-node');
         // A glide under way ends where it is going: the author takes over.
-        if (this.#sim.gliding) { this.#sim.rest(); this.#onFrame = undefined; this.#drawPositions(); }
-        this.#syncWorld();
+        this.#motion.pickUp();
       }
       event.preventDefault();
       this.#followPress();
@@ -2008,24 +1803,7 @@ class Canvas {
     const pointer = this.#view.toGraph(press.last);
     const at = { x: Math.round(pointer.x - press.grab.x), y: Math.round(pointer.y - press.grab.y) };
     this.#moveNode(press.key, at, press.carried);
-    if (!this.#lively()) { this.#drawPositions(); return; }
-    this.#anchorsMoved = true;
-    this.#sim.drag({ x: at.x - press.origin.x, y: at.y - press.origin.y });
-    this.#wake();
-  }
-
-  /**
-   * Ends the move of the pressed node: where it is now is its anchor, or with
-   * `back` it springs to where it was picked up. Whatever it disturbed
-   * springs back to its own anchor. `slid` is a node whose anchor #clearDrop
-   * has just moved `by`: it slides there from where it was set down.
-   */
-  #letGo(back: boolean, slid?: { key: string; by: Point }) {
-    this.#sim.release(back && this.#lively());
-    this.#syncWorld();
-    if (slid && this.#lively()) this.#sim.displace(slid.key, { x: -slid.by.x, y: -slid.by.y });
-    this.#drawPositions();
-    this.#wake();
+    this.#motion.drag({ x: at.x - press.origin.x, y: at.y - press.origin.y });
   }
 
   /**
@@ -2059,7 +1837,7 @@ class Canvas {
       if (press.moved) {
         this.#endMove(press);
         const slid = this.#clearDrop(press);
-        this.#letGo(false, slid);
+        this.#motion.letGo(false, slid);
         this.#view.setBounds(this.#bounds());
         this.#save();
         // The free spot may lie outside the window: the view follows the node there.
@@ -2139,7 +1917,7 @@ class Canvas {
         this.#positions.set(press.key, press.origin);
         for (const result of press.carried) this.#positions.set(result.key, result.origin);
         this.#endMove(press);
-        this.#letGo(true);
+        this.#motion.letGo(true);
       }
     }
     if (this.#pull) {
@@ -2281,8 +2059,7 @@ class Canvas {
       const dx = direction === 'left' ? -nudge : direction === 'right' ? nudge : 0;
       const dy = direction === 'up' ? -nudge : direction === 'down' ? nudge : 0;
       this.#moveNode(node, { x: at.x + dx, y: at.y + dy }, this.#carriedBy(node));
-      this.#syncWorld();
-      this.#drawPositions();
+      this.#motion.reanchor();
       this.#view.setBounds(this.#bounds());
       this.#revealCurrent();
       this.#save();

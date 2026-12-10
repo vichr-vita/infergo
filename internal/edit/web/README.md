@@ -61,7 +61,7 @@ src/dom.ts           h, reconcile, holdsFocus, setText
 src/icons.ts         icon(name): the Lucide icons the page uses
 src/ui/              tokens.css and controls.css: the design system
 src/shell.css        base styles and the shell's layout
-src/graph/           region: the canvas (physics.ts: its springs; starfield.ts: the Space sky)
+src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky)
 src/inspector/       region: the selected rule, fact, or edge
 src/history/         region: the undo journal, inside the History popover
 src/widgets/         shared parts: tooltip, toast, popover, combobox, inline forms
@@ -200,8 +200,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   a canvas is a compositor layer, and without one full-window paint above it
   Chromium splits the nodes and wires into a dozen layers that change with
   every frame of motion (the comment in `space.css` has the measurement).
-- The canvas has springs (`src/graph/physics.ts`, the "Motion" note at the top
-  of `src/graph/index.ts`). A node's saved position is its anchor. The
+- The canvas has springs (`src/graph/physics.ts`, driven by `Motion` in
+  `src/graph/motion.ts`; see the note at its top). A node's saved position is its anchor. The
   `Simulation` holds one offset and one velocity per body, a body being a fact
   or a rule with the results docked under it, and the canvas draws every node
   at anchor plus offset (`#shown`). Positions that are
@@ -216,7 +216,7 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   `nearestFree`), and the view follows if that is out of sight.
   Organize, Undo, and the first draw set the anchors and glide the offsets to
   zero, all in step. In Space mode a new wire and a placed node give one kick
-  each (`#snap`, `#land`), with a spark along the wire and a ripple under the
+  each (`Motion.snap`, `Motion.land`), with a spark along the wire and a ripple under the
   node; a kicked body swings alone. In Light mode the simulation is `calm`:
   no wire pulls, nothing steps aside, there are no kicks, sparks, or ripples,
   and the first draw is in place. Only a glide moves there, on a stiffer
@@ -231,14 +231,14 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   nodes and with no corner (`heldRoute`), and every wire is routed again
   when it is let go
   (`#drawPositions`). During a glide every wire is one plain curve
-  (`looseRoute`), and takes its route when the glide ends (`#tick`). Routing a
+  (`looseRoute`), and takes its route when the glide ends (`#tick` in `motion.ts`). Routing a
   moving wire around the boxes as drawn makes it flip between a curve and a
   detour as a node sways, so do not route from `#shown` positions.
 - Offsets are drawn in steps of one screen pixel (`#drift`), and a frame
   redraws only the nodes that took a step and the wires at their ports. Do not place
   every displaced node on every frame: that cost 30 ms of style a move.
 - The canvas requests frames only while the simulation is awake (`#wake`,
-  `#tick`). It sleeps when every offset and speed is under the thresholds in
+  `#tick` in `motion.ts`). It sleeps when every offset and speed is under the thresholds in
   `springs` (`physics.ts`), also while a node is held still, and at the
   latest four seconds after it was last disturbed, and with nothing held it
   then sets the offsets to exactly zero. Under `prefers-reduced-motion: reduce` it never wakes: drags
