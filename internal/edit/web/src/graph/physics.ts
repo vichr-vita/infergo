@@ -32,13 +32,13 @@ export const springs = {
   reach: 190,
   /**
    * A wire's share of that pull by how many wires lie between it and where the motion started (the held body, or a
-   * body that was kicked): whole there, less one and two wires on, and none beyond, so a drag moves a neighbourhood
-   * and not the graph, and so does what follows when it is let go.
+   * body that was kicked): whole there, a third one wire on, and none beyond, so a drag moves a neighbourhood and
+   * not the graph, and so does what follows when it is let go.
    */
-  hops: [1, 0.33, 0.1],
+  hops: [1, 0.33],
   /**
-   * Light mode is calmer: a weaker pull, a spring that returns without overshooting, a glide that is over in a third
-   * of a second, no kicks, and nothing steps aside for the held body.
+   * Light mode is calmer: a weaker pull that reaches one wire and no further, a spring that returns without
+   * overshooting, a glide that is over in a third of a second, no kicks, and nothing steps aside for the held body.
    */
   calmCoupling: 40,
   calmDamping: 30,
@@ -54,10 +54,10 @@ export const springs = {
   flowGap: 8,
   /**
    * The spring of a glide (Organize, its Undo, the first draw) and of a body the author has just let go of: close to
-   * critically damped, so neither passes its anchor.
+   * critically damped, so neither passes its anchor, and at rest in under half a second.
    */
-  glideStiffness: 150,
-  glideDamping: 23,
+  glideStiffness: 600,
+  glideDamping: 46,
   /** A body closer than this to its anchor and slower than this is at rest. */
   restOffset: 0.05,
   restSpeed: 2,
@@ -167,7 +167,8 @@ export class Simulation {
   #share() {
     const hops = this.#bodies.map(body => body.keys.some(key => this.#sources.has(key)) ? 0 : Infinity);
     let reached = hops.flatMap((hop, index) => hop ? [] : [index]);
-    for (let hop = 1; reached.length && hop < springs.hops.length; hop++) {
+    const furthest = this.calm ? 1 : springs.hops.length;
+    for (let hop = 1; reached.length && hop < furthest; hop++) {
       const next: number[] = [];
       for (const { from, to } of this.#links) {
         for (const [near, far] of [[from, to], [to, from]] as const) {
@@ -176,7 +177,10 @@ export class Simulation {
       }
       reached = next;
     }
-    this.#shares = this.#links.map(({ from, to }) => springs.hops[Math.min(hops[from]!, hops[to]!)] ?? 0);
+    this.#shares = this.#links.map(({ from, to }) => {
+      const hop = Math.min(hops[from]!, hops[to]!);
+      return hop < furthest ? springs.hops[hop]! : 0;
+    });
   }
 
   /** Counts the body `index` among those the motion started from, unless a body is held: then the motion is its. */

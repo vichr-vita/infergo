@@ -1,7 +1,7 @@
 // Light and Space mode: which one a first visit opens in, the top bar toggle
 // and the choice it keeps, and the sky behind the canvas in Space mode, which
 // draws only when the view changes and never shows through what sits above it.
-const { test, expect, ready, select, emptySpot, drag } = require('./editor-fixture.cjs');
+const { test, expect, ready, select, emptySpot, drag, atRest, centre, fit, ruleNode } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -106,4 +106,30 @@ test('in Space mode nodes, floating controls, and the inspector are opaque over 
   });
   expect(translucent).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+// The sky canvas is a compositor layer, so what paints over it is layered too. The veil (graph/space.css) keeps that
+// to one layer; without it Chromium makes about a dozen that change with every frame of a drag, at twice the cost.
+test('in Space mode a drag keeps everything over the sky in one compositor layer', async ({ page, editor, browserName }) => {
+  test.skip(browserName !== 'chromium', 'the layer tree is read through the Chromium DevTools protocol');
+  await open(page, editor, 'dark');
+  // At Fit the whole graph is over the sky, which is where the layers multiply.
+  await fit(page);
+  await atRest(page);
+  const client = await page.context().newCDPSession(page);
+  let layers = [];
+  client.on('LayerTree.layerTreeDidChange', event => { if (event.layers) layers = event.layers; });
+  await client.send('LayerTree.enable');
+  const from = await centre(ruleNode(page, 'EmploymentEligible'));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  for (let move = 1; move <= 20; move++) {
+    await page.mouse.move(from.x + move * 2, from.y + move * 1.2);
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
+  await atRest(page);
+  // The document's own five, the sky, and the veil with all that lies over it: 7, against 16 without the veil.
+  expect(layers.length).toBeGreaterThan(0);
+  expect(layers.length).toBeLessThanOrEqual(8);
+  await page.mouse.up();
 });

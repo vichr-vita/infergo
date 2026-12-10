@@ -34,9 +34,9 @@ test('a dragged body leads its wired neighbours a little way, each hop less, and
   simulation.drag({ x: 0, y: 300 });
   settle(simulation);
   assert.equal(simulation.awake, false, 'asleep while held still');
-  const [first, second, third] = ['n1', 'n2', 'n3'].map(key => simulation.offset(key)!.y);
+  const [first, second] = ['n1', 'n2'].map(key => simulation.offset(key)!.y);
   assert.ok(first! > 20 && first! < springs.reach / 2, `the neighbour follows part of the way: ${first}`);
-  assert.ok(second! > 1 && second! < first! / 2 && third! < second!, `each hop follows less: ${first}, ${second}, ${third}`);
+  assert.ok(second! > 1 && second! < first! / 2, `the next hop follows less: ${first}, ${second}`);
   assert.equal(simulation.offset('n0'), undefined, 'the held body is on its anchor, which the pointer moves');
   assert.equal(simulation.offset('apart'), undefined, 'a body with no wire to it does not move');
   // The next move of the pointer wakes it.
@@ -170,21 +170,27 @@ test('a glide returns every node on its own, all in step, and without overshooti
     if (near && far) assert.ok(Math.abs(near.x - 2 * far.x) < 1e-6);
   });
   assert.ok(furthest < 1, `overshoot: ${furthest}`);
-  assert.ok(frames < 1.2 / frame, `a glide of 300 units ends within 1.2 seconds: ${frames} frames`);
+  assert.ok(frames < 0.6 / frame, `a glide of 300 units ends within 0.6 seconds: ${frames} frames`);
   assert.equal(simulation.gliding, false);
   assert.deepEqual(simulation.displaced(), []);
 });
 
-test('a pull reaches three wires from the held body and no further', () => {
-  const simulation = new Simulation();
-  const { bodies, links } = chain(6);
-  simulation.setWorld(bodies, links, 0);
-  simulation.drag({ x: 0, y: 400 });
-  settle(simulation);
-  const followed = ['n1', 'n2', 'n3'].map(key => simulation.offset(key)?.y ?? 0);
-  assert.ok(followed[0]! > followed[1]! && followed[1]! > followed[2]! && followed[2]! > 0, `each follows less: ${followed}`);
-  assert.equal(simulation.offset('n4'), undefined);
-  assert.equal(simulation.offset('n5'), undefined);
+test('a pull reaches two wires from the held body and no further, and one wire in Light', () => {
+  const follow = (calm: boolean) => {
+    const simulation = new Simulation();
+    simulation.calm = calm;
+    const { bodies, links } = chain(5);
+    simulation.setWorld(bodies, links, 0);
+    simulation.drag({ x: 0, y: 400 });
+    settle(simulation);
+    return ['n1', 'n2', 'n3', 'n4'].map(key => simulation.offset(key)?.y ?? 0);
+  };
+  const lively = follow(false);
+  assert.ok(lively[0]! > lively[1]! && lively[1]! > 0, `each follows less: ${lively}`);
+  assert.deepEqual(lively.slice(2), [0, 0]);
+  const calm = follow(true);
+  assert.ok(calm[0]! > 0, `the neighbour leans: ${calm}`);
+  assert.deepEqual(calm.slice(1), [0, 0, 0]);
 });
 
 test('a wire never pulls a body into another: it stops a margin short and hangs still', () => {
@@ -323,7 +329,7 @@ test('a body the author let go of stays where it was put while its neighbours se
     last = y;
   });
   assert.ok(beyond < 1, `it stops on the spot: ${beyond}`);
-  assert.ok(fastest < 8, `it is never thrown there: ${fastest} in one frame`);
+  assert.ok(fastest < 20, `it is never thrown there: ${fastest} of 80 in one frame`);
   assert.equal(simulation.offset('n1'), undefined);
 });
 
