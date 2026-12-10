@@ -20,6 +20,12 @@ test('at the detail floor a node keeps its detail size, and text stops shrinking
   assert.equal(factSize({ width: 120, height: 26 }, 80, 0.5).height, 28);
 });
 
+test('a named pill makes room for its role mark only while icons show', () => {
+  const plain = factSize({ width: 0, height: 26 }, 80, 0.8).width;
+  assert.equal(factSize({ width: 0, height: 26 }, 80, 0.8, true).width - plain, 18 + Math.max(6, 6 / 0.8) - Math.max(12, 6 / 0.8));
+  assert.equal(factSize({ width: 0, height: 26 }, 80, 0.6, true).width, factSize({ width: 0, height: 26 }, 80, 0.6).width);
+});
+
 test('the icon tile and the kind icons drop out once they would be under 10 px, the Edit button and the count below 0.8', () => {
   assert.deepEqual(partsAt(0.85), { tile: true, icon: true, controls: true });
   assert.deepEqual(partsAt(0.8), { tile: true, icon: true, controls: true });

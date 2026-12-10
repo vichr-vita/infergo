@@ -60,12 +60,16 @@ export function ruleSize(size: Size, text: number, lines: 1 | 2, k: number, tile
   return { width: Math.max(size.width, width), height: Math.max(size.height, height) };
 }
 
-/** A named fact pill's size at zoom `k`: at least its detail `size`, grown to hold its name (`text`, at 12 px in canvas units). */
-export function factSize(size: Size, text: number, k: number, icon = partsAt(k).icon): Size {
+/**
+ * A named fact pill's size at zoom `k`: at least its detail `size`, grown to
+ * hold its name (`text`, at 12 px in canvas units) and, while icons show, the
+ * role mark of a fact with one (`role`).
+ */
+export function factSize(size: Size, text: number, k: number, role = false, icon = partsAt(k).icon): Size {
   const { pad, pill } = overviewSizes;
   const border = 1 / k;
-  const lead = Math.max(8, pad / k) + (icon ? 20 : 0);
-  const trail = Math.max(12, pad / k);
+  const lead = Math.max(5, pad / k) + (icon ? 20 : 0);
+  const trail = icon && role ? 18 + Math.max(6, pad / k) : Math.max(12, pad / k);
   const width = 2 * border + lead + text * factTextScale(k) + trail + metrics.slack;
   return { width: Math.max(size.width, width), height: Math.max(size.height, pill / k) };
 }
@@ -122,9 +126,9 @@ export type OverviewRule = Wiring & { key: string; rect: Rect; text: { one: numb
  * inputs, requested outputs, facts away from their producer, docked results);
  * `side` is the side it grows to by preference. `chars` is the name's length:
  * names are set in a monospace font, so each character is `text / chars`
- * wide, the ellipsis too.
+ * wide, the ellipsis too. `role` marks a pill that ends in a role mark.
  */
-export type OverviewFact = Wiring & { key: string; rect: Rect; text: number; chars?: number; priority: number; side: Side; dock?: Dock };
+export type OverviewFact = Wiring & { key: string; rect: Rect; text: number; chars?: number; priority: number; side: Side; dock?: Dock; role?: boolean };
 
 export type Overview = { k: number; rules: Map<string, RuleLook>; facts: Map<string, FactLook>; boxes: Map<string, Rect> };
 
@@ -209,7 +213,7 @@ export function declutter(rules: readonly OverviewRule[], facts: readonly Overvi
     if (fact.priority > 1 || fact.dock) continue;
     const chars = fact.chars ?? 0;
     const text = chars > overviewSizes.chars + 1 ? (overviewSizes.chars + 1) * fact.text / chars : fact.text;
-    reserved.set(fact.key, factBox(fact.rect, factSize(fact.rect, text, k), fact.side));
+    reserved.set(fact.key, factBox(fact.rect, factSize(fact.rect, text, k, fact.role), fact.side));
   }
   for (const [key, box] of reserved) boxes.set(key, box);
 
@@ -333,7 +337,7 @@ export function declutter(rules: readonly OverviewRule[], facts: readonly Overvi
     const char = fact.text / chars;
     for (let shown = chars - 2; shown >= fewest; shown--) {
       const text = (shown + 1) * char;
-      const size = factSize(fact.rect, text, k);
+      const size = factSize(fact.rect, text, k, fact.role);
       for (const side of sides) {
         const box = factBox(fact.rect, size, side, push, fact.dock);
         if (!cover(box, skip) && !crowds(box, fact)) return { side, box, text };
@@ -344,7 +348,7 @@ export function declutter(rules: readonly OverviewRule[], facts: readonly Overvi
   const order = [...facts].sort((a, b) => a.priority - b.priority || a.rect.x - b.rect.x || a.rect.y - b.rect.y);
   for (const fact of order) {
     const push = pushes.get(fact.key) ?? 0;
-    const size = factSize(fact.rect, fact.text, k);
+    const size = factSize(fact.rect, fact.text, k, fact.role);
     const skip = new Set([fact.key]);
     // A docked result grows only to the right: its in port is where the elbow off its rule's trunk arrives.
     const sides: Side[] = fact.dock ? ['right'] : fact.side === 'left' ? ['left', 'right'] : ['right', 'left'];

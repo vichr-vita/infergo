@@ -91,15 +91,6 @@ export function section(label: string, action?: HTMLButtonElement): Section {
   return { element: h('section', { class: 'inspector-section' }, heading, body), heading, count, body };
 }
 
-/** The icon of a fact's kind: requested output, input, a fact nothing produces, or derived. */
-export function factGlyph(info: FactInfo | undefined): IconName {
-  if (!info) return 'circle-alert';
-  if (info.requested) return 'flag';
-  if (info.input) return 'log-in';
-  if (!info.producers.length) return 'circle-alert';
-  return 'circle-dot';
-}
-
 export function factKindLabel(info: FactInfo | undefined): string {
   if (!info) return 'Unknown fact';
   const kind = info.input ? 'Input' : info.producers.length ? 'Derived' : 'No producer';

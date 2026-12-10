@@ -8,9 +8,11 @@
 // where each form sits on screen (kept inside the visible canvas).
 import { addRuleOp, factKey, ruleKey, suggestedResult, type Graph } from '../derive';
 import { h } from '../dom';
+import { typeGlyph } from '../glyphs';
 import { icon } from '../icons';
 import type { Fact, Op, Point } from '../protocol';
 import type { Store } from '../store';
+import { spelledKind } from '../typekind';
 import { applyAndSettle, failureText } from '../widgets/actions';
 import { inlineConfirm, submitOnEnter, uniqueId } from '../widgets/inline';
 import { factNameProblem, modelTypes, ruleNameProblem, typeProblem } from '../widgets/names';
@@ -140,12 +142,21 @@ export class Forms {
         id: `${id}-type`, class: 'placeholder-field placeholder-type mono', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
         list: list.id, value: 'bool', 'aria-label': 'Type', 'aria-describedby': `${id}-problem`, enterkeyhint: 'done',
       });
-      form.append(h('span', { class: 'node-icon', 'aria-hidden': 'true' }, icon(kind === 'input' ? 'log-in' : 'circle-dot', 14)), name, type, list);
+      // The lead icon follows the type as it is typed, as the pill will show it.
+      const lead = h('span', { class: 'node-icon', 'aria-hidden': 'true' });
+      const typeField = type;
+      const showKind = () => lead.replaceChildren(icon(typeGlyph(spelledKind(typeField.value, store.state.model.namedTypes)), 14));
+      showKind();
+      type.addEventListener('input', showKind);
+      form.append(lead, name, type, list);
       submitOnEnter(type, form);
       // A dangling read that gets a producer keeps its type.
       name.addEventListener('input', () => {
         const known = store.state.graph.facts.get(name.value.trim());
-        if (known && kind === 'result' && type) type.value = known.type;
+        if (known && kind === 'result' && type) {
+          type.value = known.type;
+          showKind();
+        }
       });
     }
     submitOnEnter(name, form);

@@ -198,16 +198,34 @@ func (r Rule) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(r))
 }
 
+// Values of Model.NamedTypes and Check.TypeKinds: what kind of Go value a
+// fact holds. A pointer has the kind of what it points to.
+const (
+	TypeStruct    = "struct"
+	TypeString    = "string"
+	TypeNumber    = "number"
+	TypeBool      = "bool"
+	TypeTime      = "time" // time.Time and time.Duration
+	TypeSlice     = "slice"
+	TypeMap       = "map"
+	TypeFunc      = "func"
+	TypeInterface = "interface"
+)
+
 // Model is the whole ruleset as the page draws it. The server sends it whole
 // on every change, so the page never patches state. Revision is bumped on
 // every accepted change, from any source. Rules are in source order.
+// NamedTypes holds the kind of each type the package declares whose kind the
+// syntax alone shows, by type name, such as "Role": "string", so the page can
+// tell a fact's kind before a check has run.
 type Model struct {
-	Revision int          `json:"revision"`
-	Package  string       `json:"package"`
-	Files    []SourceFile `json:"files"`
-	Inputs   Contract     `json:"inputs"`
-	Outputs  Contract     `json:"outputs"`
-	Rules    []Rule       `json:"rules"`
+	Revision   int               `json:"revision"`
+	Package    string            `json:"package"`
+	Files      []SourceFile      `json:"files"`
+	Inputs     Contract          `json:"inputs"`
+	Outputs    Contract          `json:"outputs"`
+	Rules      []Rule            `json:"rules"`
+	NamedTypes map[string]string `json:"namedTypes,omitempty"`
 }
 
 // MarshalJSON encodes nil Files and Rules as empty arrays.
@@ -333,13 +351,16 @@ func (d Diagnostic) MarshalJSON() ([]byte, error) {
 // Check is the compiler's verdict on one revision. Pruned lists the rules that
 // no requested output needs. Evaluator says whether the generated evaluator on
 // disk matched the ruleset (current), was rewritten (updated), or was left
-// alone because the check failed (kept).
+// alone because the check failed (kept). TypeKinds holds the kind of each
+// fact's Go type as the compiler resolved it, by fact name. It is absent when
+// the package did not type-check far enough to read the facts.
 type Check struct {
-	Revision    int          `json:"revision"`
-	OK          bool         `json:"ok"`
-	Diagnostics []Diagnostic `json:"diagnostics"`
-	Pruned      []string     `json:"pruned"`
-	Evaluator   string       `json:"evaluator"`
+	Revision    int               `json:"revision"`
+	OK          bool              `json:"ok"`
+	Diagnostics []Diagnostic      `json:"diagnostics"`
+	Pruned      []string          `json:"pruned"`
+	Evaluator   string            `json:"evaluator"`
+	TypeKinds   map[string]string `json:"typeKinds,omitempty"`
 }
 
 // MarshalJSON encodes nil Diagnostics and Pruned as empty arrays.

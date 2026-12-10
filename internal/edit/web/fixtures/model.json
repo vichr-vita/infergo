@@ -790,5 +790,11 @@
       "returnsError": false,
       "stub": false
     }
-  ]
+  ],
+  "namedTypes": {
+    "Department": "string",
+    "Inputs": "struct",
+    "Outputs": "struct",
+    "Role": "string"
+  }
 }

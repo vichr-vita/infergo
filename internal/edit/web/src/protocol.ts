@@ -74,7 +74,14 @@ export type Rule = {
   unsupported?: string; // why structural edits are off for this rule
 };
 
-/** The whole ruleset, sent whole on every change so the page never patches state. */
+/** What kind of Go value a fact holds. A pointer has the kind of what it points to; `time` is time.Time and time.Duration. */
+export type TypeKind = 'struct' | 'string' | 'number' | 'bool' | 'time' | 'slice' | 'map' | 'func' | 'interface';
+
+/**
+ * The whole ruleset, sent whole on every change so the page never patches
+ * state. `namedTypes` holds the kind of each type the package declares whose
+ * kind the syntax shows, by type name, such as `Role: 'string'`.
+ */
 export type Model = {
   revision: number; // bumped on every accepted change, from any source
   package: string;
@@ -82,6 +89,7 @@ export type Model = {
   inputs: Contract;
   outputs: Contract;
   rules: Rule[]; // in source order
+  namedTypes?: Record<string, TypeKind>;
 };
 
 /**
@@ -135,13 +143,19 @@ export type Receipt = {
 /** The undo journal. Entries before `cursor` can be undone, entries from `cursor` on can be redone. */
 export type History = { entries: Receipt[]; cursor: number };
 
-/** The compiler's verdict on one revision. `pruned` lists rules no requested output needs. */
+/**
+ * The compiler's verdict on one revision. `pruned` lists rules no requested
+ * output needs. `typeKinds` is the kind of each fact's Go type as the compiler
+ * resolved it, by fact name; absent when the package did not type-check far
+ * enough to read the facts.
+ */
 export type Check = {
   revision: number;
   ok: boolean;
   diagnostics: Diagnostic[];
   pruned: string[]; // rules no output needs
   evaluator: 'current' | 'updated' | 'kept';
+  typeKinds?: Record<string, TypeKind>;
 };
 
 /** One repair offered on a diagnostic: the link label and the ordinary operation that applies it. */

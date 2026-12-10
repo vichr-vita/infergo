@@ -1,15 +1,17 @@
-// The inspector's fact view: the kind icon and name, the type, the Requested
+// The inspector's fact view: the role icon and name, the type, the Requested
 // output switch, the rules that produce and read the fact, its problems, and
 // Edit, Rename, and (for an input) Delete in the action row at the top.
 import { deleteNote, factKey, hubDegree, isFoldableHub, type FactInfo } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
+import { roleGlyph } from '../glyphs';
 import type { Shell } from '../region';
 import { diagnosticsFor, type State, type Store } from '../store';
+import { factTypeKind, typeText } from '../typekind';
 import { applyAndSettle, failureText } from '../widgets/actions';
 import { inlineConfirm, inlineName, uniqueId } from '../widgets/inline';
 import { factNameProblem } from '../widgets/names';
 import {
-  actionBar, factGlyph, factKindLabel, header, renderChips, renderProblems, ruleChips, section, selectRule, setGlyph, type ChipItem,
+  actionBar, factKindLabel, header, renderChips, renderProblems, ruleChips, section, selectRule, setGlyph, type ChipItem,
 } from './parts';
 
 export type FactView = {
@@ -125,7 +127,7 @@ export function factView(store: Store, shell: Shell): FactView {
     head.setIsolated(state.isolated);
     const key = factKey(info.name);
     head.setFoldHub(isFoldableHub(state.graph, key) ? { key, degree: hubDegree(state.graph, key), folded: state.foldedHubs.has(key) } : undefined);
-    const glyph = factGlyph(info);
+    const glyph = roleGlyph(info);
     setGlyph(head.glyph, glyph);
     head.glyph.dataset.tone = glyph === 'flag' ? 'primary' : glyph === 'circle-alert' ? 'error' : '';
     const kind = factKindLabel(info);
@@ -133,6 +135,8 @@ export function factView(store: Store, shell: Shell): FactView {
     head.glyph.dataset.tip = kind;
     setText(head.title, info.name);
     setText(type, info.type);
+    // The tooltip adds the kind where the spelling does not say it, as for a named type.
+    type.dataset.tip = typeText(info.type, factTypeKind(info, state.model, state.check));
 
     const contract = state.model.outputs;
     requestedRow.hidden = !info.producers.length && !info.requested;
