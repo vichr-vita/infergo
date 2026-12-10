@@ -139,9 +139,9 @@ whole graph left to right, keeps the zoom, and offers Undo. The page remembers
 your last pan and zoom for each ruleset.
 
 The graph has some give. While you drag a node, the nodes wired to it lean
-after it, and a node in its way steps aside. When you let go, only the node
-you dragged stays where you put it, and the others spring back to their own
-places. A new wire pulls its two ends together for a moment and sends a spark
+after it, and in Space mode a node in its way steps aside. When you let go,
+only the node you dragged stays where you put it, and the others spring back
+to their own places. Light mode keeps the lean small and has no bounce. A new wire pulls its two ends together for a moment and sends a spark
 along itself, a new node lands with a small ripple, and Organize glides the
 graph into its new layout. None of this changes a saved position, and nothing
 moves once the graph has settled. If your system asks for reduced motion, the

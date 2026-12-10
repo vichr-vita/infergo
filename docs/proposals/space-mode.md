@@ -54,8 +54,8 @@ offset and a velocity. Each step applies:
 | Force | What it does | Zero at rest because |
 | --- | --- | --- |
 | Anchor spring | Pulls a body's offset to zero, underdamped so it overshoots once. | The offset is zero. |
-| Wire coupling | For each wire, pulls the two bodies' offsets toward each other. The pull saturates, so a long drag leads its neighbours by a few dozen units and no further. While a body is held, a wire's share of the pull falls with its distance from that body in wires, 1, 0.4, 0.12, and is nothing beyond, so a drag moves a neighbourhood and not the graph. | Both offsets are zero. |
-| Make room | Only while a body is held: a body whose box, with a small margin, overlaps the held one leaves by the side nearest its own anchor, and pushes the next body the same way. It is a position correction, not a spring, so contacts do not jitter. | Nothing is held. Bodies whose anchors overlap are left alone. |
+| Wire coupling | For each wire, pulls the two bodies' offsets toward each other. The pull saturates, so a long drag leads its neighbours by a few dozen units and no further. A wire's share of the pull falls with its distance in wires from where the motion started (the held body, or a body that was kicked), 1, 0.33, 0.1, and is nothing beyond, so a drag moves a neighbourhood and not the graph. The shares last until the graph is at rest again, so letting go does not wake the rest of it. | Both offsets are zero. |
+| Make room | Only while a body is held: a body whose box, with a small margin, overlaps the held one leaves by the side whose way out ends nearest its own anchor, and pushes the next body the same way. Nodes are wide and low, so that is above or below, whichever side the held one came from. It is a position correction, not a spring, so contacts do not jitter. Space mode only. | Nothing is held. Bodies whose anchors overlap are left alone. |
 | Keep apart | A wire never pulls one free body into another. Of two whose boxes come within the margin, and whose anchors do not, the one further from its anchor backs up along its own offset until they are clear. Backing up only shortens an offset, so it pushes nothing on and contacts do not jitter. | No offset to shorten. |
 | Flow order | A hard limit, not a force: a wire that runs left to right at rest never has its target's left edge pass its source's right edge while both wobble. A push that would break it moves both. | It holds at rest by definition. |
 
@@ -69,11 +69,19 @@ motion is the same at 60 and 144 Hz and a stalled tab cannot explode it.
 The first version pushed any two overlapping bodies apart with a force. A node
 dragged across the graph then bulldozed everything ahead of it, and contacts
 between two free bodies kept the simulation awake. Making room only for the
-held body, by the nearest side to each body's own anchor, fixed both.
+held body, by the nearest side to each body's own anchor, fixed both. The
+second version measured "nearest" from where the body was at that moment, so
+a node the held one reached from the side kept leaving by that side and was
+shoved its whole width along the row: with RetentionAward held on
+GoodPerformance, a reviewer measured GoodPerformance 159 units to the left
+and its input pushed half off the screen. The way out is now measured from
+the anchor, and the same hold moves GoodPerformance 82 units down and 45 to
+the left, the 45 being the pull of the wire between the two.
 
 **One-shot impulses.** A wire that appears between two nodes kicks them toward
 each other. A node that appears pushes its neighbours outward and pops in. On
-the first draw the graph settles in from a slight spread.
+the first draw in Space mode the graph settles in from a spread about its
+middle.
 
 **Glide.** Organize and its Undo set every anchor, then give each node the
 offset that leaves it where it was drawn. In this mode nodes do not collide or
@@ -88,16 +96,33 @@ and slides there. That is the one case where the saved position is not the
 exact drop point. The alternative was worse: the nodes that had stepped aside
 for it sprang back to their own anchors, underneath it.
 
-**Light mode.** The same model with calmer constants: less than half the
-pull, a critically damped spring, and half of every kick. It responds to the
-hand and does not bounce.
+**Light mode.** The same model, calmer: about a quarter of the pull, a
+critically damped spring, half of every kick, nothing steps aside for the
+held node, and the first draw is in place. The neighbours of a dragged node
+lean after it by at most 35 units and return without a bounce. Everything
+else is as it was before the springs: the dragged node passes over the
+others. Organize still glides, because the glide shows where each node went.
 
 ## Wires
 
-Wires are routed between the boxes as drawn, anchors plus offsets, on every
-frame a body moves, by the same code that routes them at rest. They stay
-whole and on their ports throughout. The existing Playwright check of that
-runs mid-drag, while neighbours are in motion.
+A wire is routed between its two nodes' anchors, by the code that routed it
+before, and then bent to where the nodes are drawn: its first stretch moves
+with its source, its last with its target, and the points between by their
+share of the way from one to the other (`bentPath`). So a wire's shape holds
+while the springs move its ends, it is exactly its route when they are at
+rest, and a frame of motion routes nothing. The first two versions routed
+every moving wire anew on every frame, around the boxes as drawn. A route
+around obstacles is a decision, and a node swaying by a few units kept
+tipping it: wires flipped between a curve and a detour from frame to frame.
+Only a move of an anchor routes a wire anew now. While a node is dragged its
+own wires are plain curves from port to port, looping back when it is left
+of what it reads (`heldRoute`): the pointer decides where they go, so they go
+around nothing, and a wire that would be a square detour at rest does not
+snap into one as the node crosses its source. Every other wire keeps the
+route it had when the drag began. When the node is let go, every wire is
+routed again around the nodes where they now are.
+Wires stay whole and on their ports throughout. The existing Playwright check
+of that runs mid-drag, while neighbours are in motion.
 
 ## Performance budget
 
@@ -130,56 +155,64 @@ new node, and the glide of Organize are all the same few springs. The spark
 along a new wire and the ripple under a placed node are one-shot CSS
 animations on elements that remove themselves. The canvas
 stays readable: text never moves relative to its node, nothing blurs, and
-every effect ends within about a second. Light mode has the same physics with
-calmer constants, because it is how the canvas responds to a hand, and none
-of the sky. In Space mode each node carries a star at its out port and the
+every effect ends within about a second. Light mode keeps a lean and a
+return of the neighbours, because that is how the canvas responds to a hand,
+and none of the stepping aside, the arrival, or the sky. In Space mode each node carries a star at its out port and the
 outlines glow at the far zoom, so the graph reads as the constellation.
 
 ## Measurements
 
 Measured on 2026-12-10 in headless Chromium at 1440 by 900 on a scratch copy
 of the bonus ruleset, zoomed to Fit: one rule dragged through 120 pointer
-moves, one move per frame, out along a slant and back, then 120 wheel pans.
-The figures are Chromium's `Performance.getMetrics` (script, style
-recalculation, layout, and all task time) per pointer move or pan, and the
-page's own frame intervals. Each is the median of five runs. "Before" is
-`main` at `b663a03`. The script that measures is kept with the evidence, as
-`perf.cjs`.
+moves, out along a slant and back, then 120 wheel pans. The figures are
+Chromium's `Performance.getMetrics` (script, style recalculation, layout, and
+all task time) per pointer move or pan, and the page's own frame intervals.
+Each is the median of five runs. "Before" is `main` at `b663a03`. The script
+that measures is kept with the evidence, as `perf.cjs`.
+
+The script waits for the page's next frame after every move, so one move
+spans two or three frames, and the row "Frames per move" says how many. That
+is why task time per move can exceed a frame interval: it is the work of
+more than one frame.
 
 | Per pointer move | Before, Light | After, Light | Before, Space | After, Space |
 | --- | --- | --- | --- | --- |
-| Script | 12.3 ms | 14.9 ms | 12.4 ms | 11.2 ms |
-| Style | 1.9 ms | 4.4 ms | 2.0 ms | 4.6 ms |
+| Script | 12.6 ms | 4.7 ms | 12.5 ms | 4.4 ms |
+| Style | 2.0 ms | 3.0 ms | 2.0 ms | 5.5 ms |
 | Layout | 0.1 ms | 0.2 ms | 0.1 ms | 0.2 ms |
-| All tasks | 18.1 ms | 24.8 ms | 18.4 ms | 26.0 ms |
+| All tasks | 18.5 ms | 12.2 ms | 18.4 ms | 21.0 ms |
+| Frames per move | 2.9 | 2.0 | 2.9 | 2.0 |
 | Frame interval, median | 16.7 ms | 16.7 ms | 16.7 ms | 16.7 ms |
-| Frame interval, 95th percentile | 16.7 ms | 16.7 ms | 16.8 ms | 16.8 ms |
+| Frame interval, 95th percentile | 16.8 ms | 16.7 ms | 16.8 ms | 16.7 ms |
 
 | Elsewhere | Before | After |
 | --- | --- | --- |
-| Settling after release, all tasks | 76 to 79 ms | 127 ms Light, 175 ms Space |
+| Settling after release, all tasks | 77 to 79 ms | 122 ms Light, 152 ms Space |
 | One pan step in Space mode, script | 0.4 ms | 1.5 ms |
 | One pan step in Space mode, all tasks | 11.3 ms | 16.9 ms |
-| One pan step in Light mode, all tasks | 11.5 ms | 11.1 ms |
+| One pan step in Light mode, all tasks | 11.7 ms | 12.2 ms |
 | Two idle seconds, script | 0 ms | 0 ms |
-| Two idle seconds, all tasks | 0.3 ms | 0.3 ms |
+| Two idle seconds, all tasks | 0.3 ms | 0.4 ms |
 
 The budget was script plus layout per move at or under the figure before.
-Space mode meets it. Light mode is 2.7 ms over it, in every run; a profile
-puts the difference in routing wires, and it was not traced further. Style
-costs about 2.5 ms more per move in both modes, because several nodes now
-move in a frame where one did. The drag holds 60 frames per second in both.
-The settle costs more because it is about a second of drawn frames where
-there was one redraw. A pan in Space mode redraws the sky, about 1 ms of
-script. Idle is unchanged: nothing runs.
+Both modes meet it, at about a third of the script time. Before the springs,
+every pointer move routed all 71 wires around all 66 nodes. Now a move routes
+only the dragged node's own wires, as plain curves, and bends the rest. Style
+costs 1 ms more per move in Light mode and 3.5 ms more in Space mode, because
+several nodes move in a frame where one did. All task time per move is down a
+third in Light mode and up 2.6 ms in Space mode. The drag holds 60 frames per
+second in both. The settle costs more because it is about a second of drawn
+frames where there was one redraw. A pan in Space mode redraws the sky, about
+1 ms of script. Idle is unchanged: nothing runs.
 
 The first build did not meet the budget at all: script was 32 ms and style
 31 ms per move, and the 95th percentile frame was 33 ms. A pull faded along
 the wires but reached most of the graph, so every frame gave most nodes a new
 transform a fraction of a pixel from the last, and a layout read in the same
 frame recalculated their styles. Offsets are now drawn in steps of half a
-screen pixel, a frame reroutes only the wires of nodes that took a step, and
-a pull stops three wires from the held node.
+screen pixel, and a pull stops three wires from where the motion started. The
+second build met the budget in Space mode and missed it by 2.7 ms in Light
+mode, with every moving wire routed anew on every frame.
 
 ## Review rounds
 
@@ -190,6 +223,7 @@ evidence of each round is kept outside the repository.
 | Round | Overall | Fun | DAG shape | Readability | Space visuals | Light calm | Performance | Code |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 6.5 | 7 | 7 | 5 | 6 | 5 | 8 | 8 |
+| 2 | 7 | 6.5 | 8 | 5.5 | 7.5 | 6 | 8.5 | 7.5 |
 
 Round 1 found that wires pulled free nodes onto each other during a drag,
 that the nodes which stepped aside sprang back under the node just dropped,
@@ -199,3 +233,17 @@ Space mode did, and that nothing made the nodes read as stars. Each became a
 change: keep apart, the slide to a free spot, the glide in step, the share
 of the pull by distance in wires, the calm constants, and the star at each
 out port with the glow at the far zoom.
+
+Round 2 found that wires flipped between a curve and a square detour from
+frame to frame while nodes moved, that a node the held one reached from the
+side was shoved 160 units along its row, that Light mode was only a quarter
+calmer than Space mode because stepping aside ignored the calm constants,
+that letting go woke all 66 nodes because every wire then pulled at full
+strength, and that the first draw's arrival was too slight to see. Each
+became a change: a wire keeps its route and bends with its ends, and a
+dragged node's own wires are plain curves until it is let go; the way out is
+measured from the anchor; Light mode has a quarter of the pull, no stepping
+aside, and no arrival; the shares of the pull last until the graph is at
+rest; and the arrival in Space mode starts twice as far out. The reviewer
+also saw nodes pass over each other's text during Organize's glide. That is
+how a glide in step works and it lasts under a second, so it stays.

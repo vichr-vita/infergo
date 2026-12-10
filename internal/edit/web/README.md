@@ -199,7 +199,7 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   of `src/graph/index.ts`). A node's saved position is its anchor. The
   `Simulation` holds one offset and one velocity per body, a body being a fact
   or a rule with the results docked under it, and the canvas draws every node
-  and wire at anchor plus offset (`#shown`, `#shownRects`). Positions that are
+  at anchor plus offset (`#shown`). Positions that are
   saved, navigated, fitted, or shown in the minimap are always anchors. A
   dragged node is pinned to the pointer; bodies up to three wires away follow
   it part of the way, bodies in its way step aside, no wire pulls one body
@@ -208,8 +208,16 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   Organize, Undo, and the first draw set the anchors and glide the offsets to
   zero, all in step. A new wire and a placed node give one kick each (`#snap`,
   `#land`), with a spark along the wire and a ripple under the node. In Light
-  mode the simulation is `calm`: a weaker pull, no overshoot, half the kick.
-- Offsets are drawn in steps of half a screen pixel (`#shown`), and a frame
+  mode the simulation is `calm`: a weaker pull, no overshoot, half the kick,
+  nothing steps aside, and no glide on the first draw.
+- A wire is routed between its nodes' anchors (`#drawWires`, kept in
+  `#routes`) and drawn bent to where they are now (`#bend`, `bentPath` in
+  `layout.ts`). A frame of motion only bends; it never routes. A drag
+  routes only the dragged node's own wires, as plain curves (`heldRoute`),
+  and every wire is routed again when it is let go (`#drawPositions`). Routing a
+  moving wire around the boxes as drawn makes it flip between a curve and a
+  detour as a node sways, so do not route from `#shown` positions.
+- Offsets are drawn in steps of half a screen pixel (`#drift`), and a frame
   redraws only the nodes that took a step and the wires at their ports. That
   is what keeps a drag at the cost it had before the springs; do not place
   every displaced node on every frame.
