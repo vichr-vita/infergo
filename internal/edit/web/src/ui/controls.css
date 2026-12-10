@@ -187,6 +187,35 @@
 button.menu-row { appearance: none; width: 100%; border: 0; background: transparent; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
 button.menu-row:hover, button.menu-row:focus-visible { background: var(--accent); outline: none; }
 
+/* The context menu (src/widgets/menu.ts): a .popover at the pointer. The lit row is the focused one. */
+.menu { position: fixed; z-index: 70; min-width: 184px; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.menu:focus { outline: none; }
+.menu-item > svg { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+.menu-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Why a row cannot run, under its label. */
+.menu-reason { color: var(--muted-foreground); font-size: var(--text-2xs); line-height: 16px; overflow-wrap: anywhere; }
+/* A row with a reason is a grid, so the reason runs under the label and the key column both. */
+.menu-item:has(.menu-reason) { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; padding-top: 5px; padding-bottom: 5px; }
+.menu-item:has(.menu-reason) .menu-text { display: contents; }
+.menu-item:has(.menu-reason) .menu-reason { grid-row: 2; grid-column: 2 / -1; }
+.menu-keys { display: inline-flex; flex: none; gap: 2px; margin-left: 16px; }
+.menu-keys .kbd { height: 16px; min-width: 16px; font-size: var(--text-2xs); }
+/* The pointer lights a row with --accent; the keyboard lights it with a firmer fill and a ring, so it reads in Light mode too. */
+button.menu-item:focus { background: var(--accent); outline: none; }
+.menu:not(.pointer-lit) button.menu-item:focus-visible { background: color-mix(in srgb, var(--foreground) 8%, transparent); box-shadow: inset 0 0 0 1px var(--ring); }
+.menu:has(.menu-item:focus) .menu-item:hover:not(:focus) { background: transparent; }
+.menu-item:focus > svg { color: var(--foreground); }
+.menu-item.danger:not([aria-disabled="true"]):focus { background: var(--error-surface); color: var(--error-foreground); }
+.menu-item.danger:not([aria-disabled="true"]):focus > svg { color: var(--error-foreground); }
+/* A row that cannot run fades all but its reason, which stays readable. */
+.menu-item[aria-disabled="true"] { cursor: default; }
+.menu-item[aria-disabled="true"] > svg, .menu-item[aria-disabled="true"] .menu-label, .menu-item[aria-disabled="true"] .menu-keys { opacity: 0.5; }
+.menu-separator { height: 1px; margin: 4px -4px; background: var(--border); }
+/* The node or chip a menu is about, while the menu is open, ringed as keyboard focus is. */
+.menu-opener { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (pointer: coarse) { .menu-item { min-height: 36px; } .menu-keys { display: none; } }
+
 .toast {
   display: inline-flex;
   align-items: center;

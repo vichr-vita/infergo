@@ -28,13 +28,15 @@
 import { deleteNote, edgeKey, factKey, factKind, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
-import { icon } from '../icons';
-import type { Diagnostic, Fact, Layout, Op, Point } from '../protocol';
+import { icon, type IconName } from '../icons';
+import type { Diagnostic, Fact, Layout, Op, OpenRequest, Point } from '../protocol';
 import type { Region, Shell } from '../region';
-import { matchesQuery, validTargets, type State, type Store } from '../store';
-import { applyAndSettle } from '../widgets/actions';
+import { matchesQuery, validTargets, type Selection, type State, type Store } from '../store';
+import { applyAndSettle, copyText } from '../widgets/actions';
+import { provideMenu, type Menu, type MenuRequest } from '../widgets/menu';
 import { matchCount, orderMatches, stepMatch } from './find';
 import { Forms, type Place, type PlaceholderKind } from './forms';
+import { canvasItems, edgeItems, factGlyph, factItems, ruleItems, type CanvasCommands } from './menu';
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
@@ -224,7 +226,7 @@ type TileDrag = { kind: 'rule' | 'input'; pointerId: number; start: Point; last:
 /** Where a naming form sits: its top-left at canvas point `at` on screen, moved back by `offset` screen pixels. */
 type Anchor = { at: Point; offset: Point };
 
-class Canvas {
+class Canvas implements CanvasCommands {
   #root: HTMLElement;
   #store: Store;
   #shell: Shell;
@@ -304,6 +306,8 @@ class Canvas {
   #leaving?: { key: string; rect: Rect; wired: string[] };
   /** The wire the pointer is on, lit while it stays there. */
   #openWire?: string;
+  /** The wire whose menu a long press opened, drawn as selected until the menu closes. */
+  #menuWire?: string;
   /** A node to focus and select once a model that has it is drawn. */
   #focusWhenDrawn?: string;
   /** The current Find match, marked with data-find-current. */
@@ -436,7 +440,7 @@ class Canvas {
     this.#root.classList.add('graph');
     this.#root.append(this.#viewport, h('p', { id: 'graph-help', class: 'sr-only' },
       'Arrow keys move between nodes along wires. Alt with an arrow moves the node. Enter opens a rule in the code editor. '
-      + 'W picks up a fact, A adds a read, N adds a rule, I adds an input, F2 renames, Delete removes.'));
+      + 'W picks up a fact, A adds a read, N adds a rule, I adds an input, F2 renames, Delete removes. Shift F10 opens the menu.'));
   }
 
   #updateInsets() {
@@ -1145,7 +1149,7 @@ class Canvas {
       const key = factKey(info.name);
       const kind = factKind(info);
       const missing = !info.input && !info.producers.length;
-      const element = this.#nodes.part(key, `fact:${kind}:${missing}`, node => this.#buildFact(node, kind, missing));
+      const element = this.#nodes.part(key, `fact:${kind}:${missing}`, node => this.#buildFact(node, kind, factGlyph(info)));
       const counts = findings.counts.get(key);
       const matches = matchesQuery(state, info.name);
       const lit = state.highlight === info.name;
@@ -1193,8 +1197,7 @@ class Canvas {
     );
   }
 
-  #buildFact(node: HTMLDivElement, kind: 'input' | 'derived' | 'output', missing: boolean) {
-    const glyph = missing ? 'circle-alert' : kind === 'input' ? 'log-in' : kind === 'output' ? 'flag' : 'circle-dot';
+  #buildFact(node: HTMLDivElement, kind: 'input' | 'derived' | 'output', glyph: IconName) {
     const ports = [h('span', { class: 'port port-out', 'data-port': 'out', 'aria-hidden': 'true' })];
     if (kind !== 'input') ports.unshift(h('span', { class: 'port port-in', 'data-port': 'in', 'aria-hidden': 'true' }));
     node.replaceChildren(
@@ -1396,6 +1399,7 @@ class Canvas {
         cycle.has(key) && 'cycle',
         selectedEdge === key && 'selected',
         this.#openWire === key && 'open',
+        this.#menuWire === key && 'menu-opener',
         this.#motion.isFresh(key) && 'fresh',
         touches(selectedKey) && 'near',
         touches(lit) && 'lit',
@@ -1678,6 +1682,7 @@ class Canvas {
     });
 
     this.#root.addEventListener('keydown', event => this.#onKey(event));
+    provideMenu(this.#root, request => this.#menu(request));
   }
 
   /** Whether a client point is over a node or a floating control, where a drop does not mean empty canvas. */
@@ -2029,6 +2034,160 @@ class Canvas {
     return outcome.kind === 'refused' ? outcome.refusal.message : outcome.error;
   }
 
+  // ---- Context menu -------------------------------------------------------
+
+  /**
+   * The menu for a right-click, a long press, or Shift+F10 on the canvas: a
+   * node's, a wire's, or the empty canvas's (see menu.ts). The press that
+   * opened it never moves a node or pans. A right-click or a key selects the
+   * node or wire first, so the menu acts on the selection as Delete and F2
+   * do. A long press selects nothing, so on a phone the inspector sheet does
+   * not rise behind the menu: the node is only focused and ringed, and a row
+   * selects it when it runs, except Copy name. While a fact is held, the
+   * request puts it down as Esc does and opens nothing. Floating controls and
+   * forms keep the browser's menu. A rule's keyboard menu opens beside it,
+   * clear of the results stacked under it.
+   */
+  #menu({ target, via, point }: MenuRequest): Menu | undefined {
+    if (!this.#viewport.contains(target) || target.closest('.graph-toolbar, .graph-zoom, .graph-minimap, .graph-overlay > *')) return undefined;
+    this.#cancelGestures();
+    this.#view.cancelPan();
+    const store = this.#store;
+    const held = heldKey(store.state);
+    if (held) {
+      store.cancel();
+      if (this.#positions.has(held)) this.#moveTo(held, true);
+      return { label: '', items: [] };
+    }
+    const element = target.closest<HTMLElement>('[data-node]');
+    const key = element?.dataset.node;
+    const touch = via === 'touch';
+    if (element && key && this.#positions.has(key)) {
+      const name = keyName(key);
+      const rule = key.startsWith('rule:');
+      const selection: Selection = rule ? { rule: name } : { fact: name };
+      if (touch) {
+        // The node stays under the finger: focused, not revealed.
+        this.#current = key;
+        this.#syncTabStops();
+        focusQuietly(element);
+      } else {
+        store.select(selection);
+        this.#moveTo(key, true);
+      }
+      const state = store.state;
+      const items = rule ? ruleItems(state, name, this) : factItems(state, name, this);
+      // A selected node is ringed already; a long press selects nothing, so the menu rings it.
+      return {
+        label: name, focus: element, mark: touch ? element : undefined, side: rule ? 'beside' : 'below',
+        anchor: element.getBoundingClientRect(), room: this.#uncoveredRect(),
+        items: touch ? items.map(item => item.kind === 'item' && item.id !== 'copy-name' ? { ...item, run: () => { store.select(selection); item.run(); } } : item) : items,
+      };
+    }
+    // The keyboard opens the selected wire's menu, as Delete removes a selected wire first.
+    const selected = store.state.selection.edge;
+    const wire = via === 'keyboard' ? selected && store.state.graph.edges.find(edge => edgeKey(edge) === edgeKey(selected)) : this.#edgeAt(target);
+    if (wire) {
+      const [from, to] = wire.kind === 'read' ? [wire.fact, wire.rule] : [wire.rule, wire.fact];
+      const menu: Menu = { label: `Wire from ${from} to ${to}`, items: edgeItems(store.state, wire, this), anchor: via === 'keyboard' ? this.#wireMiddle(wire) : undefined };
+      if (!touch) {
+        store.select({ edge: wire });
+        return menu;
+      }
+      // A long press does not select the wire, so it is drawn as selected while the menu is open.
+      const key = edgeKey(wire);
+      this.#menuWire = key;
+      this.#drawWireStates(store.state);
+      return { ...menu, closed: () => {
+        if (this.#menuWire !== key) return;
+        this.#menuWire = undefined;
+        this.#drawWireStates(this.#store.state);
+      } };
+    }
+    const anchor = via === 'keyboard' ? this.#uncoveredCentre() : undefined;
+    return { label: 'Canvas', items: canvasItems(store.state, this, via === 'keyboard' ? undefined : point), anchor };
+  }
+
+  /** The edge of the wire under `target`, if it is one. */
+  #edgeAt(target: Element): Edge | undefined {
+    const key = target.closest<SVGGElement>('[data-edge]')?.dataset.edge;
+    return key ? this.#store.state.graph.edges.find(edge => edgeKey(edge) === key) : undefined;
+  }
+
+  /** The middle of a wire as drawn, as an empty box in client pixels, for a menu opened from the keyboard. */
+  #wireMiddle(edge: Edge): DOMRect | undefined {
+    const path = this.#wires.get(edgeKey(edge))?.querySelector<SVGPathElement>('.wire-line');
+    const matrix = path?.getScreenCTM();
+    if (!path || !matrix) return undefined;
+    const middle = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(matrix);
+    return new DOMRect(middle.x, middle.y, 0, 0);
+  }
+
+  /** The part of the canvas the inspector leaves free, in client pixels. */
+  #uncoveredRect(): DOMRect {
+    const { width, height } = this.#uncovered();
+    const box = this.#viewport.getBoundingClientRect();
+    return new DOMRect(box.left, box.top, width, height);
+  }
+
+  /** The centre of the part of the canvas the inspector leaves free, as an empty box in client pixels. */
+  #uncoveredCentre(): DOMRect {
+    const { width, height } = this.#uncovered();
+    const box = this.#viewport.getBoundingClientRect();
+    return new DOMRect(box.left + width / 2, box.top + height / 2, 0, 0);
+  }
+
+  // CanvasCommands: what the menu rows run, each the code its key or button runs.
+
+  newNode(kind: 'rule' | 'input', at?: Point) {
+    if (!at) { this.#createAtCentre(kind); return; }
+    // As a dropped tile: the node's grab point under the pointer, the form over it.
+    const point = this.#view.toGraph(at);
+    const offset = kind === 'rule' ? grab.rule : grab.fact;
+    this.#openPlaceholder(kind, { x: point.x - offset.x, y: point.y - offset.y }, {}, { at: point, offset });
+  }
+
+  organize() { this.#organize(); }
+
+  fit() { this.#view.fit(true); }
+
+  edit(target: OpenRequest) { void this.#store.openInEditor(target); }
+
+  addRead(rule: string) {
+    this.#store.select({ rule });
+    this.#root.dispatchEvent(new CustomEvent('infergo:add-read', { bubbles: true, detail: { rule } }));
+  }
+
+  /** The naming form a wire pulled out of the rule opens, under the results already stacked under it. */
+  addResult(rule: string) {
+    const ruleRect = this.#rect(ruleKey(rule));
+    if (!ruleRect) return;
+    const rects = this.#rects();
+    const bottom = Math.max(ruleRect.y + ruleRect.height, ...dockedResults(this.#store.state.graph, rule, rects)
+      .flatMap(key => { const rect = rects.get(key); return rect && rect.y > ruleRect.y ? [rect.y + rect.height] : []; }));
+    const spot = freeSpot({ x: ruleRect.x + spacing.stack.indent, y: bottom + spacing.stack.gap }, placeholderSize.fact, [...rects.values()], true);
+    this.#openPlaceholder('result', spot, { rule });
+  }
+
+  hold(fact: string) { this.#store.hold(fact); }
+
+  setRequested(fact: string, requested: boolean) { void applyAndSettle(this.#store, { op: 'set_requested', fact, requested }); }
+
+  rename(key: string) { this.#rename(key); }
+
+  remove(key: string) { this.#remove(key, this.#store.state); }
+
+  removeEdge(edge: Edge) { this.#removeEdge(edge); }
+
+  /** Selects a node and moves focus to it, revealed. */
+  select(selection: Selection) {
+    this.#store.select(selection);
+    const key = selection.rule ? ruleKey(selection.rule) : selection.fact ? factKey(selection.fact) : undefined;
+    if (key && this.#nodes.get(key)) this.#moveTo(key);
+  }
+
+  copy(text: string) { void copyText(this.#store, text); }
+
   // ---- Keys ---------------------------------------------------------------
 
   #onKey(event: KeyboardEvent) {
@@ -2137,8 +2296,7 @@ class Canvas {
       case 'A':
         if (!rule) return;
         handled();
-        store.select({ rule });
-        this.#root.dispatchEvent(new CustomEvent('infergo:add-read', { bubbles: true, detail: { rule } }));
+        this.addRead(rule);
         return;
       case 'n':
       case 'N':
