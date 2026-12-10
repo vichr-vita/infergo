@@ -207,8 +207,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   at anchor plus offset (`#shown`). Positions that are
   saved, navigated, fitted, or shown in the minimap are always anchors. A
   dragged node is pinned to the pointer; the bodies wired to it follow it
-  part of the way, bodies in its way step aside where they have room and
-  push nothing on, no wire pulls one body
+  part of the way, bodies in its way step up or down where they have room
+  and push nothing on, no wire pulls one body
   onto another, and a forward wire never folds. A node that was let go stays
   put until the graph rests: no wire pulls it. A node let go on top of
   another takes the nearest free spot on any side, when one is within

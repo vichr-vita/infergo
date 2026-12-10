@@ -57,9 +57,9 @@ offset and a velocity. Each step applies:
 | --- | --- | --- |
 | Anchor spring | Pulls a body's offset to zero, underdamped so it overshoots once. | The offset is zero. |
 | Wire coupling | For each wire, pulls the two bodies' offsets toward each other. The pull saturates, so however far the drag, a neighbour leans about 30 units after it and never 50 (until round 8 it could reach 90). Only the wires of the held body pull, so a drag moves the nodes wired to the dragged one and not the graph. A kicked body swings alone. That lasts until the graph is at rest again, so letting go does not wake the rest of it. No wire pulls in Light mode. | Both offsets are zero. |
-| Make room | Only while a body is held: a body whose box, with a small margin, overlaps the held one leaves by the side whose way out ends nearest its own anchor, among the sides where it would end clear of every other body. With no such side it stays under the held one, as it would on `main`. Nothing is pushed on: until round 8 a pushed body pushed the next, and nodes that had been apart lay over each other while one was held. Nodes are wide and low, so that is above or below, whichever side the held one came from. It is a position correction, not a spring, so contacts do not jitter. Space mode only. | Nothing is held. Bodies whose anchors overlap are left alone. |
+| Make room | Only while a body is held: a body whose box, with a small margin, overlaps the held one leaves above or below, by whichever way out ends nearer its own anchor, if it would end clear of every other body there. With neither clear it stays under the held one, as it would on `main`. It never leaves sideways: a node is wide, and in round 9 one that did moved 129 units and broke the order of the flow. Nothing is pushed on: until round 8 a pushed body pushed the next, and nodes that had been apart lay over each other while one was held. It is a position correction, not a spring, so contacts do not jitter. Space mode only. | Nothing is held. Bodies whose anchors overlap are left alone. |
 | Keep apart | A wire never pulls one free body into another. Of two whose boxes come within the margin, and whose anchors do not, the one further from its anchor backs up along its own offset until they are clear. Backing up only shortens an offset, so it pushes nothing on and contacts do not jitter. | No offset to shorten. |
-| Flow order | A hard limit, not a force: a wire that runs left to right at rest never has its target's left edge pass its source's right edge while both wobble. A push that would break it moves both. | It holds at rest by definition. |
+| Flow order | A hard limit, not a force: a wire that runs left to right at rest never has its target's left edge pass its source's right edge while both wobble. A pair that would break it gives the excess back from the offsets that cause it, so a node on its anchor is never moved: until round 9 the pair was moved apart equally, and a node leaning after the held one pushed the node it was wired from. | It holds at rest by definition. |
 
 The dragged body is pinned to the pointer. It takes part in the forces as a
 source only, and the flow-order limit does not bind it, because where it goes
@@ -151,7 +151,9 @@ own wires go around nothing but their own two nodes (`heldRoute`): the
 pointer decides where they go, so no node it passes changes their shape. A
 forward one is a plain curve. A backward one, with the node left of what it
 reads, turns round out of its port, runs back along the lane a detour would
-take, and turns round into the other port, with no corner in it. Rounds 6
+take, and turns round into the other port, with no corner in it. Less than
+48 units backward, where the two nodes lie over each other and two turns
+would knot, it is one short curve behind the held node. Rounds 6
 and 7 drew the square detour there, which read as a fence across the names
 it passed. Until round 4 that was one
 looping curve as well, which lay flat across both names when the two nodes
@@ -321,6 +323,7 @@ evidence of each round is kept outside the repository.
 | 6 | 7 | 7 | 8 | 7 | 8 | 7 | 6 | 6 |
 | 7 | 7 | 7 | 8 | 7 | 8 | 8 | 7 | 7 |
 | 8 | 7.5 | 7 | 8 | 6.5 | 8 | 8.5 | 7 | 7 |
+| 9 | 7.5 | 7 | 7.5 | 6.5 | 8 | 8.5 | 8 | 7 |
 
 Round 1 found that wires pulled free nodes onto each other during a drag,
 that the nodes which stepped aside sprang back under the node just dropped,
@@ -443,6 +446,19 @@ its anchor, which ends the settle after 0.36 s where it took 0.86 s.
 Measured after: holding the reviewer's node moves four bodies, three that
 lean at most 27 units along their wires and one that steps 42 units aside,
 and the only node under the held one is one that had nowhere to go.
+
+Round 9 measured the plan's figures again and agreed with them, and found
+one defect that round 8's change had made. A node in the held one's way
+whose ways up and down were taken left sideways, by 129 units, and the
+flow-order limit then moved the node it was wired from 88 to 97 units, under
+the toolbar, though that node was neither wired to the held one nor in its
+way. It also found that a held node's backward wire knots when the two nodes
+are nearly level and lie over each other. What changed: a node steps aside
+up or down only; the flow-order limit takes the excess back from the
+offsets that cause it and never moves a node on its anchor; and a wire less
+than 48 units backward is one short curve. Measured after, on the
+reviewer's own gesture: three bodies move, the node in the way by up to 93
+units up or down and two wired neighbours by 35 and 41, and nothing else.
 
 Left as it is, with the reason: the veil (the alternative was measured and
 is worse), the cost of a pan in Space mode (see Measurements), the motion
