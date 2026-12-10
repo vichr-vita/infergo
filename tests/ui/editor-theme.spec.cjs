@@ -2,7 +2,7 @@
 // and the choice it keeps, and the sky behind the canvas in Space mode, which
 // twinkles while the window is looked at, otherwise draws only when the view
 // changes, and never shows through what sits above it.
-const { test, expect, ready, select, emptySpot, drag, atRest, centre, fit, ruleNode } = require('./editor-fixture.cjs');
+const { test, expect, ready, inspect, emptySpot, drag, atRest, centre, fit, ruleNode } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -62,6 +62,8 @@ test('the sky twinkles in Space mode a few times a second while the window is lo
   const errors = await open(page, editor, 'dark');
   await expect(page.locator('.graph-sky')).toBeVisible();
   await expect.poll(() => litPixels(page)).toBeGreaterThan(100);
+  // The sky stands still while the graph settles after load, which WebKit can put off for a few seconds.
+  await atRest(page);
   const alive = () => page.evaluate(() => window.infergoSky.alive());
   /** How many times the sky is drawn while the page sits untouched for `ms`. */
   const drawnIn = async ms => {
@@ -104,16 +106,16 @@ test('the sky twinkles in Space mode a few times a second while the window is lo
   expect(await alive()).toBe(false);
   await page.evaluate(() => new Promise(requestAnimationFrame));
   // The rest of this test runs with the sky still, so each draw it counts is one the view asked for.
-  const atRest = await draws(page);
+  const stillDraws = await draws(page);
   await page.waitForTimeout(400);
-  expect(await draws(page)).toBe(atRest);
+  expect(await draws(page)).toBe(stillDraws);
 
   // A pan draws it again, and moves the stars.
   const before = await page.locator('.graph-sky').evaluate(canvas => canvas.toDataURL());
   const from = await emptySpot(page);
   await drag(page, from, { x: from.x - 200, y: from.y + 120 });
   // The sky is drawn on the frame after the view changes.
-  await expect.poll(() => draws(page)).toBeGreaterThan(atRest);
+  await expect.poll(() => draws(page)).toBeGreaterThan(stillDraws);
   expect(await page.locator('.graph-sky').evaluate(canvas => canvas.toDataURL())).not.toBe(before);
 
   // However many times the view changes within a frame, the sky is drawn once.
@@ -173,8 +175,8 @@ test('the sky stands still while a node is held, and twinkles again when it is l
 
 test('in Space mode nodes, floating controls, and the inspector are opaque over the sky', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
-  await select(page, 'rule:FinalBonus');
-  await expect(page.locator('#inspector')).toBeVisible();
+  // FinalBonus opens off screen, so it is brought into view before it is selected.
+  await inspect(page, 'rule:FinalBonus');
   const translucent = await page.evaluate(() => {
     const alpha = colour => {
       // Computed colours read as rgb(), rgba(), or color(srgb r g b / a).
