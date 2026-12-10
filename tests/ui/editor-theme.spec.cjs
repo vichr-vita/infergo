@@ -196,7 +196,7 @@ test('in Space mode nodes, floating controls, and the inspector are opaque over 
 
 // The sky canvas is a compositor layer, so what paints over it is layered too. The veil (graph/space.css) keeps that
 // to one layer; without it Chromium makes about a dozen that change with every frame of a drag, at twice the cost.
-test('in Space mode a drag keeps every node in a compositor layer of its own and everything else over the sky in one', async ({ page, editor, browserName }) => {
+test('in Space mode a drag keeps every node and its dust in compositor layers of their own and everything else over the sky in one', async ({ page, editor, browserName }) => {
   test.skip(browserName !== 'chromium', 'the layer tree is read through the Chromium DevTools protocol');
   await open(page, editor, 'dark');
   // At Fit the whole graph is over the sky, which is where the layers multiply.
@@ -214,11 +214,13 @@ test('in Space mode a drag keeps every node in a compositor layer of its own and
     await page.evaluate(() => new Promise(requestAnimationFrame));
   }
   await atRest(page);
-  // A layer for each node, so one that moves is not painted again, and beside those the document's own, the sky,
-  // the veil with the wires, and what lies over the nodes: 11 to 14. Without the veil the wires split into more.
+  // A layer for each node, so one that moves is not painted again, two for the haze of dust under it (graph/dust.ts),
+  // and beside those the document's own, the sky, the motes, the veil with the wires, and what lies over the nodes:
+  // 15 to 18. Without the veil the wires split into more.
   const nodes = await page.locator('.graph-nodes .node').count();
   expect(nodes).toBeGreaterThan(60);
-  expect(layers.length).toBeGreaterThanOrEqual(nodes);
-  expect(layers.length).toBeLessThanOrEqual(nodes + 16);
+  expect(await page.locator('.dust-hazes canvas').count()).toBe(nodes);
+  expect(layers.length).toBeGreaterThanOrEqual(3 * nodes);
+  expect(layers.length).toBeLessThanOrEqual(3 * nodes + 20);
   await page.mouse.up();
 });

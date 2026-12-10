@@ -5,6 +5,7 @@
 //
 // Structure, built once in mount and updated in place:
 //   .graph-viewport      data-drop-zone="canvas"; pans and zooms through View; draws the dot grid
+//     canvas.graph-sky, .graph-dust, .graph-veil   Space mode only: the sky, the dust under the nodes, the veil
 //     .graph-scene       one CSS transform for everything below
 //       svg.graph-wires  the wires
 //       .graph-nodes     the nodes, HTML, positioned by transform
@@ -43,6 +44,7 @@ import {
   arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
   type Measure, type NodeContent, type Rect, type Route, type Size,
 } from './layout';
+import { Dust, type Glow } from './dust';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
 import { Parts, round, setAttributes, svg } from './paint';
 import { Motion, type Held } from './motion';
@@ -252,7 +254,8 @@ class Canvas implements CanvasCommands {
   /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
   #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; held?: { produce: boolean } }>();
   #minimap = new Minimap(centre => this.#centreOn(centre));
-  #sky = new Starfield(() => this.#motion.running || !!this.#press || !!this.#pull || !!this.#tile);
+  #dust = new Dust({ nodes: () => this.#dustNodes() });
+  #sky = new Starfield(() => this.#busy(), () => this.#dust.beat());
 
   #view: View;
   #forms: Forms;
@@ -384,7 +387,8 @@ class Canvas implements CanvasCommands {
       this.#moveTo(this.#findCurrent);
     });
     new ResizeObserver(() => {
-      this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size); this.#sky.view(this.#view.transform, this.#view.size);
+      this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size);
+      this.#sky.view(this.#view.transform, this.#view.size); this.#dust.view(this.#view.transform, this.#view.size);
     }).observe(this.#viewport);
     // Names are measured in fonts that may still be loading; measure again once they are in.
     if (document.fonts && document.fonts.status !== 'loaded') {
@@ -436,7 +440,7 @@ class Canvas implements CanvasCommands {
     this.#scene.append(this.#svg, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
     this.#chrome.append(this.#toolbar, this.#zoom, this.#minimap.element);
-    this.#viewport.append(this.#sky.element, this.#sky.veil, this.#scene, this.#overlay, this.#chrome);
+    this.#viewport.append(this.#sky.element, this.#dust.element, this.#sky.veil, this.#scene, this.#overlay, this.#chrome);
     this.#root.classList.add('graph');
     this.#root.append(this.#viewport, h('p', { id: 'graph-help', class: 'sr-only' },
       'Arrow keys move between nodes along wires. Alt with an arrow moves the node. Enter opens a rule in the code editor. '
@@ -464,6 +468,7 @@ class Canvas implements CanvasCommands {
     const size = this.#view?.size ?? { width: this.#viewport.clientWidth, height: this.#viewport.clientHeight };
     this.#minimap.view({ x, y, k }, size);
     this.#sky.view({ x, y, k }, size);
+    this.#dust.view({ x, y, k }, size);
     this.#yieldMinimap();
     if (this.#viewOpened) this.#rememberView();
   }
@@ -1103,6 +1108,7 @@ class Canvas implements CanvasCommands {
     const state = this.#store.state;
     this.#drawWireStates(state);
     this.#drawNames(state);
+    this.#dust.changed();
   }
 
   #drawNodes(state: State) {
@@ -1180,6 +1186,7 @@ class Canvas implements CanvasCommands {
     }
     this.#nodes.end();
     this.#drawNames(state);
+    this.#dust.changed();
   }
 
   // A rule card: the icon tile, the name, the overview label, the problem
@@ -1271,6 +1278,7 @@ class Canvas implements CanvasCommands {
     this.#drawNote(state);
     this.#drawMinimap(state);
     this.#scheduleSettle();
+    this.#dust.changed();
   }
 
   /** A frame of motion (Stage.drawDrifted): places the nodes `keys` where they are drawn now and, if that moved any, bends their wires. */
@@ -1286,6 +1294,7 @@ class Canvas implements CanvasCommands {
     this.#drawWireStates(state);
     this.#drawPending(state);
     this.#drawNote(state);
+    this.#dust.changed();
   }
 
   /**
@@ -1420,6 +1429,24 @@ class Canvas implements CanvasCommands {
       if (copy.getAttribute('class') !== copyClass) copy.setAttribute('class', copyClass);
     }
     this.#topWires.end();
+  }
+
+  /** Whether the canvas is moving nodes or the author is dragging something: the sky, and the dust with it, hold their beats. */
+  #busy(): boolean {
+    return this.#motion.running || !!this.#press || !!this.#pull || !!this.#tile;
+  }
+
+  /** Every node for the dust (DustStage.nodes in dust.ts): where it is drawn now, and how lit it is. */
+  *#dustNodes(): Iterable<{ key: string; rect: Rect; glow: Glow }> {
+    for (const [key, { element }] of this.#nodes.entries()) {
+      const shown = this.#shownRect(key);
+      if (!shown) continue;
+      const classes = element.classList;
+      const glow: Glow = classes.contains('dim') ? 'dim'
+        : classes.contains('selected') ? 'selected'
+          : key === this.#hovered || key === this.#focused || classes.contains('moving') ? 'hover' : 'rest';
+      yield { key, rect: this.#drawnRect(key, shown)!, glow };
+    }
   }
 
   // The wire being pulled: from the held fact's out port to the aimed rule, or
@@ -1645,10 +1672,11 @@ class Canvas implements CanvasCommands {
       this.#syncTabStops();
       this.#drawWireStates(store.state);
       this.#drawNames(store.state);
+      this.#dust.changed();
     });
     nodes.addEventListener('focusout', () => {
       this.#focused = undefined;
-      queueMicrotask(() => { this.#drawWireStates(store.state); this.#drawNames(store.state); });
+      queueMicrotask(() => { this.#drawWireStates(store.state); this.#drawNames(store.state); this.#dust.changed(); });
     });
 
     // A fact pulled out of its port and released on empty canvas starts a rule that reads it.

@@ -4,8 +4,9 @@
 // canvas size changes. In Light mode the element is hidden (graph/space.css)
 // and `view` returns at once.
 //
-// The sky is the one thing in the editor that moves while nobody touches it:
-// some of its stars twinkle, and now and then a shooting star crosses it.
+// The sky is what moves in the editor while nobody touches it: some of its
+// stars twinkle, and now and then a shooting star crosses it. The motes of
+// the dust under the nodes (dust.ts) move on its beat (`onBeat`).
 // `ambient.rate` times a second a few of the stars that twinkle take a new
 // brightness, and only the small boxes around those are drawn again (a
 // shooting star, for under a second, `ambient.meteorRate` times a second,
@@ -63,8 +64,8 @@ export const ambient = {
   meteorEvery: [22, 48] as readonly [number, number],
 };
 
-/** A small seeded generator (mulberry32), so the sky is the same on every load. */
-function random(seed: number): () => number {
+/** A small seeded generator (mulberry32), so the sky, and the dust under the nodes (dust.ts), are the same on every load. */
+export function random(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -176,6 +177,7 @@ export class Starfield {
   #colours: Record<Tint, string> | undefined;
   #halos: Record<Tint, HTMLCanvasElement> | undefined;
   readonly #busy: () => boolean;
+  readonly #onBeat: () => void;
   readonly #reduced = matchMedia('(prefers-reduced-motion: reduce)');
   /** Whether the window has the focus. Kept from the events: a test can take the focus away with one. */
   #focused = document.hasFocus();
@@ -189,9 +191,14 @@ export class Starfield {
   #nextMeteor = ambient.meteorFirst;
   readonly #chance = random(0x0dd5ca1e);
 
-  /** `busy` says whether the canvas is moving nodes or the author is dragging: the sky stands still meanwhile, so it never adds to the cost of a frame of motion. */
-  constructor(busy: () => boolean) {
+  /**
+   * `busy` says whether the canvas is moving nodes or the author is dragging: the sky stands still meanwhile, so it
+   * never adds to the cost of a frame of motion. `onBeat` runs on each beat of the stars, just before the frame that
+   * draws them, so whatever else moves at rest (the dust, dust.ts) is drawn in that frame and costs no frame of its own.
+   */
+  constructor(busy: () => boolean, onBeat: () => void) {
     this.#busy = busy;
+    this.#onBeat = onBeat;
     this.element.className = 'graph-sky';
     this.element.setAttribute('aria-hidden', 'true');
     this.veil.className = 'graph-veil';
@@ -241,6 +248,7 @@ export class Starfield {
     // A beat of the stars is due every 1 / rate seconds, also while the faster beats of a shooting star run.
     const beats = Math.floor((this.#seconds + elapsed) * ambient.rate) - Math.floor(this.#seconds * ambient.rate);
     this.#seconds += elapsed;
+    if (beats > 0) this.#onBeat();
     for (let change = 0; change < (beats > 0 ? Math.ceil(this.#twinkling.length * ambient.changing) : 0); change++) {
       const [layer, index] = this.#twinkling[Math.floor(this.#chance() * this.#twinkling.length)]!;
       this.#light[layer]![index] = ambient.dimmest + (1 - ambient.dimmest) * this.#chance();
