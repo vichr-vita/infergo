@@ -20,6 +20,8 @@
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
+  /* A long press opens the canvas menu, not the system callout. */
+  -webkit-touch-callout: none;
 }
 /* The canvas itself takes focus only while it has no node to hold the tab stop; then a keyboard user sees the ring. */
 .graph-viewport[tabindex="0"]:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
