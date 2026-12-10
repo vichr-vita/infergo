@@ -224,3 +224,54 @@ test('the calm springs follow less far and return without overshooting', () => {
   assert.ok(lively.lowest < -1, `the lively spring overshoots: ${lively.lowest}`);
   assert.ok(calm.lowest > -0.5, `the calm one does not: ${calm.lowest}`);
 });
+
+test('a body the held one comes at from the side steps up or down, never as far as its own width', () => {
+  const simulation = new Simulation();
+  const bodies: Body[] = [
+    { keys: ['held'], rect: { x: 400, y: 4, width: 200, height: 36 } },
+    { keys: ['inTheWay'], rect: { x: 0, y: 0, width: 200, height: 36 } },
+  ];
+  simulation.setWorld(bodies, [], 0);
+  let furthest = 0;
+  // Dragged left until it lies on the other, a little lower than it.
+  for (let x = 0; x >= -400; x -= 4) {
+    simulation.drag({ x, y: 0 });
+    simulation.advance(frame);
+    furthest = Math.max(furthest, Math.abs(simulation.offset('inTheWay')?.x ?? 0));
+  }
+  settle(simulation);
+  const aside = simulation.offset('inTheWay')!;
+  assert.ok(furthest < 80, `it was never shoved far along the row: ${furthest}`);
+  assert.ok(Math.abs(aside.x) < 1 && aside.y < -(36 - 4), `it hangs above the held body, on its own column: ${aside.x}, ${aside.y}`);
+});
+
+test('in Light nothing steps aside for the held body', () => {
+  const simulation = new Simulation();
+  simulation.calm = true;
+  const bodies: Body[] = [
+    { keys: ['held'], rect: { x: 0, y: 0, width: 200, height: 36 } },
+    { keys: ['below'], rect: { x: 0, y: 100, width: 200, height: 36 } },
+  ];
+  simulation.setWorld(bodies, [], 0);
+  simulation.drag({ x: 0, y: 80 });
+  settle(simulation);
+  assert.equal(simulation.offset('below'), undefined);
+});
+
+test('let go, the pull stays in the neighbourhood of what was held, and so does a kick', () => {
+  const simulation = new Simulation();
+  const { bodies, links } = chain(6);
+  simulation.setWorld(bodies, links, 0);
+  simulation.drag({ x: 0, y: 400 });
+  settle(simulation);
+  simulation.release(false);
+  simulation.setWorld([{ keys: ['n0'], rect: { ...bodies[0]!.rect, y: 400 } }, ...bodies.slice(1)], links);
+  let stirred = false;
+  settle(simulation, 6, () => { stirred ||= !!simulation.offset('n4') || !!simulation.offset('n5'); });
+  assert.equal(stirred, false, 'bodies four and five wires away never move');
+  simulation.kick('n5', { x: 0, y: 300 });
+  let near = 0;
+  settle(simulation, 6, () => { near = Math.max(near, Math.abs(simulation.offset('n4')?.y ?? 0)); stirred ||= !!simulation.offset('n1'); });
+  assert.ok(near > 1, `the kicked body's neighbour follows: ${near}`);
+  assert.equal(stirred, false, 'a body four wires from the kick does not');
+});

@@ -27,23 +27,27 @@ export const motion = {
   stiffness: 220,
   damping: 13,
   /** A wire pulls its two ends' offsets together with this acceleration per unit of difference, */
-  coupling: 150,
+  coupling: 180,
   /** and feels a difference of at most this much, so a long drag leads its neighbours only a little way. */
   reach: 190,
   /**
-   * While a body is held, a wire's share of that pull by how many wires lie between it and the held body: whole at
-   * the held body, less one and two wires on, and none beyond, so a drag moves a neighbourhood and not the graph.
+   * A wire's share of that pull by how many wires lie between it and where the motion started (the held body, or a
+   * body that was kicked): whole there, less one and two wires on, and none beyond, so a drag moves a neighbourhood
+   * and not the graph, and so does what follows when it is let go.
    */
-  hops: [1, 0.4, 0.12],
-  /** Light mode is calmer: a weaker pull, a spring that returns without overshooting, and this share of every kick. */
-  calmCoupling: 70,
+  hops: [1, 0.33, 0.1],
+  /**
+   * Light mode is calmer: a weaker pull, a spring that returns without overshooting, this share of every kick, and
+   * nothing steps aside for the held body.
+   */
+  calmCoupling: 40,
   calmDamping: 30,
   calmKick: 0.5,
   /** Bodies make room for the held one while their boxes are closer than this, */
   margin: 10,
-  /** giving way by this share of the overlap each step, */
+  /** giving way by this share of the way out each step, */
   giveWay: 0.15,
-  /** and changing the side they leave by only when another keeps them this much nearer their anchor. */
+  /** and changing the side they leave by only when another ends this much nearer their anchor. */
   sideHold: 16,
   /** A wire that runs left to right at rest keeps at least this gap between its ends, or its resting gap if smaller. */
   flowGap: 8,
@@ -76,6 +80,8 @@ export class Simulation {
   #room: (number | undefined)[] = [];
   /** For each link, its share of the pull: see `motion.hops`. */
   #shares: number[] = [];
+  /** The nodes the motion under way started from: the held body's, and those kicked or displaced since the last rest. */
+  #sources = new Set<string>();
   #states: State[] = [];
   #index = new Map<string, number>();
   /** Pairs of bodies, as `low * count + high`, whose anchors already overlap: the author put them so, and they never push each other. */
@@ -137,17 +143,16 @@ export class Simulation {
       const gap = bodies[to]!.rect.x - (bodies[from]!.rect.x + bodies[from]!.rect.width);
       return gap >= 0 ? gap - Math.min(gap, motion.flowGap) : undefined;
     });
-    const hops = this.#hopsFromHeld();
-    this.#shares = this.#links.map(({ from, to }) => hops ? motion.hops[Math.min(hops[from]!, hops[to]!)] ?? 0 : 1);
+    if (held >= 0) this.#sources = new Set(bodies[held]!.keys);
+    this.#share();
     this.#stir();
   }
 
-  /** How many wires lie between each body and the held one (Infinity where none connect them); undefined with nothing held. */
-  #hopsFromHeld(): number[] | undefined {
-    if (this.#held < 0) return undefined;
-    const hops = this.#bodies.map(() => Infinity);
-    hops[this.#held] = 0;
-    for (let reached = [this.#held], hop = 1; reached.length; hop++) {
+  /** Sets each wire's share of the pull from how many wires lie between it and the nearest body the motion started from. */
+  #share() {
+    const hops = this.#bodies.map(body => body.keys.some(key => this.#sources.has(key)) ? 0 : Infinity);
+    let reached = hops.flatMap((hop, index) => hop ? [] : [index]);
+    for (let hop = 1; reached.length && hop < motion.hops.length; hop++) {
       const next: number[] = [];
       for (const { from, to } of this.#links) {
         for (const [near, far] of [[from, to], [to, from]] as const) {
@@ -156,7 +161,14 @@ export class Simulation {
       }
       reached = next;
     }
-    return hops;
+    this.#shares = this.#links.map(({ from, to }) => motion.hops[Math.min(hops[from]!, hops[to]!)] ?? 0);
+  }
+
+  /** Counts the body `index` among those the motion started from, unless a body is held: then the motion is its. */
+  #startFrom(index: number) {
+    if (this.#held >= 0) return;
+    for (const key of this.#bodies[index]!.keys) this.#sources.add(key);
+    this.#share();
   }
 
   /** Moves the held body `offset` away from where it was picked up. Its neighbours follow on the next steps. */
@@ -211,6 +223,7 @@ export class Simulation {
     const share = this.calm ? motion.calmKick : 1;
     state.vx += velocity.x * share;
     state.vy += velocity.y * share;
+    this.#startFrom(index!);
     this.#stir();
   }
 
@@ -221,12 +234,14 @@ export class Simulation {
     if (!state) return;
     state.x = offset.x;
     state.y = offset.y;
+    this.#startFrom(index!);
     this.#stir();
   }
 
   /** Puts every body on its anchor at once and sleeps. */
   rest() {
     for (const [index, state] of this.#states.entries()) if (index !== this.#held) Object.assign(state, still());
+    if (this.#held < 0) this.#sources.clear();
     this.#gliding = false;
     this.#awake = false;
   }
@@ -304,7 +319,8 @@ export class Simulation {
       state.x += state.vx * h; state.y += state.vy * h;
     }
     if (this.#gliding) return;
-    this.#keepApart(held >= 0 ? this.#makeRoom() : undefined);
+    // In Light nothing steps aside: the held body passes over the others, as it does without the springs.
+    this.#keepApart(held < 0 ? undefined : this.calm ? new Set([held]) : this.#makeRoom());
     this.#keepFlow();
   }
 
@@ -318,11 +334,13 @@ export class Simulation {
    * While a body is held, the bodies in its way part from it, and the bodies
    * in their way part from them, outward from the held body. A body closer
    * than `margin` to one already settled this step, and closer than it rested,
-   * leaves by whichever side keeps it nearest its own anchor, so a node the
-   * held one is dragged across steps aside and then slips back behind it
+   * leaves by the side whose way out ends nearest its own anchor: above or
+   * below for a wide node, whichever side the held one came from. So a node
+   * the held one is dragged across steps aside and then slips back behind it
    * rather than being pushed along. It moves a share of the way each step
-   * and stops closing on what it left. The held body never gives way.
-   * Returns the held body and those that made room.
+   * and stops closing on what it left; its spring brings the other axis
+   * home. The held body never gives way. Returns the held body and those
+   * that made room.
    */
   #makeRoom(): Set<number> {
     const count = this.#bodies.length, states = this.#states;
@@ -337,21 +355,26 @@ export class Simulation {
           const overX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + motion.margin;
           const overY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + motion.margin;
           if (overX <= 0 || overY <= 0) continue;
-          const state = states[index]!;
-          // The four ways out, as the shift each takes; the one it is already leaving by is the side its centre lies on, along the axis of least overlap.
+          const state = states[index]!, rect = this.#bodies[index]!.rect;
+          // The four ways out, each as the offset along its axis at which the body is clear of the wall on that side:
+          // left, right, up, down. Zero where its anchor is clear already.
           const ways = [
-            { x: a.x - motion.margin - b.width - b.x, y: 0 }, { x: a.x + a.width + motion.margin - b.x, y: 0 },
-            { x: 0, y: a.y - motion.margin - b.height - b.y }, { x: 0, y: a.y + a.height + motion.margin - b.y },
+            Math.min(0, a.x - motion.margin - rect.width - rect.x), Math.max(0, a.x + a.width + motion.margin - rect.x),
+            Math.min(0, a.y - motion.margin - rect.height - rect.y), Math.max(0, a.y + a.height + motion.margin - rect.y),
           ];
+          // The one it is already leaving by is the side its centre lies on, along the axis of least overlap.
           const current = overX < overY ? (b.x + b.width / 2 < a.x + a.width / 2 ? 0 : 1) : (b.y + b.height / 2 < a.y + a.height / 2 ? 2 : 3);
-          const far = (way: Point) => Math.hypot(state.x + way.x, state.y + way.y);
           let best = current;
-          for (const [other, way] of ways.entries()) if (far(way) < far(ways[best]!) - (best === current ? motion.sideHold : 0)) best = other;
-          const way = ways[best]!;
-          state.x += way.x * motion.giveWay;
-          state.y += way.y * motion.giveWay;
-          if (state.vx * way.x < 0) state.vx = 0;
-          if (state.vy * way.y < 0) state.vy = 0;
+          for (const [other, way] of ways.entries()) if (Math.abs(way) < Math.abs(ways[best]!) - (best === current ? motion.sideHold : 0)) best = other;
+          if (best < 2) {
+            const shift = (ways[best]! - state.x) * motion.giveWay;
+            state.x += shift;
+            if (state.vx * shift < 0) state.vx = 0;
+          } else {
+            const shift = (ways[best]! - state.y) * motion.giveWay;
+            state.y += shift;
+            if (state.vy * shift < 0) state.vy = 0;
+          }
           settled.add(index);
           pushed.push(index);
         }

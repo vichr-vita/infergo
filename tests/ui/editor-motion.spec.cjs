@@ -39,7 +39,12 @@ function expectAttached(wires, k) {
   }
 }
 
-test('a dragged rule tugs the nodes wired to it and nudges aside the one in its way, saves only its own position, and everything else springs back and comes to rest', async ({ app: page, editor }) => {
+test('in Space a dragged rule tugs the nodes wired to it and nudges aside the one in its way, saves only its own position, and everything else springs back and comes to rest', async ({ page, editor }) => {
+  // A first visit follows the system's scheme, and Space has the lively springs.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(editor.url);
+  await ready(page);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'space');
   await atRest(page);
   const before = await positions(page);
   const idle = (await motion(page)).frames;
@@ -79,6 +84,26 @@ test('a dragged rule tugs the nodes wired to it and nudges aside the one in its 
   const frames = (await motion(page)).frames;
   await page.waitForTimeout(500);
   expect((await motion(page)).frames).toBe(frames);
+});
+
+test('in Light a dragged rule tugs its neighbours only a little, nothing steps aside, and they return to rest', async ({ app: page }) => {
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await atRest(page);
+  const before = await positions(page);
+  await pickUp(page, 'BaseBonus', { x: 30, y: -180 });
+  await atRest(page);
+  const held = await motion(page);
+  // The rule that reads its result follows, less far than the calm pull can ever lead it.
+  expect(held.offsets['rule:PerformanceBonus'].y).toBeLessThan(-2);
+  expect(held.offsets['rule:PerformanceBonus'].y).toBeGreaterThan(-40);
+  // The rule it hangs over stays under it, where the lively springs would have it step down.
+  expect(Math.abs(held.offsets['rule:ExceptionalPerformance']?.y ?? 0)).toBeLessThan(2);
+  await page.mouse.up();
+  expectAttached(await drawnWires(page), (await transform(page)).k);
+  await atRest(page);
+  const after = await positions(page);
+  expect(Object.keys(before).filter(key => before[key].x !== after[key].x || before[key].y !== after[key].y).sort()).toEqual(['fact:baseBonusCents', 'rule:BaseBonus']);
+  expect((await motion(page)).offsets).toEqual({});
 });
 
 test('Organize saves the new layout at once, glides every node onto it, and stops', async ({ app: page, editor }) => {

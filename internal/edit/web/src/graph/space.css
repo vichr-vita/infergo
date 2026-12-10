@@ -28,10 +28,10 @@
 @media (pointer: fine) {
   :root[data-theme="space"] .node:not(:hover, :focus-visible, .selected, .source, .dim) .port-out {
     opacity: 1;
-    scale: 0.6;
+    scale: 0.75;
     border-color: transparent;
     background: var(--star-cool);
-    box-shadow: 0 0 6px 1px var(--star-glow);
+    box-shadow: 0 0 9px 2px var(--star-glow);
   }
 }
 :root[data-theme="space"] .graph-viewport.far .graph-nodes .node:not(.selected) {

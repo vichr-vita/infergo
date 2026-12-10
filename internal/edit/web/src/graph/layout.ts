@@ -558,6 +558,26 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
   return { positions: next, memory, changed };
 }
 
+/**
+ * The path `d` with its start moved by `from` and its end by `to`: what a
+ * wire's route becomes while its two nodes are drawn off their anchors. The
+ * first two points move with the start and the last two with the end, so the
+ * wire still leaves and arrives level, and every point between moves by its
+ * share of the way from one to the other. `d` holds only absolute M, L, C
+ * and Q commands, as `wireRoute` and `arrowPath` write them.
+ */
+export function bentPath(d: string, from: Point, to: Point): string {
+  if (!from.x && !from.y && !to.x && !to.y) return d;
+  const pair = /(-?[\d.]+),(-?[\d.]+)/g;
+  const last = (d.match(pair)?.length ?? 0) - 1;
+  let index = 0;
+  return d.replace(pair, (_, x: string, y: string) => {
+    const share = last < 3 ? index / Math.max(1, last) : Math.min(1, Math.max(0, (index - 1) / (last - 2)));
+    index++;
+    return `${r(Number(x) + from.x + (to.x - from.x) * share)},${r(Number(y) + from.y + (to.y - from.y) * share)}`;
+  });
+}
+
 /** A wire as drawn: its SVG path, and whether it runs under a node it does not connect. */
 export type Route = { d: string; crosses: boolean };
 
@@ -591,6 +611,21 @@ export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly
     if (points) return polyline(points);
   }
   return polyline(detourAround(start, end, from, to, nodes));
+}
+
+/**
+ * The wire of a node while it is dragged: the elbow of a docked result as
+ * ever, and otherwise one plain curve from port to port, which loops back
+ * when the target is left of the source. It goes around nothing, so it
+ * changes only as smoothly as the pointer moves; `wireRoute` draws the wire
+ * again when the node is let go. A forward wire with nothing in its way is
+ * the same curve in both.
+ */
+export function heldRoute(from: Rect, to: Rect, produce = false): Route {
+  if (produce && stacked(from, to)) return wireRoute(from, to, produce);
+  const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
+  const bend = Math.max(24, Math.min(160, Math.abs(end.x - start.x) / 2));
+  return { d: curvePath({ start, segments: [[{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end]] }), crosses: false };
 }
 
 /** The SVG path of `wireRoute`. */

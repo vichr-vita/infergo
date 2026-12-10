@@ -24,9 +24,10 @@
 //
 // Motion. `#positions` are the anchors: what is saved, navigated, and fitted.
 // While something disturbs the graph, the simulation (physics.ts) holds each
-// node's offset from its anchor, and nodes and wires are drawn at anchor plus
-// offset (#shown). The frame loop (#tick) runs only while the simulation is
-// awake, and never under prefers-reduced-motion.
+// node's offset from its anchor, and a node is drawn at anchor plus offset
+// (#shown). A wire is routed between anchors and bent to follow its two nodes
+// (#bend). The frame loop (#tick) runs only while the simulation is awake,
+// and never under prefers-reduced-motion.
 import { deleteNote, edgeKey, factKey, factKind, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
@@ -40,7 +41,7 @@ import { Forms, type Place, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, boundsOf, dockedResults, freeSpot, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
+  arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
@@ -123,13 +124,18 @@ const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Whether the mode is Light, where the springs are the calm ones (physics.ts). */
+const calmTheme = () => document.documentElement.dataset.theme !== 'space';
+
 /** One-shot impulses, in canvas units per second, and how far a landing node's shock reaches. */
 const impulse = { snap: 340, shock: 380, shockReach: 340 };
 /** Offsets are drawn to this many screen pixels: see #shown. */
 const drawnStep = 0.5;
 
-/** The first draw: every node starts this share of its distance from the middle further out, at most `spreadMost` units. */
-const arrival = { spread: 0.08, spreadMost: 36 };
+/** The first draw in Space: every node starts this share of its distance from the middle further out, at most `spreadMost` units. */
+const arrival = { spread: 0.16, spreadMost: 90 };
+
+const onAnchor: Point = { x: 0, y: 0 };
 
 /** How long a new wire and a new node keep the class their one-shot animation runs on, in milliseconds. */
 const freshFor = 700;
@@ -257,6 +263,8 @@ class Canvas {
   #nodes = new Parts<HTMLDivElement>(this.#nodeLayer, () => h('div'));
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
+  /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
+  #routes = new Map<string, { d: string; head: string; from: string; to: string }>();
   #minimap = new Minimap(centre => this.#centreOn(centre));
   #sky = new Starfield();
 
@@ -377,6 +385,8 @@ class Canvas {
       const idle = !active || active === document.body || root.contains(active) || !!document.getElementById('toast-host')?.contains(active);
       if (key && idle && this.#nodes.get(key) && !this.#forms.isOpen) this.#moveTo(key, true);
     });
+    // Light has the calm springs; a switch in the middle of a motion changes them at once.
+    document.addEventListener('infergo:theme', () => { this.#sim.calm = calmTheme(); });
     document.addEventListener('infergo:find-step', event => this.#syncFind((event as CustomEvent<{ delta: 1 | -1 }>).detail.delta));
     document.addEventListener('infergo:find-close', event => {
       if (!this.#findCurrent || !this.#nodes.get(this.#findCurrent)) return;
@@ -570,24 +580,21 @@ class Canvas {
    * frame's work to the nodes that visibly move.
    */
   #shown(key: string): Point | undefined {
-    const at = this.#positions.get(key), offset = this.#sim.offset(key);
-    if (!at || !offset) return at;
+    const at = this.#positions.get(key), drift = this.#drift(key);
+    return !at || drift === onAnchor ? at : { x: at.x + drift.x, y: at.y + drift.y };
+  }
+
+  /** How far node `key` is drawn from its anchor: `onAnchor` itself when it is on it. */
+  #drift(key: string): Point {
+    const offset = this.#sim.offset(key);
+    if (!offset) return onAnchor;
     const step = drawnStep / this.#view.transform.k;
-    return { x: at.x + Math.round(offset.x / step) * step, y: at.y + Math.round(offset.y / step) * step };
+    return { x: Math.round(offset.x / step) * step, y: Math.round(offset.y / step) * step };
   }
 
   #shownRect(key: string): Rect | undefined {
     const at = this.#shown(key), size = this.#sizes.get(key);
     return at && size ? rectAt(at, size) : undefined;
-  }
-
-  #shownRects(): Map<string, Rect> {
-    const rects = new Map<string, Rect>();
-    for (const key of this.#positions.keys()) {
-      const rect = this.#shownRect(key);
-      if (rect) rects.set(key, rect);
-    }
-    return rects;
   }
 
   // ---- Positions ----------------------------------------------------------
@@ -716,7 +723,7 @@ class Canvas {
       const [from, to] = edge.kind === 'produce' ? [rule, fact] : [fact, rule];
       links.set(from * bodies.length + to, { from, to });
     }
-    this.#sim.calm = document.documentElement.dataset.theme !== 'space';
+    this.#sim.calm = calmTheme();
     this.#sim.setWorld(bodies, [...links.values()], press ? 0 : -1);
     if (press) this.#sim.drag({ x: (this.#positions.get(press.key)?.x ?? press.origin.x) - press.origin.x, y: (this.#positions.get(press.key)?.y ?? press.origin.y) - press.origin.y });
   }
@@ -751,8 +758,6 @@ class Canvas {
     this.#onFrame = undefined;
     // A glide moved every node on its own; at rest they are bodies again.
     if (gliding) this.#syncWorld();
-    // Wires that touch no moving node kept their routes while others moved around them.
-    if (!this.#press?.moved) this.#drawWires(this.#store.state);
   }
 
   /** Redraws the nodes the simulation has moved since they were last drawn, and the wires at their ports. */
@@ -766,7 +771,8 @@ class Canvas {
     this.#adrift = adrift;
     if (!changed.size) return;
     const state = this.#store.state;
-    this.#drawWires(state, changed);
+    for (const [key, route] of this.#routes) if (changed.has(route.from) || changed.has(route.to)) this.#bend(key);
+    this.#drawWireStates(state);
     this.#drawPending(state);
     this.#drawNote(state);
   }
@@ -806,9 +812,9 @@ class Canvas {
     this.#drawPositions();
   }
 
-  /** The first draw: the graph settles in from a slight spread about its middle. */
+  /** The first draw in Space: the graph settles in from a spread about its middle. Light draws it in place. */
   #arrive() {
-    if (!this.#lively() || !this.#positions.size) return;
+    if (!this.#lively() || this.#sim.calm || !this.#positions.size) return;
     const bounds = this.#bounds();
     const middle = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
     const from = new Map<string, Point>();
@@ -1447,7 +1453,15 @@ class Canvas {
     this.#adrift = new Set(this.#sim.displaced());
     for (const [key, item] of this.#nodes.entries()) this.#place(item.element, key);
     const state = this.#store.state;
-    this.#drawWires(state);
+    const press = this.#press?.moved ? this.#press : undefined;
+    if (press) {
+      // While a node is dragged only its own wires are routed again. The rest keep their routes, bent to their
+      // ends, until it is let go: no wire changes route in the middle of a drag, and a frame of it routes almost nothing.
+      for (const key of this.#routes.keys()) this.#bend(key);
+      this.#drawWires(state, new Set([press.key, ...press.carried.map(result => result.key)]));
+    } else {
+      this.#drawWires(state);
+    }
     this.#drawPending(state);
     this.#drawNote(state);
     this.#drawMinimap(state);
@@ -1456,17 +1470,21 @@ class Canvas {
 
   /**
    * Every wire's path, then its state, between the boxes the nodes draw
-   * (#drawnRect) where they are drawn now (#shown). Every wire is drawn whole, from its source's out port to its
+   * (#drawnRect). Every wire is drawn whole, from its source's out port to its
    * target's in port. A forward wire bends around the nodes and the elbow
    * trunks it does not connect when it can do so cleanly, and a backward wire
    * goes around the nodes in its way when it can; one that still runs under a
    * node it does not connect is marked `.crosses` (#drawWireStates). With
    * `only`, just the wires touching those nodes are routed again, against the
-   * boxes the others drew before.
+   * boxes the others drew before. A wire is routed between its nodes' anchors
+   * and then bent to where they are drawn now (#bend), so its shape holds
+   * while the simulation moves them: only a move of an anchor routes it anew.
+   * The wires of a node under the pointer are plain curves until it is let go
+   * (`heldRoute`), so none of them changes route in the middle of a drag.
    */
   #drawWires(state: State, only?: ReadonlySet<string>) {
     const { graph } = state;
-    const places = this.#shownRects();
+    const places = this.#rects();
     const rects = new Map<string, Rect>();
     for (const [key, rect] of places) rects.set(key, this.#drawnRect(key, rect)!);
     const trunkOf = trunks(graph, rects);
@@ -1475,6 +1493,9 @@ class Canvas {
     for (const rule of graph.rules.keys()) for (const result of dockedResults(graph, rule, places)) unitOf.set(result, ruleKey(rule));
     if (!only) this.#docked = new Set(unitOf.keys());
     if (!only) this.#wires.begin();
+    if (!only) this.#routes.clear();
+    const press = this.#press?.moved ? this.#press : undefined;
+    const held = new Set(press ? [press.key, ...press.carried.map(result => result.key)] : []);
     for (const edge of graph.edges) {
       const key = edgeKey(edge);
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
@@ -1489,16 +1510,26 @@ class Canvas {
       const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
       const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
       const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
-      const route = wireRoute(source, target, edge.kind === 'produce', nodes, others);
-      const [hit, line, head] = group.children;
-      setAttributes(hit!, { d: route.d });
-      setAttributes(line!, { d: route.d });
-      setAttributes(head!, { d: arrowPath(target) });
+      const route = held.has(from) || held.has(to) ? heldRoute(source, target, edge.kind === 'produce') : wireRoute(source, target, edge.kind === 'produce', nodes, others);
+      this.#routes.set(key, { d: route.d, head: arrowPath(target), from, to });
+      this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
       setAttributes(group, { 'data-edge': key });
     }
     if (!only) this.#wires.end();
     this.#drawWireStates(state);
+  }
+
+  /** Draws wire `key` along its route, bent so that each end is where its node is drawn now (#shown). */
+  #bend(key: string, group = this.#wires.get(key)) {
+    const route = this.#routes.get(key);
+    if (!group || !route) return;
+    const from = this.#drift(route.from), to = this.#drift(route.to);
+    const d = bentPath(route.d, from, to);
+    const [hit, line, head] = group.children;
+    setAttributes(hit!, { d });
+    setAttributes(line!, { d });
+    setAttributes(head!, { d: bentPath(route.head, to, to) });
   }
 
   /**

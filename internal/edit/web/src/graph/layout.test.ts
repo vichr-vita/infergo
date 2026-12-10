@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, besideNeighbours, detourAround, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, bentPath, besideNeighbours, detourAround, heldRoute, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -385,4 +385,21 @@ test('a backward wire between nodes too close for corners goes around both', () 
   const from = { x: 200, y: 0, width: 120, height: 36 }, to = { x: 0, y: 40, width: 120, height: 26 };
   const lane = assertClearDetour(from, to)[2]!.y;
   assert.ok(lane < 0 || lane > 66);
+});
+
+test('a bent path moves with its two ends and keeps its first and last stretch level', () => {
+  const curve = 'M0,0 C40,0 60,50 100,50';
+  assert.equal(bentPath(curve, { x: 0, y: 0 }, { x: 0, y: 0 }), curve);
+  assert.equal(bentPath(curve, { x: 0, y: 10 }, { x: 4, y: -20 }), 'M0,10 C40,10 64,30 104,30');
+  // A detour of six points: the two in the middle move by a third and two thirds of the way between the ends' shifts.
+  assert.equal(bentPath('M0,0 L10,0 Q20,0 20,10 L20,30 L40,30', { x: 0, y: 0 }, { x: 30, y: 0 }), 'M0,0 L10,0 Q30,0 40,10 L50,30 L70,30');
+  assert.equal(bentPath('M-6,-3.5 L0,0 L-6,3.5 Z', { x: 2, y: 1 }, { x: 2, y: 1 }), 'M-4,-2.5 L2,1 L-4,4.5 Z');
+});
+
+test('a held wire is one curve whichever way it runs, and the routed curve when it runs forward with nothing in its way', () => {
+  const left = { x: 0, y: 0, width: 100, height: 36 }, right = { x: 300, y: 80, width: 100, height: 36 };
+  assert.equal(heldRoute(left, right).d, wireRoute(left, right).d);
+  const back = heldRoute(right, left).d;
+  assert.match(back, /^M400,98 C[^CLQ]+$/, 'a backward one loops round in a single curve');
+  assert.ok(wireRoute(right, left).d.includes('L'), 'where the route takes a detour of straight runs');
 });
