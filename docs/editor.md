@@ -118,6 +118,16 @@ tests, not in other packages.
 **Edit the requirement.** Click it in the inspector. Enter saves, Shift+Enter
 adds a line, and Esc cancels.
 
+**Use the menu.** Right-click a rule, a fact, a wire, empty canvas, or a chip
+in the inspector for the actions that apply to it, such as Rename, Copy name,
+or Delete. Press Shift+F10 or the menu key to open it for the focused node;
+a rule's menu opens beside the rule. On a touch screen, hold a finger on a
+node or a wire for half a second. The menu opens clear of your finger and of
+the node, and the node or wire is marked but not selected, so the inspector
+stays closed until you choose a row. A row that cannot run stays in the menu
+with the reason under its name.
+Shift+right-click shows the browser's own menu.
+
 ## Edit the code
 
 Edit opens a rule at its `func` line in your code editor. Press Edit on the
@@ -202,6 +212,7 @@ keys work as soon as the page loads.
 | `W` | Pick up a fact to wire; arrows choose a rule, `Enter` drops |
 | `N`, `I` | New rule, new input |
 | `A`, `F2`, `Delete` | Add a read, rename, delete |
+| `Shift+F10` or the menu key | Open the menu for the focused node, wire, or chip |
 | `+`, `-`, `0` | Zoom in, zoom out, fit |
 | `/`, `Ctrl+F` | Find |
 | `Esc` | Close a form or the inspector, or put a fact down |
