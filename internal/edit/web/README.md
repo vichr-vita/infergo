@@ -61,7 +61,7 @@ src/dom.ts           h, reconcile, holdsFocus, setText
 src/icons.ts         icon(name): the Lucide icons the page uses
 src/ui/              tokens.css and controls.css: the design system
 src/shell.css        base styles and the shell's layout
-src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky; dust.ts: the dust under the nodes; flashlight.ts: the light the pointer casts on a wire)
+src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky; dust.ts: the dust under the nodes; float.ts: the float of the nodes; flashlight.ts: the light the pointer casts on a wire)
 src/inspector/       region: the selected rule, fact, or edge
 src/history/         region: the undo journal, inside the History popover
 src/widgets/         shared parts: tooltip, toast, popover, context menu, combobox, inline forms
@@ -222,6 +222,21 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   `Starfield` takes an `onBeat` callback, which the canvas points at
   `Dust.beat`, so they stand still whenever the sky does and cost no frame of
   their own.
+- In Space mode every node floats a few units around its anchor
+  (`src/graph/float.ts`; see the note at its top). The float is a function of
+  each node's seed and the time, played to the node as a Web Animation of the
+  CSS `translate` property, which only the compositor runs.
+  That is why the overview tier's shifts of a node go into the transform that
+  places it, as `--shift-x` and `--shift-y` (graph.css, `#place`). The canvas
+  calls `Float.sync` with every node, the body it floats with, and the nodes
+  held still (selected, pressed or dragged, renamed, or at an end of a wire in
+  hand) after drawing the nodes and at the start and end of a gesture. Wires
+  and motes are not animated: `Starfield`'s `onPulse`, on every beat busy or
+  not, makes `Float` hand the canvas `floated`, which bends every wire to
+  `Float.offset` (`#bent`, beside the springs' offset) and moves the dust.
+  `#drawPositions` and `#drawDrifted` call `Float.pause` while nodes move, which
+  holds the loops until a beat finds the canvas at rest (`busy`). Positions and
+  the springs' `offsets` never include the float.
 - In Space mode a fine pointer over the canvas lights the nearest wire
   (`src/graph/flashlight.ts`, `#lightNearestWire` in `index.ts`). Once a
   frame it flattens each drawn wire path (`polylineOf`, kept while the path is
@@ -448,7 +463,7 @@ Browser tests rely on these. Keep them stable.
 | `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
-| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, and `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest). `positions()` are the saved positions even while nodes are in motion |
+| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest), and `float()`: `on` (nodes float: Space mode without reduced motion), `still` (the float stands still with the sky), and `offsets` (how far each floating node is drawn from where the springs put it, for its wires). `positions()` are the saved positions even while nodes are in motion |
 | `window.infergoSky` | read-only: `draws()`, how many times the sky has been drawn since the page loaded, and `alive()`, whether its idle loop is running, so a test can tell how often it draws at rest and that it stops when it should |
 
 ## Focus rule

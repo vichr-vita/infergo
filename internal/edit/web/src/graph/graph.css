@@ -420,8 +420,10 @@
   --text: var(--t1);
   width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--tile-room, 28px) + var(--text) * var(--scale) + var(--pad-right) + var(--slack)), calc(var(--w) + var(--chips-extra, 0px)));
   height: var(--tall);
-  /* A card that grows reaches up by --lift of its growth, so the results docked under it can stay where they are. */
-  translate: 0 calc(-1 * var(--lift, 0) * (var(--tall) - var(--base-h, 36px)));
+  /* A card that grows reaches up by --lift of its growth, so the results docked under it can stay where they are. A node
+     shifts through --shift-x and --shift-y, which index.ts adds to the transform that places it (#place): `translate`
+     is the float of Space mode (float.ts). */
+  --shift-y: calc(-1 * var(--lift, 0) * (var(--tall) - var(--base-h, 36px)));
   border-radius: max(var(--radius), calc(6px / var(--zoom, 1)));
 }
 .graph-viewport.overview .graph-nodes .node-rule.has-compact-results {
@@ -445,7 +447,7 @@
   /* A result docked under (or over) a rule whose card grew is drawn below (or above) that card: --lines is the
      rule's, --rule-pad its padding, and --push-f the share of its growth that pushes this way. Its place does not change. */
   --push: calc(var(--push-f, 0) * (max(36px, calc((2px + 2 * var(--rule-pad, 6px)) / var(--zoom, 1) + var(--lines, 1) * max(16px, calc(13px / var(--zoom, 1))))) - 36px));
-  translate: 0 var(--push);
+  --shift-y: var(--push);
 }
 .graph-viewport.overview .graph-nodes .node-fact .node-name { font-size: calc(12px * var(--scale)); line-height: max(16px, calc(12px / var(--zoom, 1))); }
 /* A docked result grows away from its rule's card: down from its top edge under it, up from its bottom edge over it. */
@@ -469,9 +471,10 @@
 .graph-viewport.overview .graph-nodes .node-fact:is(.rest, .named) {
   width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--icon-room, 20px) + var(--t-shown, var(--t)) * var(--scale) + var(--role-room, 0px) + var(--pad-right) + var(--slack)));
   height: max(26px, calc(14px / var(--zoom, 1)));
-  translate: calc(var(--w) - 100%) calc(var(--push) + (26px - 100%) * var(--grow-share));
+  --shift-x: calc(var(--w) - 100%);
+  --shift-y: calc(var(--push) + (26px - 100%) * var(--grow-share));
 }
-.graph-viewport.overview .graph-nodes .node-fact.grow-right:is(.rest, .named) { translate: 0 calc(var(--push) + (26px - 100%) * var(--grow-share)); }
+.graph-viewport.overview .graph-nodes .node-fact.grow-right:is(.rest, .named) { --shift-x: 0px; }
 /* Named on demand, a pill grows over its neighbours; the rule whose facts are named paints above them all, so the card
    being pointed at is never covered by a pill it named, and a press on it moves it. A fact pointed at, focused, or
    selected comes after the rules and paints over them in turn. */

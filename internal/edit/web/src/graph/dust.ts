@@ -10,7 +10,11 @@
 // changes, and `changed` whenever a node moves, resizes, or changes how lit it
 // is. A cloud follows where the stage says its node is drawn now, through a
 // drag and every spring, in the same frame (`changed` updates in a microtask,
-// before the frame is painted).
+// before the frame is painted). In Space mode the nodes float (float.ts), and
+// their dust floats with them: the haze and the motes are drawn where the float
+// has their node on each beat of the sky. A haze is soft all the way out, so a
+// beat behind its node's glide shows nothing, and an animation of its own would
+// double what the float costs the compositor.
 //
 // How it is drawn, and why. The haze of each node is a small canvas painted
 // once from the node's seed (`cloudOf`), again only when the node changes size
@@ -29,10 +33,11 @@
 // GPU, half of one without), and every cloud's haze and motes swayed as
 // layers of their own (a sixth of a core with a GPU, a quarter without).
 
+import type { Point } from '../protocol';
 import { currentTheme } from '../theme';
 import type { Rect } from './layout';
 import { round } from './paint';
-import { random } from './starfield';
+import { hash, random } from './starfield';
 import type { Transform } from './view';
 
 type Size = { width: number; height: number };
@@ -78,13 +83,6 @@ export type Mote = { x: number; y: number; radius: number; alpha: number; cool: 
 
 /** A node's cloud: its puffs, the box that holds them from the node's top-left, and its motes. */
 export type Cloud = { puffs: Puff[]; box: { x: number; y: number; width: number; height: number }; motes: Mote[] };
-
-/** FNV-1a: the seed of a node's cloud, so a node keeps its cloud on every load. */
-function hash(text: string): number {
-  let value = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) value = Math.imul(value ^ text.charCodeAt(i), 0x01000193);
-  return value >>> 0;
-}
 
 /**
  * The cloud of node `key` with a box of `size`: the same for the same key and
@@ -144,9 +142,9 @@ export function moteAt(mote: Mote, seconds: number): { x: number; y: number; alp
   };
 }
 
-/** What Dust needs from the canvas: every node drawn now, its box as drawn in canvas units, and how lit it is. */
+/** What Dust needs from the canvas: every node drawn now, its box as drawn in canvas units, how lit it is, and how far it floats from that box (float.ts). */
 export interface DustStage {
-  nodes(): Iterable<{ key: string; rect: Rect; glow: Glow }>;
+  nodes(): Iterable<{ key: string; rect: Rect; glow: Glow; float?: Point }>;
 }
 
 /** A soft round sprite of `colour`, drawn once and stamped for every puff or mote. */
@@ -185,7 +183,7 @@ const moteReach = 4;
 type Box = { x: number; y: number; width: number; height: number };
 
 /** One node's cloud on the page: its haze canvas and what it was painted and placed for, and how lit it is now. */
-type Drawn = { haze: HTMLCanvasElement; cloud: Cloud; width: number; height: number; light: number; transform: string; opacity: string; rect?: Rect; shine?: number };
+type Drawn = { haze: HTMLCanvasElement; cloud: Cloud; width: number; height: number; light: number; transform: string; opacity: string; rect?: Rect; float?: Point; shine?: number };
 
 export class Dust {
   readonly element = document.createElement('div');
@@ -276,11 +274,13 @@ export class Dust {
     const shown: { rect: Rect; drawn: Drawn }[] = [];
     const seen = new Set<string>();
     let easing = false;
-    for (const { key, rect, glow } of this.#stage.nodes()) {
+    for (const { key, rect, glow, float } of this.#stage.nodes()) {
       seen.add(key);
       const drawn = this.#cloud(key, rect);
       if (!drawn.rect || drawn.rect.x !== rect.x || drawn.rect.y !== rect.y || drawn.rect.width !== rect.width || drawn.rect.height !== rect.height) this.#stale = true;
+      if (drawn.float?.x !== float?.x || drawn.float?.y !== float?.y) this.#stale = true;
       drawn.rect = rect;
+      drawn.float = float;
       // Dimmed or gone, the motes fade too: the one change of light they show.
       const shine = Math.min(1, glowLight[glow]);
       if (drawn.shine !== shine) this.#stale = true;
@@ -289,7 +289,7 @@ export class Dust {
       drawn.light = Math.abs(target - drawn.light) < 0.01 ? target : drawn.light + (target - drawn.light) * follow;
       if (drawn.light !== target) easing = true;
       const { box } = drawn.cloud;
-      const transform = `translate(${round(rect.x + box.x)}px, ${round(rect.y + box.y)}px) scale(${round(spreadOf(drawn.light))})`;
+      const transform = `translate(${round(rect.x + (float?.x ?? 0) + box.x)}px, ${round(rect.y + (float?.y ?? 0) + box.y)}px) scale(${round(spreadOf(drawn.light))})`;
       const opacity = String(round(drawn.light / fullLight));
       if (drawn.transform !== transform) drawn.haze.style.transform = drawn.transform = transform;
       if (drawn.opacity !== opacity) drawn.haze.style.opacity = drawn.opacity = opacity;
@@ -334,9 +334,10 @@ export class Dust {
     for (const { rect, drawn } of this.#shown) {
       const shine = drawn.shine ?? 1;
       if (shine === 0) continue;
+      const float = drawn.float ?? { x: 0, y: 0 };
       for (const mote of drawn.cloud.motes) {
         const at = moteAt(mote, seconds);
-        const x = (rect.x + at.x) * k + panX, y = (rect.y + at.y) * k + panY;
+        const x = (rect.x + float.x + at.x) * k + panX, y = (rect.y + float.y + at.y) * k + panY;
         const reach = mote.radius * moteReach;
         if (x + reach < 0 || y + reach < 0 || x - reach > size.width || y - reach > size.height) continue;
         context.globalAlpha = at.alpha * shine;

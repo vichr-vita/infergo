@@ -352,7 +352,8 @@ screen size at any zoom. The delete question opens beside its node.
 
 In Space mode the canvas has weight. A node's saved position is its anchor,
 and the canvas may draw it a little away from that anchor while something is
-moving. It always comes back to exactly the saved position.
+moving, and a few units away as it floats at rest. Neither ever changes the
+saved position.
 
 - In Space mode a dragged node tugs the whole chain wired to it: the nodes
   wired straight to it lean after it by up to about 57 units, theirs by
@@ -392,10 +393,10 @@ moving. It always comes back to exactly the saved position.
   dragged node go around nothing but their own two nodes until it is let go,
   and then every wire takes its route again. Text never moves
   inside its node, and nothing blurs.
-- No node or wire moves at rest. The canvas draws frames only while a node
-  is away from its anchor, and every effect on the graph is one-shot. The
-  things that move by themselves are the Space sky and the dust under the
-  nodes (see Space mode).
+- In Light mode no node or wire moves at rest. The canvas draws frames only
+  while a node is away from its anchor, and every effect on the graph is
+  one-shot. The things that move by themselves are Space mode's: the sky, the
+  dust under the nodes, and the float of the nodes (see Space mode).
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
 - Light mode is still. A drag moves only the dragged node. Nothing steps
@@ -451,9 +452,9 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   crosses a quarter of the sky in 0.7 s, the first one 7 s after the sky
   comes alive and then one every 22 to 48 s: a 1.2 px line of `--star` that
   fades in and out. No star drifts.
-- That, and the motes of the dust, are the only motion in the editor that
-  nobody started, and the only exception to the rule against running
-  animation. It is kept cheap: a beat draws only the small boxes around the stars that changed, three times a
+- That, the motes of the dust, and the float of the nodes are the only
+  motion in the editor that nobody started, and the only exceptions to the
+  rule against running animation. It is kept cheap: a beat draws only the small boxes around the stars that changed, three times a
   second (30 for a shooting star, and only the box around its streak), never
   the whole sky and never at the display's rate. It stands still while the tab is hidden, the
   window has lost the focus, the author is dragging, or the canvas is moving
@@ -467,15 +468,37 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   its edges onto the sky, with a few motes of `--star` and `--star-cool` light
   in it, about 20 units out at most. A node's cloud is the same on every load
   and lies under the wires. It follows its node through a drag and every
-  spring. The motes drift a few units on slow loops of 16 to 30 s and twinkle
-  every 4 to 8 s; they move on the sky's beat, three times a second, and
-  stand still whenever the sky does. The haze itself never moves at rest. The
+  spring, and floats with it. The motes drift a few units on slow loops of 16
+  to 30 s and twinkle every 4 to 8 s; they move on the sky's beat, three times
+  a second, and stand still whenever the sky does. The haze itself moves only
+  with its node. The
   motes hide below zoom 0.5, where they would crowd into noise. Each haze is
   painted once into a small canvas that the compositor moves and fades; the
   motes of all nodes share one canvas over the view, like the stars. What
   costs at rest is how much of the window changes and how often, so the haze
   stays still and the motes take no frame of their own (`graph/dust.ts` has
   the measurements).
+- Every node floats, as if nothing held it up. At rest each card wanders 2.4
+  to 3.4 units from its anchor along each axis and back, on a loop of 20 to
+  30 s that crosses itself (two swings across to three up and down), from a
+  phase of its own, so no two cards move in step. A rule and the results
+  docked under it float as one. Nothing turns or tilts, the text stays
+  sharp enough to read, and the saved position never changes. The card's
+  dust floats with it and its wires stay on its ports. A card the author is
+  working with holds still: selected, pressed or dragged with what it
+  carries, being renamed, or at either end of a wire in hand, it eases onto
+  its anchor in 0.5 s, and when let go it eases back into its float. The
+  float moves only compositor layers, so the page does no style, layout, or
+  paint for it between beats; the wires and the dust follow on the sky's
+  beat, three times a second, bent to where their cards will be half a beat
+  later, so a wire's end is never more than about half a unit off its card.
+  The compositor still draws every frame while the cards float, and that
+  costs about a fifth of a core at rest (`graph/float.ts` has the
+  measurements). While the canvas moves nodes (a drag, the springs, a glide)
+  the float holds where it is and goes on from there once they settle, and it
+  stands still where the sky does for the page: in a hidden tab or an
+  unfocused window. Light mode and `prefers-reduced-motion: reduce` have none
+  of it.
 - A node lights up under the pointer, in keyboard focus, and in hand, and
   more when selected: the pointer gives it an `--input` border and an 18 px
   `--star-glow`, the hand `--glow`, the selection a 22 px `--primary-border`

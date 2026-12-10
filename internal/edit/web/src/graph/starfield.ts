@@ -6,7 +6,9 @@
 //
 // The sky is what moves in the editor while nobody touches it: some of its
 // stars twinkle, and now and then a shooting star crosses it. The motes of
-// the dust under the nodes (dust.ts) move on its beat (`onBeat`).
+// the dust under the nodes (dust.ts) move on its beat (`onBeat`), and the
+// wires follow the floating nodes (float.ts) on every beat, busy or not
+// (`onPulse`).
 // `ambient.rate` times a second a few of the stars that twinkle take a new
 // brightness, and only the small boxes around those are drawn again (a
 // shooting star, for under a second, `ambient.meteorRate` times a second,
@@ -63,6 +65,13 @@ export const ambient = {
   meteorFirst: 7,
   meteorEvery: [22, 48] as readonly [number, number],
 };
+
+/** FNV-1a: a seed from a node's key, so a node keeps its dust (dust.ts) and its float (float.ts) on every load. */
+export function hash(text: string): number {
+  let value = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) value = Math.imul(value ^ text.charCodeAt(i), 0x01000193);
+  return value >>> 0;
+}
 
 /** A small seeded generator (mulberry32), so the sky, and the dust under the nodes (dust.ts), are the same on every load. */
 export function random(seed: number): () => number {
@@ -178,6 +187,7 @@ export class Starfield {
   #halos: Record<Tint, HTMLCanvasElement> | undefined;
   readonly #busy: () => boolean;
   readonly #onBeat: () => void;
+  readonly #onPulse: (alive: boolean) => void;
   readonly #reduced = matchMedia('(prefers-reduced-motion: reduce)');
   /** Whether the window has the focus. Kept from the events: a test can take the focus away with one. */
   #focused = document.hasFocus();
@@ -195,10 +205,13 @@ export class Starfield {
    * `busy` says whether the canvas is moving nodes or the author is dragging: the sky stands still meanwhile, so it
    * never adds to the cost of a frame of motion. `onBeat` runs on each beat of the stars, just before the frame that
    * draws them, so whatever else moves at rest (the dust, dust.ts) is drawn in that frame and costs no frame of its own.
+   * `onPulse` runs with `true` on every beat, also while the canvas is busy, and with `false` when the sky stops, so
+   * the float of the nodes (float.ts) keeps its wires in step with it and stands still whenever the sky does.
    */
-  constructor(busy: () => boolean, onBeat: () => void) {
+  constructor(busy: () => boolean, onBeat: () => void, onPulse: (alive: boolean) => void) {
     this.#busy = busy;
     this.#onBeat = onBeat;
+    this.#onPulse = onPulse;
     this.element.className = 'graph-sky';
     this.element.setAttribute('aria-hidden', 'true');
     this.veil.className = 'graph-veil';
@@ -230,6 +243,7 @@ export class Starfield {
     if (alive) { this.#since = undefined; this.#timer = window.setTimeout(() => this.#beat(), 1000 / ambient.rate); return; }
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#onPulse(false);
     // A streak cut short is wiped, so a still sky never shows half a shooting star.
     if (this.#meteor?.drawn) this.#schedule([this.#meteor.drawn]);
     this.#meteor = undefined;
@@ -238,6 +252,7 @@ export class Starfield {
   /** One beat, and the timer of the next: sooner while a shooting star is in flight. */
   #beat() {
     this.#timer = window.setTimeout(() => this.#beat(), 1000 / (this.#meteor ? ambient.meteorRate : ambient.rate));
+    this.#onPulse(true);
     const now = performance.now() / 1000;
     const elapsed = this.#since === undefined ? 0 : now - this.#since;
     this.#since = now;

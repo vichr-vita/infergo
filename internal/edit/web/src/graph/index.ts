@@ -25,7 +25,9 @@
 //
 // Motion. `#positions` are the anchors, and a node is drawn at its anchor plus
 // the offset Motion gives it (#shown): motion.ts has the springs, the frame
-// loop, the glide, and the one-shot effects.
+// loop, the glide, and the one-shot effects. In Space mode every node also
+// floats a little around that (float.ts), on the compositor, and its wires
+// follow on the sky's beat (#bent).
 import {
   clusterForNode, clusterKey, compactableFacts, compactOwnerOf, deleteNote, edgeKey, factKey, factKind, fileClusterMembers, fileScope, hubDegree, isFoldableHub, lineageOf, nodeKeys, ruleFiles, ruleKey, verdictMessage,
   type CompactMap, type Edge, type FactInfo, type Graph, type Removal, type Verdict,
@@ -50,6 +52,7 @@ import {
   type Measure, type NodeContent, type Rect, type Route, type Size,
 } from './layout';
 import { Dust, type Glow } from './dust';
+import { Float } from './float';
 import { Flashlight, flashlight, nearestWire, polylineOf, type Polyline } from './flashlight';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
 import { Parts, round, setAttributes, svg } from './paint';
@@ -70,6 +73,8 @@ declare global {
       positions(): Record<string, Point>; transform(): Transform; truncated(): string[]; tier(): Tier;
       /** Whether the frame loop is running, the frames it has drawn since the page opened, and each node's offset from its anchor now. */
       motion(): { running: boolean; frames: number; offsets: Record<string, Point> };
+      /** Whether nodes float (Space mode), whether the float stands still with the sky, and how far each node floats for its wires now. */
+      float(): { on: boolean; still: boolean; offsets: Record<string, Point> };
     };
   }
 }
@@ -79,6 +84,7 @@ export const mount: Region = (root, store, shell) => {
   window.infergoCanvas = {
     positions: () => canvas.positions(), transform: () => ({ ...canvas.transform }), truncated: () => canvas.truncated(), tier: () => tierOf(canvas.transform.k),
     motion: () => canvas.motion(),
+    float: () => canvas.float(),
   };
 };
 
@@ -279,8 +285,9 @@ class Canvas implements CanvasCommands {
   /** Fact name currently hovered on an inline compact result chip, so leaving clears only our highlight. */
   #compactHover?: string;
   #minimap = new Minimap(centre => this.#centreOn(centre));
+  #float = new Float({ floated: keys => this.#drawFloated(keys), busy: () => this.#busy() });
   #dust = new Dust({ nodes: () => this.#dustNodes() });
-  #sky = new Starfield(() => this.#busy(), () => this.#dust.beat());
+  #sky = new Starfield(() => this.#busy(), () => this.#dust.beat(), alive => this.#float.pulse(alive));
   #flashlight = new Flashlight();
   /** Where a fine pointer is over the canvas, in client pixels, for the flashlight; undefined while it is elsewhere. */
   #pointer?: Point;
@@ -326,6 +333,10 @@ class Canvas implements CanvasCommands {
   #focused?: string;
   /** The fact under a wire pulled from a rule's port. */
   #pullOver?: string;
+  /** The node whose rename field is open: it holds still (float.ts). */
+  #renaming?: string;
+  /** The transform each node element was last placed with (#place). */
+  #placed = new WeakMap<HTMLElement, string>();
   /** Fact keys named on demand in the overview tier, and the rules whose wiring shows: see #namedFacts. */
   #named = new Set<string>();
   #showing = new Set<string>();
@@ -457,6 +468,10 @@ class Canvas implements CanvasCommands {
 
   motion(): { running: boolean; frames: number; offsets: Record<string, Point> } {
     return this.#motion.snapshot();
+  }
+
+  float(): { on: boolean; still: boolean; offsets: Record<string, Point> } {
+    return this.#float.snapshot();
   }
 
   truncated(): string[] {
@@ -835,6 +850,18 @@ class Canvas implements CanvasCommands {
   #shownRect(key: string): Rect | undefined {
     const at = this.#shown(key), size = this.#sizes.get(key);
     return at && size ? rectAt(at, size) : undefined;
+  }
+
+  /** How far node `key` is drawn from its anchor for its wires: its offset (#drift) and its float (float.ts); `onAnchor` itself when on it. */
+  #bent(key: string): Point {
+    const drift = this.#drift(key), float = this.#float.offset(key);
+    return float ? { x: drift.x + float.x, y: drift.y + float.y } : drift;
+  }
+
+  /** Node `key`'s box where it is drawn for its wires (#bent). */
+  #floatedRect(key: string): Rect | undefined {
+    const rect = this.#shownRect(key), float = this.#float.offset(key);
+    return rect && float ? { ...rect, x: rect.x + float.x, y: rect.y + float.y } : rect;
   }
 
   // ---- Positions ----------------------------------------------------------
@@ -1614,6 +1641,7 @@ class Canvas implements CanvasCommands {
     }
     this.#nodes.end();
     this.#drawNames(state);
+    this.#syncFloat();
     this.#dust.changed();
   }
 
@@ -1747,9 +1775,10 @@ class Canvas implements CanvasCommands {
     const at = this.#shown(key);
     const size = this.#sizes.get(key);
     if (!at || !size) return false;
-    const transform = `translate(${round(at.x)}px, ${round(at.y)}px)`;
-    const moved = element.style.transform !== transform;
-    if (moved) element.style.transform = transform;
+    // The overview's shifts (graph.css) go after the place; `translate` is left to the float (float.ts).
+    const transform = `translate(${round(at.x)}px, ${round(at.y)}px) translate(var(--shift-x, 0px), var(--shift-y, 0px))`;
+    const moved = this.#placed.get(element) !== transform;
+    if (moved) { element.style.transform = transform; this.#placed.set(element, transform); }
     // The detail width, and the name's width at 12 px, from which graph.css grows the node below the detail floor.
     const text = this.#texts.get(key);
     const one = text?.one ?? 0;
@@ -1765,6 +1794,7 @@ class Canvas implements CanvasCommands {
 
   /** Redraws everything that depends on where nodes are, after an anchor moved. Only Motion calls it (Stage.drawPositions), so it knows what is drawn adrift. */
   #drawPositions() {
+    if (this.#motion.running || this.#press?.moved) this.#float.pause();
     for (const [key, item] of this.#nodes.entries()) this.#place(item.element, key);
     const state = this.#store.state;
     this.#drawGroups(state);
@@ -1784,8 +1814,48 @@ class Canvas implements CanvasCommands {
     this.#dust.changed();
   }
 
+  /** Nodes `keys`, or every node, float somewhere new (FloatStage.floated): their wires bend there, and what hangs on the wires follows. */
+  #drawFloated(keys?: ReadonlySet<string>) {
+    for (const [key, route] of this.#routes) if (!keys || keys.has(route.from) || keys.has(route.to)) this.#bend(key);
+    const state = this.#store.state;
+    this.#drawWireStates(state);
+    this.#drawPending(state);
+  }
+
+  /**
+   * Tells the float (float.ts) every node drawn now, the body it floats with (a
+   * rule and the results docked under it are one, as in the springs), and the
+   * nodes held still: the selected one, the one pressed or dragged with what
+   * it carries, the ends of a wire in hand, and the one being renamed. Called
+   * whenever one of those may have changed.
+   */
+  #syncFloat() {
+    const state = this.#store.state;
+    const { graph, selection, held } = state;
+    const rects = this.#rects();
+    const bodyOf = new Map<string, string>();
+    for (const rule of graph.rules.keys()) for (const result of dockedResults(graph, rule, rects)) bodyOf.set(result, ruleKey(rule));
+    const still = new Set<string>();
+    const hold = (fact: string) => {
+      still.add(factKey(fact));
+      const owner = state.compactResults ? compactOwnerOf(graph, fact) : undefined;
+      if (owner) still.add(ruleKey(owner));
+    };
+    if (selection.rule) still.add(ruleKey(selection.rule));
+    if (selection.fact) hold(selection.fact);
+    if (this.#press) for (const key of [this.#press.key, ...this.#press.carried.map(result => result.key)]) still.add(key);
+    if (this.#pull) still.add(ruleKey(this.#pull.rule));
+    if (held) {
+      hold(held.fact.name);
+      if (held.over) still.add(ruleKey(held.over));
+    }
+    if (this.#renaming) still.add(this.#renaming);
+    this.#float.sync([...this.#nodes.entries()].map(([key, { element }]) => ({ key, seed: bodyOf.get(key) ?? key, element })), still);
+  }
+
   /** A frame of motion (Stage.drawDrifted): places the nodes `keys` where they are drawn now and, if that moved any, bends their wires. */
   #drawDrifted(keys: ReadonlySet<string>) {
+    this.#float.pause();
     const changed = new Set<string>();
     for (const key of keys) {
       const element = this.#nodes.get(key);
@@ -1935,14 +2005,14 @@ class Canvas implements CanvasCommands {
 
   /**
    * Draws wire `key` along its route, bent so that each end is where its node
-   * is drawn now (#shown). A held node's wire goes around nothing, so it is
-   * simply drawn again between the two nodes as shown: its turns stay round
-   * however its other end leans.
+   * is drawn now (#shown) and floats (#bent). A held node's wire goes around
+   * nothing, so it is simply drawn again between the two nodes as shown: its
+   * turns stay round however its other end leans.
    */
   #bend(key: string, group = this.#wires.get(key)) {
     const wire = this.#routes.get(key);
     if (!group || !wire) return;
-    const from = this.#drift(wire.from), to = this.#drift(wire.to);
+    const from = this.#bent(wire.from), to = this.#bent(wire.to);
     const still = from === onAnchor && to === onAnchor;
     const target = still ? wire.target : { ...wire.target, x: wire.target.x + to.x, y: wire.target.y + to.y };
     const heldShape = !still && wire.held
@@ -2108,8 +2178,8 @@ class Canvas implements CanvasCommands {
     return this.#motion.running || !!this.#press || !!this.#pull || !!this.#tile;
   }
 
-  /** Every node for the dust (DustStage.nodes in dust.ts): where it is drawn now, and how lit it is. */
-  *#dustNodes(): Iterable<{ key: string; rect: Rect; glow: Glow }> {
+  /** Every node for the dust (DustStage.nodes in dust.ts): where it is drawn now, how lit it is, and how far it floats. */
+  *#dustNodes(): Iterable<{ key: string; rect: Rect; glow: Glow; float?: Point }> {
     for (const [key, { element }] of this.#nodes.entries()) {
       const shown = this.#shownRect(key);
       if (!shown) continue;
@@ -2118,7 +2188,7 @@ class Canvas implements CanvasCommands {
         : classes.contains('dim') ? 'dim'
         : classes.contains('selected') ? 'selected'
           : key === this.#hovered || key === this.#focused || classes.contains('moving') ? 'hover' : 'rest';
-      yield { key, rect: this.#drawnRect(key, shown)!, glow };
+      yield { key, rect: this.#drawnRect(key, shown)!, glow, float: this.#float.offset(key) };
     }
   }
 
@@ -2162,13 +2232,13 @@ class Canvas implements CanvasCommands {
   #drawPending(state: State) {
     let d: string | undefined;
     if (this.#pull?.moved) {
-      const from = this.#shownRect(ruleKey(this.#pull.rule));
+      const from = this.#floatedRect(ruleKey(this.#pull.rule));
       if (from) d = pullPath({ x: from.x + from.width, y: from.y + from.height / 2 }, this.#pull.point, false);
     } else if (state.held) {
       const heldFact = state.held.fact.name;
       const owner = state.compactResults ? compactOwnerOf(state.graph, heldFact) : undefined;
-      const from = this.#shownRect(owner ? ruleKey(owner) : factKey(heldFact));
-      const target = state.held.over && state.held.verdict?.ok ? this.#shownRect(ruleKey(state.held.over)) : undefined;
+      const from = this.#floatedRect(owner ? ruleKey(owner) : factKey(heldFact));
+      const target = state.held.over && state.held.verdict?.ok ? this.#floatedRect(ruleKey(state.held.over)) : undefined;
       const point = dragPoint();
       const end = target ? { x: target.x, y: target.y + target.height / 2 } : point ? this.#view.toGraph(point) : undefined;
       if (from && end) d = pullPath({ x: from.x + from.width, y: from.y + from.height / 2 }, end, !!target);
@@ -2531,6 +2601,7 @@ class Canvas implements CanvasCommands {
       const client = { x: event.clientX, y: event.clientY };
       port.setPointerCapture(event.pointerId);
       this.#pull = { rule: keyName(key), pointerId: event.pointerId, start: client, last: client, point: this.#view.toGraph(client), moved: false };
+      this.#syncFloat();
       return;
     }
     const client = { x: event.clientX, y: event.clientY };
@@ -2541,6 +2612,7 @@ class Canvas implements CanvasCommands {
       key, pointerId: event.pointerId, start: client, last: client, grab: { x: pointer.x - shown.x, y: pointer.y - shown.y }, origin: at, moved: false, element,
       carried: this.#carriedBy(key),
     };
+    this.#syncFloat();
   }
 
   /**
@@ -2685,6 +2757,7 @@ class Canvas implements CanvasCommands {
     const press = this.#press;
     if (press && event.pointerId === press.pointerId) {
       this.#press = undefined;
+      this.#syncFloat();
       if (press.moved) {
         this.#endMove(press);
         const slid = this.#clearDrop(press);
@@ -2705,6 +2778,7 @@ class Canvas implements CanvasCommands {
     const pull = this.#pull;
     if (pull && event.pointerId === pull.pointerId) {
       this.#pull = undefined;
+      this.#syncFloat();
       this.#viewport.classList.remove('pulling');
       this.#drawPending(this.#store.state);
       this.#aimPull(undefined);
@@ -2785,6 +2859,7 @@ class Canvas implements CanvasCommands {
       this.#tile = undefined;
       document.documentElement.classList.remove('graph-dragging', 'graph-no-drop');
     }
+    this.#syncFloat();
   }
 
   #endMove(press: { element: HTMLElement; carried: readonly { key: string }[] }) {
@@ -3268,9 +3343,14 @@ class Canvas implements CanvasCommands {
       const node = this.#screenRect(key) ?? rect;
       return this.#offMinimap(clampBox({ x: node.x, y: node.y + node.height / 2 - size.height / 2 }, size, this.#uncovered(), 12, formProblemRoom), size);
     };
+    this.#renaming = key;
+    this.#syncFloat();
     this.#forms.rename(kind, keyName(key), place, rect.width * this.#view.transform.k, renamed => {
       this.#focusWhenDrawn = kind === 'rule' ? ruleKey(renamed) : factKey(renamed);
       this.#render();
+    }, () => {
+      this.#renaming = undefined;
+      this.#syncFloat();
     });
   }
 }
