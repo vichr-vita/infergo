@@ -42,9 +42,23 @@ func bonusModule(t *testing.T) string {
 	return dir
 }
 
+// writeFile replaces path with content in one step, by renaming a finished
+// temporary file over it. A write in place truncates first, and a watcher that
+// rereads between the truncate and the write records an empty file as an
+// outside edit of its own.
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	temp, err := os.CreateTemp(filepath.Dir(path), ".write-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = temp.WriteString(content)
+	err = errors.Join(err, temp.Chmod(0o644), temp.Close())
+	if err == nil {
+		err = os.Rename(temp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(temp.Name())
 		t.Fatal(err)
 	}
 }

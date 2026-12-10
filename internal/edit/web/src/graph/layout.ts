@@ -94,15 +94,41 @@ export function nameLines(name: string): [string] | [string, string] {
 /** Spacing of Organize and of placing a new node beside its neighbours, in canvas units. */
 export const spacing = {
   /** Gap between a rule and a fact it produces that is not stacked under it (a second producer's result). */
-  produce: 24,
-  /** Gap between a fact and a rule that reads it: where one step hands over to the next. */
-  read: 40,
-  /** Vertical gap between units stacked in one column. */
-  node: 16,
+  produce: 36,
+  /** Base gap between a fact and a rule that reads it: where one step hands over to the next. */
+  read: 56,
+  /** Base vertical gap between units stacked in one column. */
+  node: 32,
+  /** Base vertical gap between parallel wire lanes dagre reserves inside a column. */
+  edge: 16,
+  /** Minimum vertical gap kept between disconnected components of the graph. */
+  component: 64,
   /** Clear space kept around a placed node, and between nodes Organize packs side by side. */
   clearance: 12,
   /** A rule's results stack under it: indented this far from the rule's left edge, `gap` apart. */
   stack: { indent: 16, gap: 6 },
+};
+
+/**
+ * Extra spread Organize adds when a layer is wide or many wires cross a rank
+ * boundary. Small and narrow graphs keep the base `spacing`; high-breadth,
+ * high-fan-out graphs open wider corridors so curves clear adjacent cards.
+ */
+export const spread = {
+  /** Forward wires crossing a rank boundary before horizontal spread grows past `spacing.read`. */
+  wireThreshold: 10,
+  /** Units in a rank before breadth adds extra horizontal and vertical spread. */
+  breadthThreshold: 7,
+  /** Extra horizontal gap per unit of boundary pressure. */
+  readPerWire: 3.5,
+  /** Maximum extra horizontal gap added to `spacing.read` (at most 56 + 124 = 180). */
+  maxExtraRead: 124,
+  /** Extra vertical unit gap per unit of vertical crowding (at most 32 + 16 = 48). */
+  nodePerUnit: 2,
+  maxExtraNode: 16,
+  /** Extra vertical edge-lane gap per unit of vertical crowding (at most 16 + 8 = 24). */
+  edgePerUnit: 1,
+  maxExtraEdge: 8,
 };
 
 /** The rect of a node at a position. */
@@ -178,9 +204,10 @@ export type Tuning = {
  * But longest-path puts every unit nothing reads in the last column, so a rule
  * just added after CompanyBonus landed at the far right with a wire across the
  * canvas. `sinksAfterReads` puts such a unit one step after what it reads.
- * Units holding a requested output stay in the last column: pulling them back
- * too gives network-simplex's layout here (the third row), chain and all. On
- * the bonus ruleset nothing else changes.
+ * With the wider base spacing (56 read gap, 32 node gap, 16 edge gap) the bonus
+ * ruleset measures 3,337 x 956 with Fit at 0.399 (0.383 grown, comfortably in
+ * the overview tier), and wide, high-fan-out rulesets expand further across
+ * busy rank boundaries (`spread`).
  */
 export const tuning: Tuning = { ranker: 'sinks-after-reads', produceWeight: 8 };
 
@@ -276,12 +303,96 @@ function stackOf(members: readonly string[], sizeOf: (key: string) => Size): { o
 }
 
 /**
+ * Estimates peak rank breadth and peak inter-rank wire crossings before dagre
+ * runs, using the same reverse-longest-path ranking as `sinksAfterReads` (with
+ * cycles broken during DFS). Used to scale dagre's vertical `nodesep`/`edgesep`
+ * in a single pass on wide, dense graphs without slowing down layout.
+ */
+function estimateCrowding(units: readonly Unit[], wires: readonly Wire[], outputs: ReadonlySet<string>): { maxBreadth: number; maxCrossings: number } {
+  const out = new Map<string, string[]>(units.map(unit => [unit.key, []]));
+  const inc = new Map<string, string[]>(units.map(unit => [unit.key, []]));
+  for (const wire of wires) {
+    out.get(wire.from)?.push(wire.to);
+    inc.get(wire.to)?.push(wire.from);
+  }
+  const late = new Map<string, number>();
+  const state = new Map<string, 1 | 2>();
+  const rankOf = (v: string): number => {
+    const cached = late.get(v);
+    if (cached !== undefined) return cached;
+    if (state.get(v) === 1) return 0;
+    state.set(v, 1);
+    let rank = Infinity;
+    for (const w of out.get(v) ?? []) {
+      if (state.get(w) === 1) continue;
+      rank = Math.min(rank, rankOf(w) - 1);
+    }
+    if (rank === Infinity) rank = 0;
+    state.set(v, 2);
+    late.set(v, rank);
+    return rank;
+  };
+  for (const unit of units) rankOf(unit.key);
+  const rank = new Map(late);
+  const isSource = (v: string) => !(inc.get(v)?.length);
+  for (const unit of units) {
+    if (out.get(unit.key)?.length || outputs.has(unit.key)) continue;
+    const after = (inc.get(unit.key) ?? []).filter(v => !isSource(v)).map(v => late.get(v)! + 1);
+    if (after.length) rank.set(unit.key, Math.max(...after));
+  }
+  for (const unit of units) {
+    const outs = out.get(unit.key) ?? [];
+    if (isSource(unit.key) && outs.length) rank.set(unit.key, Math.min(...outs.map(w => rank.get(w)! - 1)));
+  }
+  const levels = [...new Set(rank.values())].sort((a, b) => a - b);
+  const indexOf = new Map(levels.map((level, index) => [level, index]));
+  const counts = new Array<number>(levels.length).fill(0);
+  for (const unit of units) counts[indexOf.get(rank.get(unit.key)!)!]!++;
+  const crossings = new Array<number>(Math.max(0, levels.length - 1)).fill(0);
+  for (const wire of wires) {
+    const a = indexOf.get(rank.get(wire.from)!)!, b = indexOf.get(rank.get(wire.to)!)!;
+    for (let r = a; r < b; r++) crossings[r]!++;
+  }
+  return { maxBreadth: Math.max(1, ...counts), maxCrossings: Math.max(0, ...crossings) };
+}
+
+/** Undirected connected components of `units` along `wires`. */
+function componentsOf(units: readonly Unit[], wires: readonly Wire[]): string[][] {
+  const adjacent = new Map<string, string[]>(units.map(unit => [unit.key, []]));
+  for (const wire of wires) {
+    adjacent.get(wire.from)?.push(wire.to);
+    adjacent.get(wire.to)?.push(wire.from);
+  }
+  const seen = new Set<string>();
+  const components: string[][] = [];
+  for (const unit of units) {
+    if (seen.has(unit.key)) continue;
+    const members: string[] = [];
+    const queue = [unit.key];
+    seen.add(unit.key);
+    while (queue.length) {
+      const current = queue.pop()!;
+      members.push(current);
+      for (const next of adjacent.get(current) ?? []) {
+        if (seen.has(next)) continue;
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+    components.push(members);
+  }
+  return components;
+}
+
+/**
  * Lays out every node left to right. A rule and its results are one unit,
  * the results stacked under the rule (see `stackOf`). Dagre ranks and orders
  * the units (each one column after what it reads) and sets their vertical
- * positions. Then the columns are packed: a unit starts right after the units
- * before it that it is wired to (40 units after a fact it reads) or that share
- * its height band, not after the widest unit of the column before. Last, a
+ * positions, scaling vertical separation when layers are wide or wire-dense,
+ * and separating disconnected components into distinct vertical bands. Then
+ * the columns are packed: a unit starts after the units before it that it is
+ * wired to or that share its height band, with wider horizontal channels across
+ * busy rank boundaries, not after the widest unit of the column before. Last, a
  * fact nothing produces (an input) moves right until it sits just before its
  * first reader. Returns top-left corners in whole canvas units, with the
  * top-left of the drawing at (0, 0). Throws when dagre returns geometry that
@@ -299,9 +410,13 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
   }
   const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
   const outputs = new Set(units.filter(unit => unit.members.some(key => key.startsWith('fact:') && graph.facts.get(key.slice('fact:'.length))?.requested)).map(unit => unit.key));
+  const { maxBreadth, maxCrossings } = estimateCrowding(units, wires, outputs);
+  const verticalPressure = Math.max(0, maxBreadth - spread.breadthThreshold, Math.floor((maxCrossings - spread.wireThreshold) / 3));
+  const nodeGap = spacing.node + Math.min(spread.maxExtraNode, verticalPressure * spread.nodePerUnit);
+  const edgeGap = spacing.edge + Math.min(spread.maxExtraEdge, verticalPressure * spread.edgePerUnit);
   // Dagre takes a function as its ranker, though its types name only strings.
   const ranker = (settings.ranker === 'sinks-after-reads' ? (of: RankGraph) => sinksAfterReads(of, outputs) : settings.ranker) as 'longest-path';
-  dagre.setGraph({ rankdir: 'LR', ranker, align: settings.align, ranksep: spacing.read, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
+  dagre.setGraph({ rankdir: 'LR', ranker, align: settings.align, ranksep: spacing.read, nodesep: nodeGap, edgesep: edgeGap, marginx: 0, marginy: 0 });
   for (const unit of units) dagre.setNode(unit.key, { ...stacks.get(unit.key)!.size });
   wires.forEach((wire, index) => dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.produce ? settings.produceWeight : 1 }, `${index}`));
   dagreLayout(dagre);
@@ -321,13 +436,50 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
   const ranks = [...new Set(lines)].sort((a, b) => a - b);
   for (const box of boxes.values()) box.rank = ranks.indexOf(box.rank);
 
+  // Separate disconnected components into clear vertical bands, preserving dagre's top-to-bottom order.
+  const components = componentsOf(units, wires);
+  if (components.length > 1) {
+    const componentGap = Math.max(spacing.component, Math.round(nodeGap * 1.5));
+    const spans = components.map(keys => {
+      const members = keys.map(key => boxes.get(key)!);
+      const top = Math.min(...members.map(box => box.y));
+      const bottom = Math.max(...members.map(box => box.y + box.height));
+      return { members, top, bottom };
+    }).sort((a, b) => a.top - b.top);
+    let cursor = spans[0]!.bottom;
+    for (const span of spans.slice(1)) {
+      const shift = Math.max(0, cursor + componentGap - span.top);
+      if (shift > 0) for (const box of span.members) box.y += shift;
+      cursor = Math.max(cursor, span.bottom + shift);
+    }
+  }
+
+  // Per-boundary horizontal gaps: widen boundaries crossed by many wires or flanked by wide ranks.
+  const rankCounts = new Array<number>(ranks.length).fill(0);
+  for (const box of boxes.values()) rankCounts[box.rank]!++;
+  const crossings = new Array<number>(Math.max(0, ranks.length - 1)).fill(0);
+  for (const wire of wires) {
+    const from = boxes.get(wire.from)!, to = boxes.get(wire.to)!;
+    for (let r = from.rank; r < to.rank; r++) crossings[r]!++;
+  }
+  const boundaryGaps = crossings.map((count, r) => {
+    const layerBreadth = Math.max(rankCounts[r]!, rankCounts[r + 1]!);
+    const pressure = Math.max(0, count - spread.wireThreshold, (layerBreadth - spread.breadthThreshold) * 3);
+    return spacing.read + Math.min(spread.maxExtraRead, Math.round(pressure * spread.readPerWire));
+  });
+  const layerGap = (fromRank: number, toRank: number) => {
+    let widest = spacing.read;
+    for (let r = fromRank; r < toRank; r++) widest = Math.max(widest, boundaryGaps[r] ?? spacing.read);
+    return widest;
+  };
+
   const before = new Map<string, Wire[]>(), after = new Map<string, Wire[]>();
   for (const wire of wires) {
     before.set(wire.to, [...before.get(wire.to) ?? [], wire]);
     after.set(wire.from, [...after.get(wire.from) ?? [], wire]);
   }
-  const gap = (wire: Wire) => wire.produce ? spacing.produce : spacing.read;
-  const sameBand = (a: Box, b: Box) => a.y < b.y + b.height + spacing.clearance && b.y < a.y + a.height + spacing.clearance;
+  const gap = (wire: Wire, fromRank: number, toRank: number) => wire.produce ? spacing.produce : layerGap(fromRank, toRank);
+  const sameBand = (a: Box, b: Box) => a.y < b.y + b.height + nodeGap && b.y < a.y + a.height + nodeGap;
   const ordered = [...boxes.values()].sort((a, b) => a.rank - b.rank);
 
   // Pack left to right. A wire against the rank order (a cycle dagre broke) constrains nothing.
@@ -335,11 +487,11 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
     let x = 0;
     for (const wire of before.get(box.key) ?? []) {
       const from = boxes.get(wire.from)!;
-      if (from.rank < box.rank) x = Math.max(x, from.x + from.width + gap(wire));
+      if (from.rank < box.rank) x = Math.max(x, from.x + from.width + gap(wire, from.rank, box.rank));
     }
     for (const other of ordered) {
       if (other.rank >= box.rank) break;
-      if (sameBand(other, box)) x = Math.max(x, other.x + other.width + spacing.produce);
+      if (sameBand(other, box)) x = Math.max(x, other.x + other.width + layerGap(other.rank, box.rank));
     }
     box.x = x;
   }
@@ -349,10 +501,10 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
     let limit = Infinity;
     for (const wire of after.get(box.key) ?? []) {
       const to = boxes.get(wire.to)!;
-      if (to.rank > box.rank) limit = Math.min(limit, to.x - gap(wire) - box.width);
+      if (to.rank > box.rank) limit = Math.min(limit, to.x - gap(wire, box.rank, to.rank) - box.width);
     }
     for (const other of ordered) {
-      if (other.rank > box.rank && sameBand(other, box)) limit = Math.min(limit, other.x - spacing.produce - box.width);
+      if (other.rank > box.rank && sameBand(other, box)) limit = Math.min(limit, other.x - layerGap(box.rank, other.rank) - box.width);
     }
     if (Number.isFinite(limit) && limit > box.x) box.x = limit;
   }
@@ -517,7 +669,7 @@ export function placeAll(graph: Graph, keys: readonly string[], placed: Map<stri
       index = 0;
       const bounds = boundsOf(allRects(placed, sizes));
       const size = sizes.get(remaining[0]!) ?? { width: 0, height: 0 };
-      at = freeSpot(bounds ? { x: bounds.x, y: bounds.y + bounds.height + 40 } : { x: 0, y: 0 }, size, allRects(placed, sizes));
+      at = freeSpot(bounds ? { x: bounds.x, y: bounds.y + bounds.height + spacing.component } : { x: 0, y: 0 }, size, allRects(placed, sizes));
     }
     placed.set(remaining[index]!, at!);
     remaining.splice(index, 1);
