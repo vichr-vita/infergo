@@ -434,17 +434,21 @@ export class Simulation {
   // box tests for the tens of nodes a ruleset has; bucket the bodies in a grid when rulesets reach a thousand nodes.
   #keepApart(parted?: ReadonlySet<number>) {
     const bodies = this.#bodies, states = this.#states, count = bodies.length, margin = springs.margin;
+    // During a drag every body is a little off its anchor, so nearly every pair gets here: the boxes are worked
+    // out once and a pair that is clear, as nearly all are, costs four comparisons.
+    const boxes = bodies.map((_, index) => this.#box(index));
     for (let low = 0; low < count; low++) {
       for (let high = low + 1; high < count; high++) {
+        const one = boxes[low]!, other = boxes[high]!;
+        if (one.x + one.width + margin <= other.x || other.x + other.width + margin <= one.x
+          || one.y + one.height + margin <= other.y || other.y + other.height + margin <= one.y) continue;
         const a = states[low]!, b = states[high]!;
         if (!(a.x || a.y || b.x || b.y) || this.#together.has(low * count + high)) continue;
         if ((this.#fixed[low] && (a.x || a.y)) || (this.#fixed[high] && (b.x || b.y))) continue;
         const further = Math.hypot(a.x, a.y) >= Math.hypot(b.x, b.y) ? low : high;
         const mover = !parted?.has(further) ? further : further === low ? high : low;
         if (parted?.has(mover)) continue;
-        const state = states[mover]!, rect = bodies[mover]!.rect, wall = this.#box(mover === low ? high : low);
-        if (rect.x + state.x + rect.width + margin <= wall.x || rect.x + state.x >= wall.x + wall.width + margin
-          || rect.y + state.y + rect.height + margin <= wall.y || rect.y + state.y >= wall.y + wall.height + margin) continue;
+        const state = states[mover]!, rect = bodies[mover]!.rect, wall = boxes[mover === low ? high : low]!;
         // The largest share of its offset at which the mover clears the wall, on either axis.
         const shares = [
           state.x > 0 ? (wall.x - rect.x - rect.width - margin) / state.x : -1,
@@ -463,6 +467,7 @@ export class Simulation {
         }
         state.x *= share;
         state.y *= share;
+        boxes[mover] = this.#box(mover);
       }
     }
   }
