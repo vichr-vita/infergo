@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
+import { largeModel } from '../mock';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, bentPath, besideNeighbours, detourAround, heldRoute, looseRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  arrow, avoidSpacing, bentPath, besideNeighbours, bus, busTrunks, busWireRoute, detourAround, fileFrames, heldRoute, looseRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, spread, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -534,4 +535,111 @@ test('the nearest free spot is the least move up or down out of the way, in its 
   const clear = nearestFree(box(150, 10), column);
   assert.deepEqual(clear, { x: 150, y: 4 * 48 + 36 + gap });
   assert.ok(!column.some(rect => overlaps({ ...box(0, 0), ...clear }, rect, gap)));
+});
+
+test('C1: organize groups multi-file rulesets into cohesive non-overlapping vertical file bands while keeping downstream files on the right', () => {
+  const large = deriveGraph(largeModel());
+  const largeSizes = sizesOf(large);
+  const pos = organize(large, largeSizes);
+  assert.equal(pos.size, nodeKeys(large).length);
+  assertNoOverlap(pos, largeSizes);
+
+  // Compute the vertical band of each rule-bearing file (rules + docked produced facts).
+  const rects = new Map([...pos].map(([key, at]) => [key, rectAt(at, largeSizes.get(key)!)] as const));
+  const spans = new Map<string, { top: number; bottom: number; minX: number; maxX: number }>();
+  for (const rule of large.rules.values()) {
+    const members = [ruleKey(rule.id), ...dockedResults(large, rule.id, rects)].map(key => rects.get(key)!);
+    const box = boundsOf(members)!;
+    const prev = spans.get(rule.file);
+    spans.set(rule.file, prev
+      ? { top: Math.min(prev.top, box.y), bottom: Math.max(prev.bottom, box.y + box.height), minX: Math.min(prev.minX, box.x), maxX: Math.max(prev.maxX, box.x + box.width) }
+      : { top: box.y, bottom: box.y + box.height, minX: box.x, maxX: box.x + box.width });
+  }
+  assert.equal(spans.size, 7);
+
+  // Every pair of rule-bearing files occupies disjoint vertical bands separated by at least spacing.band.
+  const orderedBands = [...spans.entries()].sort((a, b) => a[1].top - b[1].top);
+  for (let index = 1; index < orderedBands.length; index++) {
+    const [prevFile, prev] = orderedBands[index - 1]!;
+    const [currFile, curr] = orderedBands[index]!;
+    const gap = curr.top - prev.bottom;
+    assert.ok(gap >= spacing.band, `band gap between ${prevFile} and ${currFile} is ${gap} (expected >= ${spacing.band})`);
+  }
+
+  // Downstream aggregator file decision.go sits cleanly to the right of upstream domain files.
+  const decision = spans.get('decision.go')!;
+  for (const upstream of ['eligibility.go', 'income.go', 'liabilities.go', 'scoring.go']) {
+    assert.ok(decision.minX > spans.get(upstream)!.maxX, `decision.go (${decision.minX}) sits right of ${upstream} (${spans.get(upstream)!.maxX})`);
+  }
+});
+
+test('C1: fileFrames returns frames for clean multi-file bands, empty for single-file bonus, and auto-hides overlapping or polluted frames', () => {
+  // Single rule-bearing file (bonus.go): no frames.
+  assert.deepEqual(fileFrames(graph, organize(graph, sizes), sizes), []);
+
+  // Multi-file organized largeModel: all 7 rule-bearing files get clean non-overlapping frames.
+  const large = deriveGraph(largeModel());
+  const largeSizes = sizesOf(large);
+  const pos = organize(large, largeSizes);
+  const frames = fileFrames(large, pos, largeSizes);
+  assert.equal(frames.length, 7);
+  for (let i = 0; i < frames.length; i++) {
+    for (let j = i + 1; j < frames.length; j++) {
+      assert.ok(!overlaps(frames[i]!.rect, frames[j]!.rect), `${frames[i]!.file} frame overlaps ${frames[j]!.file} frame`);
+    }
+  }
+
+  // Dragging a rule from eligibility.go right onto income.go's band hides both colliding frames while preserving untouched files.
+  const scattered = new Map(pos);
+  const incomeSpot = pos.get('rule:TotalGrossIncome')!;
+  scattered.set('rule:AgeEligible', { x: incomeSpot.x, y: incomeSpot.y + 4 });
+  const afterScatter = fileFrames(large, scattered, largeSizes);
+  const shown = new Set(afterScatter.map(frame => frame.file));
+  assert.equal(shown.has('eligibility.go'), false, 'scattered eligibility.go frame hides');
+  assert.equal(shown.has('income.go'), false, 'invaded income.go frame hides');
+  assert.equal(shown.has('decision.go'), true, 'untouched decision.go frame stays visible');
+});
+
+test('A2: busTrunks allocates parallel offset broadcast and aggregator trunks and routes whole attached orthogonal wires with obstacle fallback', () => {
+  const large = deriveGraph(largeModel());
+  const largeSizes = sizesOf(large);
+  const pos = organize(large, largeSizes);
+  const rects = new Map([...pos].map(([key, at]) => [key, rectAt(at, largeSizes.get(key)!)] as const));
+  const buses = busTrunks(large, rects);
+
+  // All 3 high-fan-out broadcast inputs get distinct parallel trunks separated by at least bus.laneGap.
+  const broadcastXs = ['fact:productTier', 'fact:applicantRegion', 'fact:referenceRateBps'].map(key => {
+    const x = buses.broadcast.get(key);
+    assert.ok(x !== undefined, `${key} has a broadcast trunk`);
+    return x;
+  }).sort((a, b) => a - b);
+  assert.ok(broadcastXs[1]! - broadcastXs[0]! >= bus.laneGap, 'first two broadcast trunks offset by laneGap');
+  assert.ok(broadcastXs[2]! - broadcastXs[1]! >= bus.laneGap, 'second and third broadcast trunks offset by laneGap');
+
+  // All 4 aggregator sink rules (>= 5 reads) get collector trunks.
+  for (const key of ['rule:RiskAssessment', 'rule:OfferTerms', 'rule:FinalDecision', 'rule:DecisionAudit']) {
+    assert.ok(buses.aggregator.has(key), `${key} has an aggregator trunk`);
+  }
+
+  // Verify port attachment and cornered shape on a broadcast wire and an aggregator wire.
+  const fromRect = rects.get('fact:applicantRegion')!;
+  const toRect = rects.get('rule:AgeEligible')!;
+  const trunkX = buses.broadcast.get('fact:applicantRegion')!;
+  const route = busWireRoute(fromRect, toRect, trunkX, [])!;
+  assert.ok(route, 'bus route produced');
+  assert.ok('corners' in route.shape, 'bus route uses cornered shape');
+  assert.equal(route.shape.radius, bus.radius);
+  assert.deepEqual(route.shape.corners[0], { x: fromRect.x + fromRect.width, y: fromRect.y + fromRect.height / 2 });
+  assert.deepEqual(route.shape.corners.at(-1), { x: toRect.x - arrow.length, y: toRect.y + toRect.height / 2 });
+  // Works cleanly with bentPath during Space-mode drags.
+  assert.equal(bentPath(route.shape, { x: 0, y: 0 }, { x: 0, y: 0 }), route.d);
+
+  // Graceful fallback to undefined (so caller falls back to wireRoute):
+  // 1) Span too narrow.
+  assert.equal(busWireRoute({ x: 0, y: 0, width: 100, height: 26 }, { x: 120, y: 80, width: 120, height: 36 }, 110, []), undefined);
+  // 2) Backward wire.
+  assert.equal(busWireRoute({ x: 400, y: 0, width: 100, height: 26 }, { x: 100, y: 80, width: 120, height: 36 }, 250, []), undefined);
+  // 3) Unrelated obstacle intersecting the vertical trunk segment.
+  const obstacle: Rect = { x: trunkX - 20, y: Math.min(fromRect.y, toRect.y), width: 40, height: Math.abs(toRect.y - fromRect.y) + 40 };
+  assert.equal(busWireRoute(fromRect, toRect, trunkX, [obstacle]), undefined);
 });

@@ -32,7 +32,45 @@
 :root.graph-dragging.graph-no-drop, :root.graph-dragging.graph-no-drop * { cursor: no-drop; }
 
 .graph-scene { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.graph-groups { position: absolute; left: 0; top: 0; pointer-events: none; }
 .graph-nodes { position: absolute; left: 0; top: 0; }
+
+/* Whisper-quiet passive file group frames, rendered beneath the wires. */
+.graph-group {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--muted) 22%, transparent);
+  pointer-events: none;
+  transition: opacity 120ms, border-color 120ms;
+}
+.graph-group.active { border-color: var(--primary-border); }
+.graph-group.dim { opacity: 0.28; }
+.graph-group.isolated-out { opacity: 0.04; }
+.graph-group.isolated-out .graph-group-label { pointer-events: none; }
+.graph-group-label {
+  appearance: none;
+  position: absolute;
+  left: 10px;
+  top: 4px;
+  margin: 0;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: 500 10px/14px var(--font-mono);
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: color 120ms, background-color 120ms;
+}
+.graph-group-label:hover { background: var(--accent); color: var(--foreground); }
+.graph-group-label[aria-pressed="true"] { background: var(--primary-surface); color: var(--primary); }
+.graph-group-label:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* Wires: thin, secondary to the nodes. Strokes keep their screen width at any zoom. */
 .graph-wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -67,6 +105,8 @@
 .graph-wires .wire.dim-strong .wire-line, .graph-wires .wire.dim-strong .wire-arrow { opacity: 0.12; }
 .graph-wires .wire.isolated-out .wire-line, .graph-wires .wire.isolated-out .wire-arrow { opacity: 0.04; }
 .graph-wires .wire.isolated-out .wire-hit { pointer-events: none; }
+.graph-wires .wire.hub-folded .wire-line, .graph-wires .wire.hub-folded .wire-arrow { opacity: 0; }
+.graph-wires .wire.hub-folded .wire-hit { pointer-events: none; }
 /* Every wire is drawn whole, from port to port, at every zoom and during every gesture. Resting wires stay under the
    nodes; only active wires (lit, selected, pointed at, direct/lineage, fresh, in error, or on a cycle) get a copy in
    the layer above the nodes, so they never disappear behind a card. The copy is fainter: where no node is, it lies on
@@ -149,6 +189,40 @@
 .node-fact.kind-output .node-icon { color: var(--primary); }
 .node-fact.no-producer { border-style: dashed; border-color: var(--error); }
 .node-fact.no-producer .node-icon { color: var(--error-foreground); }
+
+/* Clickable wire-degree badge on foldable hub nodes: positioned on the corner so nodeSize() never changes. */
+.node-hub {
+  appearance: none;
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  margin: 0;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: linear-gradient(var(--muted) 0 0), var(--card);
+  color: var(--muted-foreground);
+  font: 600 10px/14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 120ms, background-color 120ms, color 120ms;
+}
+.node-hub[hidden] { display: none; }
+.node-rule .node-hub { left: -6px; bottom: -8px; }
+.node-fact .node-hub { right: 6px; top: -10px; }
+.node-hub:hover { border-color: var(--input); color: var(--foreground); }
+.node-hub:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.node-hub[aria-pressed="true"] {
+  border-color: var(--primary-border);
+  background: linear-gradient(var(--primary-surface) 0 0), var(--card);
+  color: var(--primary);
+}
 
 /* Ports: the out port at the right edge pulls a wire. Shown on hover, focus, and selection, always on touch. */
 .port {
@@ -303,11 +377,28 @@
 .graph-viewport.no-tiles { --tile-room: 0px; }
 .graph-viewport.no-tiles .graph-nodes .node-tile { display: none; }
 
+.graph-viewport:is(.overview, .far) .graph-group {
+  border-width: calc(1px / var(--zoom, 1));
+  border-radius: max(var(--radius-lg), calc(8px / var(--zoom, 1)));
+}
+.graph-viewport.overview .graph-group-label {
+  font-size: min(16px, calc(10px / var(--zoom, 1)));
+  line-height: 1.3;
+}
+.graph-viewport.far .graph-group-label { visibility: hidden; pointer-events: none; }
+.graph-viewport.overview .graph-nodes .node-hub {
+  min-width: calc(18px / max(var(--zoom, 1), 0.55));
+  height: calc(16px / max(var(--zoom, 1), 0.55));
+  padding: 0 calc(5px / max(var(--zoom, 1), 0.55));
+  border-width: calc(1px / var(--zoom, 1));
+  font-size: calc(10px / max(var(--zoom, 1), 0.55));
+  line-height: 1;
+}
 /* Below zoom 0.35 every node is a small outline of itself: a card or a pill with its own fill and a border kept at
    1 px on screen, --muted-foreground for a rule, --edge for a fact, --primary for a requested output, so it still
    reads as a card or a pill and rules stand out. Nothing moves; text, icons, badges, and Edit hide, and the tooltip
    names the node. */
-.graph-viewport.far .graph-nodes :is(.node-name, .node-icon, .node-tile, .node-badge, .node-count, .node-edit) { visibility: hidden; }
+.graph-viewport.far .graph-nodes :is(.node-name, .node-icon, .node-tile, .node-badge, .node-count, .node-edit, .node-hub) { visibility: hidden; }
 .graph-viewport.far .graph-nodes .node { border-width: calc(1px / var(--zoom, 1)); box-shadow: none; }
 .graph-viewport.far .graph-nodes .node-rule { border-color: var(--muted-foreground); }
 .graph-viewport.far .graph-nodes .node-fact { border-color: var(--edge); }

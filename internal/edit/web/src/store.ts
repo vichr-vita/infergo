@@ -4,7 +4,7 @@
 // click, keyboard) and every server call. README.md has a worked example.
 import type { Api, Connection, Result } from './api';
 import {
-  addReadOp, deriveGraph, edgeKey, renamedFact, renamedRule, sameOp, verdict, verdictMessage, verdicts,
+  addReadOp, deriveGraph, edgeKey, isFoldableHub, renamedFact, renamedRule, sameOp, verdict, verdictMessage, verdicts,
   type Edge, type FactInfo, type Graph, type Verdict,
 } from './derive';
 import type {
@@ -90,6 +90,8 @@ export type State = {
   isolated: boolean;
   /** Active file scope paths selected in the top bar. Empty means all files. */
   fileFilter: ReadonlySet<string>;
+  /** Foldable hub node keys (`fact:...` or `rule:...`) whose resting wires are hidden. */
+  foldedHubs: ReadonlySet<string>;
 };
 
 type Watcher = { run(state: State): void };
@@ -126,7 +128,7 @@ export class Store {
     this.#state = {
       model, graph, valuesEnabled: false, history: { entries: [], cursor: 0 },
       selection: {}, connection: 'connecting', backend: api.kind, writing: 0,
-      query: '', isolated: false, fileFilter: new Set(),
+      query: '', isolated: false, fileFilter: new Set(), foldedHubs: new Set(),
     };
   }
 
@@ -385,6 +387,30 @@ export class Store {
     if (this.#state.fileFilter.size) this.#set({ fileFilter: new Set() });
   }
 
+  /** Toggles resting-wire folding for hub node `key` (`fact:...` or `rule:...`). */
+  toggleFoldHub(key: string) {
+    const current = this.#state.foldedHubs;
+    if (!current.has(key) && !isFoldableHub(this.#state.graph, key)) return;
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    this.#set({ foldedHubs: next });
+  }
+
+  /** Replaces folded hubs with `keys`, keeping only keys that are foldable hubs in the current graph. */
+  setFoldedHubs(keys: Iterable<string>) {
+    const next = new Set<string>();
+    for (const key of keys) if (isFoldableHub(this.#state.graph, key)) next.add(key);
+    const current = this.#state.foldedHubs;
+    if (next.size === current.size && [...next].every(key => current.has(key))) return;
+    this.#set({ foldedHubs: next });
+  }
+
+  /** Unfolds all folded hub nodes. */
+  unfoldAllHubs() {
+    if (this.#state.foldedHubs.size) this.#set({ foldedHubs: new Set() });
+  }
+
   setScenario(scenario?: string) {
     this.#set({ scenario });
   }
@@ -488,16 +514,18 @@ export class Store {
   // or fact is checked against it, so no region ever sees a dangling name.
   #onModel(model: Model) {
     const graph = deriveGraph(model);
-    const { selection, highlight, held, preview, isolated, fileFilter } = this.#state;
+    const { selection, highlight, held, preview, isolated, fileFilter, foldedHubs } = this.#state;
     const nextSelection = followSelection(selection, this.#state.graph, graph);
     const knownFiles = new Set(model.files.map(entry => entry.path));
     const prunedFiles = [...fileFilter].filter(file => knownFiles.has(file));
+    const prunedHubs = [...foldedHubs].filter(key => isFoldableHub(graph, key));
     const next: Partial<State> = {
       model, graph,
       selection: nextSelection,
       isolated: hasSelection(nextSelection) ? isolated : false,
       highlight: highlight && graph.facts.has(highlight) ? highlight : undefined,
       ...(prunedFiles.length !== fileFilter.size ? { fileFilter: new Set(prunedFiles) } : {}),
+      ...(prunedHubs.length !== foldedHubs.size ? { foldedHubs: new Set(prunedHubs) } : {}),
     };
     let previewOp = preview?.op;
     if (held) {

@@ -7,7 +7,7 @@
 // carries a renamed node's position to its new name. Organize is the one
 // thing that lays out everything, with dagre left to right.
 import { Graph as Dagre, layout as dagreLayout, type EdgeLabel, type GraphLabel, type NodeLabel } from '@dagrejs/dagre';
-import { factKey, nodeKeys, renamedFact, renamedRule, ruleKey, type Graph } from '../derive';
+import { factKey, hubFoldThreshold, nodeKeys, renamedFact, renamedRule, ruleKey, type Graph } from '../derive';
 import type { Point } from '../protocol';
 
 export type { Point } from '../protocol';
@@ -103,10 +103,31 @@ export const spacing = {
   edge: 16,
   /** Minimum vertical gap kept between disconnected components of the graph. */
   component: 64,
+  /** Minimum vertical gap kept between file bands in a multi-file ruleset. */
+  band: 48,
   /** Clear space kept around a placed node, and between nodes Organize packs side by side. */
   clearance: 12,
   /** A rule's results stack under it: indented this far from the rule's left edge, `gap` apart. */
   stack: { indent: 16, gap: 6 },
+};
+
+/** Soft padding around a file's rules and docked results for its passive background frame. */
+export const framePadding = { top: 24, right: 14, bottom: 12, left: 14 };
+
+/** Shared-trunk ("bus") orthogonal wire routing thresholds and geometry. */
+export const bus = {
+  /** Minimum forward read wires leaving a fact to route along a shared broadcast trunk. */
+  fanOut: 4,
+  /** Minimum forward read wires entering a rule to route along a shared collector trunk. */
+  fanIn: 5,
+  /** Horizontal offset between parallel trunks sharing a channel. */
+  laneGap: 9,
+  /** Minimum horizontal leg leaving a source port or entering a target arrowhead. */
+  minStub: 14,
+  /** Corner radius of orthogonal bus bends. */
+  radius: 6,
+  /** Minimum clearance a vertical trunk keeps from unrelated obstacle nodes. */
+  margin: 8,
 };
 
 /**
@@ -151,14 +172,14 @@ export function boundsOf(rects: Iterable<Rect>): Rect | undefined {
 }
 
 /** A wire of the canvas as a directed pair of node keys, and whether it is a produce (rule to its result). */
-type Wire = { from: string; to: string; produce: boolean };
+type Wire = { from: string; to: string; produce: boolean; weight?: number };
 
-/** Wires of the canvas: rule to each fact it produces, fact to each rule that reads it. */
-function wiresOf(graph: Graph): Wire[] {
-  return graph.edges.map(edge => edge.kind === 'produce'
-    ? { from: ruleKey(edge.rule), to: factKey(edge.fact), produce: true }
-    : { from: factKey(edge.fact), to: ruleKey(edge.rule), produce: false });
-}
+/** Dagre edge weights used by Organize to favour local domain chains over broadcast/sink hubs. */
+export const orderingWeights = {
+  hub: 0.15,
+  crossFile: 1,
+  sameFile: 3,
+};
 
 /** The dagre settings Organize orders nodes with. Exported so experiments can compare settings. */
 export type Tuning = {
@@ -384,6 +405,238 @@ function componentsOf(units: readonly Unit[], wires: readonly Wire[]): string[][
   return components;
 }
 
+type LayoutBox = { key: string; rank: number; x: number; y: number; width: number; height: number };
+
+/**
+ * Groups rule units of one connected component into coherent vertical bands by
+ * Go source file while keeping every rule at its topological Dagre rank.
+ * Single-file inputs travel with their file's band; multi-file inputs settle
+ * near their readers' vertical centre in a clear slot of their own rank.
+ */
+function arrangeFileBands(graph: Graph, component: readonly LayoutBox[], wires: readonly Wire[], nodeGap: number) {
+  const byKey = new Map(component.map(box => [box.key, box]));
+  const adjacent = new Map<string, string[]>(component.map(box => [box.key, []]));
+  for (const wire of wires) {
+    if (!byKey.has(wire.from) || !byKey.has(wire.to)) continue;
+    adjacent.get(wire.from)!.push(wire.to);
+    adjacent.get(wire.to)!.push(wire.from);
+  }
+
+  const ruleFileOf = (key: string) => key.startsWith('rule:') ? graph.rules.get(key.slice('rule:'.length))?.file : undefined;
+  const groups = new Map<string, LayoutBox[]>();
+  const ruleUnitsByFile = new Map<string, LayoutBox[]>();
+  const sharedFacts: LayoutBox[] = [];
+
+  for (const box of component) {
+    const file = ruleFileOf(box.key);
+    if (file) {
+      let list = groups.get(file);
+      if (!list) groups.set(file, list = []);
+      list.push(box);
+      let rules = ruleUnitsByFile.get(file);
+      if (!rules) ruleUnitsByFile.set(file, rules = []);
+      rules.push(box);
+      continue;
+    }
+    const neighbourFiles = new Set<string>();
+    for (const other of adjacent.get(box.key) ?? []) {
+      const otherFile = ruleFileOf(other);
+      if (otherFile) neighbourFiles.add(otherFile);
+    }
+    if (neighbourFiles.size === 1) {
+      const [only] = neighbourFiles;
+      let list = groups.get(only!);
+      if (!list) groups.set(only!, list = []);
+      list.push(box);
+    } else {
+      sharedFacts.push(box);
+    }
+  }
+  if (ruleUnitsByFile.size < 2) return;
+
+  // Order files by their Dagre median vertical centre (preserving crossing-minimized file order),
+  // tie-breaking by file path for full determinism.
+  const medianY = (list: readonly LayoutBox[]) => {
+    const ys = list.map(box => box.y + box.height / 2).sort((a, b) => a - b);
+    const mid = Math.floor(ys.length / 2);
+    return ys.length % 2 ? ys[mid]! : (ys[mid - 1]! + ys[mid]!) / 2;
+  };
+  const files = [...ruleUnitsByFile.keys()].sort((a, b) => medianY(ruleUnitsByFile.get(a)!) - medianY(ruleUnitsByFile.get(b)!) || a.localeCompare(b));
+
+  const bandGap = Math.max(spacing.band, nodeGap + 20);
+  const placedByRank = new Map<number, LayoutBox[]>();
+  const bandSpans: { top: number; bottom: number; minRank: number; maxRank: number }[] = [];
+  let cursor = 0;
+
+  for (const file of files) {
+    const members = groups.get(file)!;
+    const memberSet = new Set(members.map(box => box.key));
+    const byRank = new Map<number, LayoutBox[]>();
+    for (const box of members) {
+      let col = byRank.get(box.rank);
+      if (!col) byRank.set(box.rank, col = []);
+      col.push(box);
+    }
+    const rankHeights = new Map<number, number>();
+    const localY = new Map<string, number>();
+    for (const [rank, col] of byRank) {
+      col.sort((a, b) => a.y - b.y || a.key.localeCompare(b.key));
+      let y = 0;
+      for (const box of col) {
+        localY.set(box.key, y);
+        y += box.height + nodeGap;
+      }
+      rankHeights.set(rank, Math.max(0, y - nodeGap));
+    }
+    const bandHeight = Math.max(0, ...rankHeights.values());
+    // Vertically centre each rank's stack inside the band first.
+    for (const [rank, col] of byRank) {
+      const offset = (bandHeight - rankHeights.get(rank)!) / 2;
+      for (const box of col) localY.set(box.key, localY.get(box.key)! + offset);
+    }
+    // Refine shorter ranks toward the mean centre Y of their intra-file neighbours in adjacent ranks.
+    const sortedRanks = [...byRank.keys()].sort((a, b) => a - b);
+    for (const rank of sortedRanks) {
+      const height = rankHeights.get(rank)!;
+      if (height >= bandHeight) continue;
+      const col = byRank.get(rank)!;
+      const centres: number[] = [];
+      for (const box of col) {
+        for (const other of adjacent.get(box.key) ?? []) {
+          if (!memberSet.has(other)) continue;
+          const nb = byKey.get(other)!;
+          if (nb.rank === rank) continue;
+          centres.push(localY.get(other)! + nb.height / 2);
+        }
+      }
+      if (!centres.length) continue;
+      const mean = centres.reduce((sum, v) => sum + v, 0) / centres.length;
+      const offset = clamp(mean - height / 2, 0, bandHeight - height);
+      let y = offset;
+      for (const box of col) {
+        localY.set(box.key, y);
+        y += box.height + nodeGap;
+      }
+    }
+
+    for (const box of members) {
+      box.y = cursor + localY.get(box.key)!;
+      let col = placedByRank.get(box.rank);
+      if (!col) placedByRank.set(box.rank, col = []);
+      col.push(box);
+    }
+    const fileRules = ruleUnitsByFile.get(file)!;
+    const minRank = Math.min(...fileRules.map(box => box.rank));
+    const maxRank = Math.max(...fileRules.map(box => box.rank));
+    const top = Math.min(...fileRules.map(box => box.y));
+    const bottom = Math.max(...fileRules.map(box => box.y + box.height));
+    bandSpans.push({ top, bottom, minRank, maxRank });
+    cursor += bandHeight + bandGap;
+  }
+
+  // Place multi-file / broadcast non-rule units near their neighbours' vertical centre,
+  // clearing every unit in the same rank by at least `nodeGap` (and preferring slots clear of file frames).
+  sharedFacts.sort((a, b) => a.rank - b.rank || a.y - b.y || a.key.localeCompare(b.key));
+  for (const box of sharedFacts) {
+    const neighbours = (adjacent.get(box.key) ?? []).map(key => byKey.get(key)!).filter(other => !sharedFacts.includes(other));
+    const targetY = neighbours.length
+      ? neighbours.reduce((sum, nb) => sum + nb.y + nb.height / 2, 0) / neighbours.length - box.height / 2
+      : box.y;
+    const col = placedByRank.get(box.rank) ?? [];
+    const straddling = bandSpans.filter(span => span.minRank <= box.rank && box.rank <= span.maxRank);
+    const candidates = [
+      targetY,
+      ...col.flatMap(other => [other.y - box.height - nodeGap, other.y + other.height + nodeGap]),
+      ...straddling.flatMap(span => [
+        span.top - framePadding.top - box.height - spacing.clearance,
+        span.bottom + framePadding.bottom + spacing.clearance,
+      ]),
+    ];
+    const clearsCol = (y: number) => col.every(other => y + box.height + nodeGap <= other.y || other.y + other.height + nodeGap <= y);
+    const clearsFrames = (y: number) => straddling.every(span =>
+      y + box.height + spacing.clearance <= span.top - framePadding.top || span.bottom + framePadding.bottom + spacing.clearance <= y);
+
+    let bestY: number | undefined;
+    let bestDist = Infinity;
+    for (const y of candidates) {
+      const dist = Math.abs(y - targetY);
+      if (dist < bestDist && clearsCol(y) && clearsFrames(y)) { bestY = y; bestDist = dist; }
+    }
+    if (bestY === undefined) {
+      for (const y of candidates) {
+        const dist = Math.abs(y - targetY);
+        if (dist < bestDist && clearsCol(y)) { bestY = y; bestDist = dist; }
+      }
+    }
+    box.y = bestY ?? targetY;
+    col.push(box);
+    placedByRank.set(box.rank, col);
+  }
+}
+
+/** A whisper-quiet passive frame wrapping one Go file's rules and docked results. */
+export type FileFrame = { file: string; rect: Rect };
+
+/**
+ * Passive group frames for a multi-file ruleset: one softly padded bounding box
+ * per rule-bearing Go file (covering its rules and their docked results).
+ * Returns empty for single-file rulesets, and auto-hides any file whose frame
+ * overlaps another file's frame or contains a rule from another file so manual
+ * scattering never produces broken overlapping boxes.
+ */
+export function fileFrames(graph: Graph, positions: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): FileFrame[] {
+  const byFile = new Map<string, string[]>();
+  for (const rule of graph.rules.values()) {
+    let list = byFile.get(rule.file);
+    if (!list) byFile.set(rule.file, list = []);
+    list.push(rule.id);
+  }
+  if (byFile.size < 2) return [];
+
+  const rects = new Map<string, Rect>();
+  for (const [key, at] of positions) {
+    const size = sizes.get(key);
+    if (size) rects.set(key, rectAt(at, size));
+  }
+
+  const raw: FileFrame[] = [];
+  for (const [file, ruleIds] of byFile) {
+    const memberRects: Rect[] = [];
+    for (const id of ruleIds) {
+      const ruleRect = rects.get(ruleKey(id));
+      if (!ruleRect) continue;
+      memberRects.push(ruleRect);
+      for (const resultKey of dockedResults(graph, id, rects)) {
+        const resultRect = rects.get(resultKey);
+        if (resultRect) memberRects.push(resultRect);
+      }
+    }
+    const inner = boundsOf(memberRects);
+    if (!inner) continue;
+    raw.push({
+      file,
+      rect: {
+        x: Math.round(inner.x - framePadding.left),
+        y: Math.round(inner.y - framePadding.top),
+        width: Math.round(inner.width + framePadding.left + framePadding.right),
+        height: Math.round(inner.height + framePadding.top + framePadding.bottom),
+      },
+    });
+  }
+
+  return raw.filter(frame => {
+    for (const other of raw) {
+      if (other.file !== frame.file && overlaps(frame.rect, other.rect)) return false;
+    }
+    for (const rule of graph.rules.values()) {
+      if (rule.file === frame.file) continue;
+      const rect = rects.get(ruleKey(rule.id));
+      if (rect && overlaps(frame.rect, rect)) return false;
+    }
+    return true;
+  });
+}
+
 /**
  * Lays out every node left to right. A rule and its results are one unit,
  * the results stacked under the rule (see `stackOf`). Dagre ranks and orders
@@ -402,11 +655,30 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
   const sizeOf = (key: string) => sizes.get(key) ?? { width: 120, height: 30 };
   const { units, unitOf } = unitsOf(graph);
   const stacks = new Map(units.map(unit => [unit.key, stackOf(unit.members, sizeOf)]));
+  const ruleFiles = new Set([...graph.rules.values()].map(rule => rule.file));
+  const multiFile = ruleFiles.size >= 2;
   // Wires between units. A rule's own results and a rule reading its own result (a cycle) join nothing.
+  // High-fan-out/fan-in hub reads are deweighted so broadcast/sink edges do not outvote local chains;
+  // in multi-file rulesets, intra-file reads get higher affinity than cross-file reads.
   const wires: Wire[] = [];
-  for (const wire of wiresOf(graph)) {
-    const from = unitOf.get(wire.from), to = unitOf.get(wire.to);
-    if (from && to && from !== to) wires.push({ from, to, produce: wire.produce });
+  for (const edge of graph.edges) {
+    const produce = edge.kind === 'produce';
+    const rawFrom = produce ? ruleKey(edge.rule) : factKey(edge.fact);
+    const rawTo = produce ? factKey(edge.fact) : ruleKey(edge.rule);
+    const from = unitOf.get(rawFrom), to = unitOf.get(rawTo);
+    if (!from || !to || from === to) continue;
+    let weight: number;
+    if (produce) {
+      weight = settings.produceWeight;
+    } else {
+      const factInfo = graph.facts.get(edge.fact);
+      const ruleInfo = graph.rules.get(edge.rule);
+      const isHub = (factInfo?.readers.length ?? 0) >= hubFoldThreshold || (ruleInfo?.reads.length ?? 0) >= hubFoldThreshold;
+      const sameFile = multiFile && from.startsWith('rule:') && to.startsWith('rule:')
+        && graph.rules.get(from.slice('rule:'.length))?.file === ruleInfo?.file;
+      weight = isHub ? orderingWeights.hub : sameFile ? orderingWeights.sameFile : orderingWeights.crossFile;
+    }
+    wires.push({ from, to, produce, weight });
   }
   const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
   const outputs = new Set(units.filter(unit => unit.members.some(key => key.startsWith('fact:') && graph.facts.get(key.slice('fact:'.length))?.requested)).map(unit => unit.key));
@@ -418,7 +690,7 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
   const ranker = (settings.ranker === 'sinks-after-reads' ? (of: RankGraph) => sinksAfterReads(of, outputs) : settings.ranker) as 'longest-path';
   dagre.setGraph({ rankdir: 'LR', ranker, align: settings.align, ranksep: spacing.read, nodesep: nodeGap, edgesep: edgeGap, marginx: 0, marginy: 0 });
   for (const unit of units) dagre.setNode(unit.key, { ...stacks.get(unit.key)!.size });
-  wires.forEach((wire, index) => dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.produce ? settings.produceWeight : 1 }, `${index}`));
+  wires.forEach((wire, index) => dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.weight ?? 1 }, `${index}`));
   dagreLayout(dagre);
 
   // Dagre puts every node of a rank on one vertical line, so the line is the rank.
@@ -436,8 +708,14 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
   const ranks = [...new Set(lines)].sort((a, b) => a - b);
   for (const box of boxes.values()) box.rank = ranks.indexOf(box.rank);
 
-  // Separate disconnected components into clear vertical bands, preserving dagre's top-to-bottom order.
+  // In multi-file rulesets, group each file's rule units into coherent vertical bands while keeping every rule at its
+  // natural topological rank. Cross-cutting downstream files stay on the right and all nodes stay overlap-free.
   const components = componentsOf(units, wires);
+  if (multiFile) {
+    for (const keys of components) arrangeFileBands(graph, keys.map(key => boxes.get(key)!), wires, nodeGap);
+  }
+
+  // Separate disconnected components into clear vertical bands, preserving dagre's top-to-bottom order.
   if (components.length > 1) {
     const componentGap = Math.max(spacing.component, Math.round(nodeGap * 1.5));
     const spans = components.map(keys => {
@@ -790,6 +1068,195 @@ export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly
     if (points) return polyline(points);
   }
   return polyline(detourAround(start, end, from, to, nodes));
+}
+
+/** Dedicated vertical trunk X coordinates for broadcast fan-out facts and aggregator fan-in rules. */
+export type BusTrunks = {
+  broadcast: ReadonlyMap<string, number>;
+  aggregator: ReadonlyMap<string, number>;
+};
+
+/** Whether a vertical trunk segment at `x` from `y1` to `y2` clears every rect in `obstacles` by `margin`. */
+function verticalClear(x: number, y1: number, y2: number, obstacles: readonly Rect[], margin = 2): boolean {
+  const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
+  for (const rect of obstacles) {
+    if (x > rect.x - margin && x < rect.x + rect.width + margin && bottom > rect.y - margin && top < rect.y + rect.height + margin) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Allocates shared vertical orthogonal trunks ("buses") for high-fan-out
+ * broadcast facts (`>= bus.fanOut` forward reads) and high-fan-in aggregator
+ * rules (`>= bus.fanIn` forward reads). Parallel trunks sharing a vertical
+ * corridor are offset by `bus.laneGap` so adjacent hubs form crisp parallel
+ * rails rather than a single overlapping curtain.
+ */
+export function busTrunks(graph: Graph, rects: ReadonlyMap<string, Rect>): BusTrunks {
+  const broadcast = new Map<string, number>();
+  const aggregator = new Map<string, number>();
+
+  // Docked results share their producer's unit, as in #drawWires.
+  const unitOf = new Map<string, string>();
+  for (const id of graph.rules.keys()) {
+    for (const result of dockedResults(graph, id, rects)) unitOf.set(result, ruleKey(id));
+  }
+
+  type ForwardRead = { from: string; to: string; source: Rect; target: Rect };
+  const bySource = new Map<string, ForwardRead[]>();
+  const byTarget = new Map<string, ForwardRead[]>();
+  for (const edge of graph.edges) {
+    if (edge.kind !== 'read') continue;
+    const from = factKey(edge.fact), to = ruleKey(edge.rule);
+    const source = rects.get(from), target = rects.get(to);
+    if (!source || !target) continue;
+    if ((target.x - arrow.length) - (source.x + source.width) < 2 * bus.minStub) continue;
+    const item: ForwardRead = { from, to, source, target };
+    let out = bySource.get(from);
+    if (!out) bySource.set(from, out = []);
+    out.push(item);
+    let inc = byTarget.get(to);
+    if (!inc) byTarget.set(to, inc = []);
+    inc.push(item);
+  }
+
+  const allEntries = [...rects.entries()];
+  const obstaclesFor = (from: string, to: string) => {
+    const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
+    return allEntries.flatMap(([key, rect]) => own.has(key) ? [] : [rect]);
+  };
+
+  const allocated: { x: number; top: number; bottom: number }[] = [];
+  const overlapsSpan = (aTop: number, aBottom: number, bTop: number, bBottom: number) => aTop <= bBottom && bTop <= aBottom;
+
+  // Broadcast fan-out hubs (sorted deterministically left-to-right, top-to-bottom).
+  const sources = [...bySource.entries()]
+    .filter(([, list]) => list.length >= bus.fanOut)
+    .sort(([aKey, aList], [bKey, bList]) => {
+      const a = aList[0]!.source, b = bList[0]!.source;
+      return (a.x + a.width) - (b.x + b.width) || a.y - b.y || aKey.localeCompare(bKey);
+    });
+
+  for (const [from, list] of sources) {
+    const source = list[0]!.source;
+    const startX = source.x + source.width;
+    const startY = source.y + source.height / 2;
+    const targetKeys = new Set(list.map(item => item.to));
+    const ys = [startY, ...list.map(item => item.target.y + item.target.height / 2)];
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+
+    let x = startX + bus.minStub + 4;
+    for (let step = 0; step < 24; step++) {
+      let moved = false;
+      // Clear any same-column obstacle overlapping the vertical span.
+      for (const [key, rect] of allEntries) {
+        if (key === from || targetKeys.has(key) || unitOf.get(key) === unitOf.get(from)) continue;
+        if (!overlapsSpan(top, bottom, rect.y - bus.margin, rect.y + rect.height + bus.margin)) continue;
+        if (rect.x <= startX + bus.minStub && rect.x + rect.width + bus.margin > x) {
+          x = rect.x + rect.width + bus.margin;
+          moved = true;
+        }
+      }
+      // Offset from any already-allocated trunk sharing this vertical corridor.
+      for (const other of allocated) {
+        if (overlapsSpan(top, bottom, other.top, other.bottom) && Math.abs(x - other.x) < bus.laneGap) {
+          x = other.x + bus.laneGap;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+
+    const trunkX = Math.round(x * 10) / 10;
+    let valid = 0;
+    for (const item of list) {
+      const endX = item.target.x - arrow.length;
+      const endY = item.target.y + item.target.height / 2;
+      if (trunkX >= startX + bus.minStub && trunkX <= endX - bus.minStub
+        && verticalClear(trunkX, startY, endY, obstaclesFor(item.from, item.to))) {
+        valid++;
+      }
+    }
+    if (valid >= 2) {
+      broadcast.set(from, trunkX);
+      allocated.push({ x: trunkX, top, bottom });
+    }
+  }
+
+  // Aggregator fan-in hubs (sorted deterministically right-to-left, top-to-bottom).
+  const targets = [...byTarget.entries()]
+    .filter(([, list]) => list.length >= bus.fanIn)
+    .sort(([aKey, aList], [bKey, bList]) => {
+      const a = aList[0]!.target, b = bList[0]!.target;
+      return b.x - a.x || a.y - b.y || aKey.localeCompare(bKey);
+    });
+
+  for (const [to, list] of targets) {
+    const target = list[0]!.target;
+    const endX = target.x - arrow.length;
+    const endY = target.y + target.height / 2;
+    const sourceKeys = new Set(list.map(item => item.from));
+    const ys = [endY, ...list.map(item => item.source.y + item.source.height / 2)];
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+
+    let x = endX - bus.minStub - 4;
+    for (let step = 0; step < 24; step++) {
+      let moved = false;
+      for (const [key, rect] of allEntries) {
+        if (key === to || sourceKeys.has(key) || unitOf.get(key) === to) continue;
+        if (!overlapsSpan(top, bottom, rect.y - bus.margin, rect.y + rect.height + bus.margin)) continue;
+        if (rect.x + rect.width >= endX - bus.minStub && rect.x - bus.margin < x) {
+          x = rect.x - bus.margin;
+          moved = true;
+        }
+      }
+      for (const other of allocated) {
+        if (overlapsSpan(top, bottom, other.top, other.bottom) && Math.abs(x - other.x) < bus.laneGap) {
+          x = other.x - bus.laneGap;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+
+    const trunkX = Math.round(x * 10) / 10;
+    let valid = 0;
+    for (const item of list) {
+      const startX = item.source.x + item.source.width;
+      const startY = item.source.y + item.source.height / 2;
+      if (trunkX >= startX + bus.minStub && trunkX <= endX - bus.minStub
+        && verticalClear(trunkX, startY, endY, obstaclesFor(item.from, item.to))) {
+        valid++;
+      }
+    }
+    if (valid >= 2) {
+      aggregator.set(to, trunkX);
+      allocated.push({ x: trunkX, top, bottom });
+    }
+  }
+
+  return { broadcast, aggregator };
+}
+
+/**
+ * Routes a forward read wire orthogonally via vertical trunk `trunkX` as one
+ * whole port-to-port cornered `Route`, stopping cleanly at the arrowhead base.
+ * Returns undefined so the caller can fall back to `wireRoute()` whenever the
+ * span is too narrow, the wire runs backward, or the vertical trunk segment
+ * would intersect an unrelated obstacle node.
+ */
+export function busWireRoute(from: Rect, to: Rect, trunkX: number, nodes: readonly Rect[] = []): Route | undefined {
+  const start = { x: from.x + from.width, y: from.y + from.height / 2 };
+  const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
+  if (end.x - start.x < 2 * bus.minStub) return undefined;
+  if (trunkX < start.x + bus.minStub || trunkX > end.x - bus.minStub) return undefined;
+  if (!verticalClear(trunkX, start.y, end.y, nodes)) return undefined;
+  const points = Math.abs(start.y - end.y) < 0.5
+    ? [start, end]
+    : [start, { x: trunkX, y: start.y }, { x: trunkX, y: end.y }, end];
+  return { ...cornered(points, bus.radius), crosses: hitCount(sample(points), nodes) > 0 };
 }
 
 /**

@@ -28,16 +28,24 @@ export type Header = {
   glyph: HTMLElement;
   title: HTMLElement;
   trailing: HTMLElement;
+  foldHub: HTMLButtonElement;
   isolate: HTMLButtonElement;
   close: HTMLButtonElement;
   setIsolated(on: boolean): void;
+  setFoldHub(options?: { key: string; degree: number; folded: boolean }): void;
 };
 
-/** The header row: a kind icon, the name as a focusable heading, room for a badge, Isolate, and Close. */
+/** The header row: a kind icon, the name as a focusable heading, room for a badge, optional Fold hub, Isolate, and Close. */
 export function header(store: Store): Header {
   const glyph = h('span', { class: 'inspector-glyph' });
   const title = h('h2', { class: 'inspector-title mono', tabindex: '-1' });
   const trailing = h('span', { class: 'inspector-trailing' });
+  let hubKey: string | undefined;
+  const foldHub = h('button', {
+    type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'data-action': 'fold-hub',
+    'aria-label': 'Fold hub wires', 'aria-pressed': 'false', 'data-tip': 'Fold hub wires', hidden: true,
+  }, icon('eye-off'));
+  foldHub.addEventListener('click', () => { if (hubKey) store.toggleFoldHub(hubKey); });
   const isolate = h('button', {
     type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'data-action': 'isolate',
     'aria-label': 'Isolate lineage', 'aria-pressed': 'false', 'aria-keyshortcuts': 'F',
@@ -54,7 +62,16 @@ export function header(store: Store): Header {
     isolate.setAttribute('aria-label', label);
     isolate.dataset.tip = label;
   };
-  return { element: h('header', { class: 'inspector-header' }, glyph, title, trailing, isolate, close), glyph, title, trailing, isolate, close, setIsolated };
+  const setFoldHub = (options?: { key: string; degree: number; folded: boolean }) => {
+    hubKey = options?.key;
+    foldHub.hidden = !options;
+    if (!options) return;
+    foldHub.setAttribute('aria-pressed', String(options.folded));
+    const label = options.folded ? `Show ${options.degree} hub wires` : `Fold ${options.degree} hub wires`;
+    foldHub.setAttribute('aria-label', label);
+    foldHub.dataset.tip = label;
+  };
+  return { element: h('header', { class: 'inspector-header' }, glyph, title, trailing, foldHub, isolate, close), glyph, title, trailing, foldHub, isolate, close, setIsolated, setFoldHub };
 }
 
 /** Sets an icon element's glyph only when it changes. */

@@ -25,7 +25,7 @@
 // Motion. `#positions` are the anchors, and a node is drawn at its anchor plus
 // the offset Motion gives it (#shown): motion.ts has the springs, the frame
 // loop, the glide, and the one-shot effects.
-import { deleteNote, edgeKey, factKey, factKind, fileScope, lineageOf, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
+import { deleteNote, edgeKey, factKey, factKind, fileScope, hubDegree, isFoldableHub, lineageOf, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
 import { icon, type IconName } from '../icons';
@@ -40,7 +40,7 @@ import { canvasItems, edgeItems, factGlyph, factItems, ruleItems, type CanvasCom
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
+  arrowPath, bentPath, boundsOf, busTrunks, busWireRoute, dockedResults, fileFrames, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
   type Measure, type NodeContent, type Rect, type Route, type Size,
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
@@ -120,6 +120,9 @@ const formProblemRoom = 32;
 
 /** Where the last pan and zoom of a ruleset are remembered in localStorage. */
 const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${state.model.files.map(file => file.path).join(',')}`;
+
+/** Where view-only preferences (such as folded hub nodes) are remembered in localStorage. */
+const prefsStorageKey = (state: State) => `infergo.prefs:${state.model.package}:${state.model.files.map(file => file.path).join(',')}`;
 
 /** Offsets are drawn to this many screen pixels: see #shown. */
 const drawnStep = 1;
@@ -234,6 +237,7 @@ class Canvas implements CanvasCommands {
 
   #viewport = h('div', { class: 'graph-viewport', 'data-drop-zone': 'canvas', tabindex: -1, role: 'group', 'aria-label': 'Rules and facts', 'aria-describedby': 'graph-help' });
   #scene = h('div', { class: 'graph-scene' });
+  #groupLayer = h('div', { class: 'graph-groups' });
   #svg = svg('svg', { class: 'graph-wires', width: 1, height: 1, 'aria-hidden': 'true' });
   #wireLayer = svg('g');
   #topSvg = svg('svg', { class: 'graph-wires graph-wires-top', width: 1, height: 1, 'aria-hidden': 'true' });
@@ -246,6 +250,7 @@ class Canvas implements CanvasCommands {
   #toolbar = h('div', { class: 'graph-toolbar', role: 'toolbar', 'aria-label': 'Add to the canvas', 'data-no-pan': true });
   #zoom = h('div', { class: 'graph-zoom', role: 'toolbar', 'aria-label': 'Zoom', 'data-no-pan': true });
 
+  #groups = new Parts<HTMLDivElement>(this.#groupLayer, () => h('div'));
   #nodes = new Parts<HTMLDivElement>(this.#nodeLayer, () => h('div'));
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
@@ -357,7 +362,9 @@ class Canvas implements CanvasCommands {
     this.#forms = new Forms(this.#overlay, store, () => this.#focusCurrent(true));
     this.#view.setGrownBounds(k => this.#grownBounds(k));
     this.#listen();
-    store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight, s.isolated, s.fileFilter], () => this.#render());
+    this.#hydratePrefs();
+    store.watch(s => s.foldedHubs, () => this.#persistPrefs(), { immediate: false });
+    store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight, s.isolated, s.fileFilter, s.foldedHubs], () => this.#render());
     store.watch(s => [s.query, s.graph], () => this.#syncFind(), { immediate: false });
     store.watch(s => s.selection, () => this.#revealSelected(), { immediate: false });
     store.watch(s => s.isolated, isolated => {
@@ -437,7 +444,7 @@ class Canvas implements CanvasCommands {
     this.#zoom.append(zoomButton('zoom-out', 'minus', 'Zoom out', '-'), zoomButton('zoom-in', 'plus', 'Zoom in', '+'), zoomButton('fit', 'maximize', 'Fit', '0'));
     this.#svg.append(this.#wireLayer);
     this.#topSvg.append(this.#topLayer, this.#pendingWire);
-    this.#scene.append(this.#svg, this.#nodeLayer, this.#topSvg);
+    this.#scene.append(this.#groupLayer, this.#svg, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
     this.#chrome.append(this.#toolbar, this.#zoom, this.#minimap.element);
     this.#viewport.append(this.#sky.element, this.#sky.veil, this.#scene, this.#overlay, this.#chrome);
@@ -522,6 +529,28 @@ class Canvas implements CanvasCommands {
     if (typeof x !== 'number' || typeof y !== 'number' || typeof k !== 'number') return undefined;
     const transform = { x, y, k: Math.max(0.05, Math.min(2, k)) };
     return showsAny(transform, this.#view.size, this.#rects().values()) ? transform : undefined;
+  }
+
+  /** Restores view-only preferences (such as folded hubs) for this ruleset from localStorage. */
+  #hydratePrefs() {
+    try {
+      const raw = localStorage.getItem(prefsStorageKey(this.#store.state));
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { foldedHubs?: unknown };
+      if (Array.isArray(saved?.foldedHubs)) {
+        this.#store.setFoldedHubs(saved.foldedHubs.filter((item): item is string => typeof item === 'string'));
+      }
+    } catch { /* Storage unavailable or malformed: defaults apply. */ }
+  }
+
+  /** Persists view-only preferences (such as folded hubs) for this ruleset to localStorage. */
+  #persistPrefs() {
+    try {
+      const foldedHubs = [...this.#store.state.foldedHubs].sort();
+      const key = prefsStorageKey(this.#store.state);
+      if (foldedHubs.length) localStorage.setItem(key, JSON.stringify({ foldedHubs }));
+      else localStorage.removeItem(key);
+    } catch { /* Storage unavailable or full: preferences last for the session. */ }
   }
 
   /** Pans, keeping the zoom, so `centre` (canvas units) is at the middle of the canvas. The minimap's press. */
@@ -827,6 +856,7 @@ class Canvas implements CanvasCommands {
     else if (!this.#motion.gliding) this.#motion.syncWorld();
     const focusedInside = this.#nodeLayer.contains(document.activeElement);
     this.#settleCurrent(state);
+    this.#drawGroups(state);
     this.#drawNodes(state);
     this.#drawWires(state);
     this.#drawPending(state);
@@ -1151,6 +1181,46 @@ class Canvas implements CanvasCommands {
     this.#drawNames(state);
   }
 
+  /**
+   * Whisper-quiet passive group frames beneath the wires: one softly padded
+   * frame per Go file when the ruleset has multiple rule-bearing files and each
+   * file's bounds stay clear of other files.
+   */
+  #drawGroups(state: State) {
+    const { graph, held, selection, isolated, fileFilter } = state;
+    const frames = fileFrames(graph, this.#positions, this.#sizes);
+    const lineage = !held && hasSelection(selection) ? lineageOf(graph, selection) : undefined;
+    const lineageFiles = new Set<string>();
+    if (lineage) {
+      for (const rule of graph.rules.values()) {
+        if (lineage.lineageNodes.has(ruleKey(rule.id))) lineageFiles.add(rule.file);
+      }
+    }
+    this.#groups.begin();
+    for (const { file, rect } of frames) {
+      const element = this.#groups.part(file, 'group', group => {
+        group.replaceChildren(h('button', { type: 'button', class: 'graph-group-label', 'data-no-pan': true }));
+      });
+      const active = fileFilter.has(file);
+      const isolatedOut = !held && !!lineage && isolated && !lineageFiles.has(file);
+      const dim = !!held || (!isolatedOut && !!lineage && !lineageFiles.has(file)) || (!lineage && fileFilter.size > 0 && !active);
+      element.className = ['graph-group', active && 'active', dim && 'dim', isolatedOut && 'isolated-out'].filter(Boolean).join(' ');
+      element.style.transform = `translate(${round(rect.x)}px, ${round(rect.y)}px)`;
+      element.style.width = `${round(rect.width)}px`;
+      element.style.height = `${round(rect.height)}px`;
+      setAttributes(element, { 'data-group': file });
+      const label = element.querySelector<HTMLButtonElement>('.graph-group-label')!;
+      setText(label, file);
+      setAttributes(label, {
+        'data-group-file': file,
+        'aria-pressed': String(active),
+        'aria-label': `Scope to ${file}`,
+        'data-tip': `Scope to ${file} (Shift-click to combine)`,
+      });
+    }
+    this.#groups.end();
+  }
+
   #drawNodes(state: State) {
     const { graph, held, selection, isolated } = state;
     const findings = this.#findings;
@@ -1195,6 +1265,7 @@ class Canvas implements CanvasCommands {
         this.#showing.has(key) && 'showing',
         this.#overview?.rules.get(key)?.lines === 2 && 'two-lines',
         this.#overview?.rules.get(key)?.text !== undefined && 'shortened',
+        state.foldedHubs.has(key) && 'hub-is-folded',
       ].filter(Boolean).join(' ');
       // While the name is hidden or shortened, the tooltip names the rule.
       const named = this.#tier === 'shapes' || this.#overview?.rules.get(key)?.text !== undefined;
@@ -1206,6 +1277,7 @@ class Canvas implements CanvasCommands {
       });
       this.#drawName(element.querySelector<HTMLElement>('.node-name')!, rule.id);
       this.#drawCount(element, counts);
+      this.#drawHubBadge(element, state, key);
       const edit = element.querySelector('[data-action="edit"]')!;
       setAttributes(edit, { 'aria-label': `Edit ${rule.id} in the code editor` });
       this.#place(element, key);
@@ -1234,6 +1306,7 @@ class Canvas implements CanvasCommands {
         this.#overview?.facts.get(key)?.text !== undefined && 'shortened',
         this.#overview?.facts.get(key)?.side === 'right' && 'grow-right',
         this.#overview?.facts.get(key)?.dock && `dock-${this.#overview.facts.get(key)!.dock}`,
+        state.foldedHubs.has(key) && 'hub-is-folded',
       ].filter(Boolean).join(' ');
       setAttributes(element, {
         'data-node': key, 'data-fact': info.name, 'data-kind': kind, role: 'group', 'aria-roledescription': 'fact',
@@ -1242,6 +1315,7 @@ class Canvas implements CanvasCommands {
       });
       setText(element.querySelector('.node-name')!, info.name);
       this.#drawBadge(element, counts);
+      this.#drawHubBadge(element, state, key);
       this.#place(element, key);
     }
     this.#nodes.end();
@@ -1253,10 +1327,12 @@ class Canvas implements CanvasCommands {
   // near the right end, and the ports.
   #buildRule(node: HTMLDivElement) {
     const edit = h('button', { type: 'button', class: 'btn btn-outline btn-icon btn-sm node-edit', 'data-action': 'edit', 'data-tip': 'Edit', 'data-tip-side': 'above', tabindex: -1 }, icon('square-pen'));
+    const hub = h('button', { type: 'button', class: 'node-hub', 'data-hub-fold': true, tabindex: -1, hidden: true });
     node.replaceChildren(
       h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14)),
       h('span', { class: 'node-name' }),
       h('span', { class: 'badge node-count', hidden: true, 'aria-hidden': 'true' }),
+      hub,
       edit,
       h('span', { class: 'port port-in', 'data-port': 'in', 'aria-hidden': 'true' }),
       h('span', { class: 'port port-out', 'data-port': 'out', 'aria-hidden': 'true' }),
@@ -1264,14 +1340,34 @@ class Canvas implements CanvasCommands {
   }
 
   #buildFact(node: HTMLDivElement, kind: 'input' | 'derived' | 'output', glyph: IconName) {
+    const hub = h('button', { type: 'button', class: 'node-hub', 'data-hub-fold': true, tabindex: -1, hidden: true });
     const ports = [h('span', { class: 'port port-out', 'data-port': 'out', 'aria-hidden': 'true' })];
     if (kind !== 'input') ports.unshift(h('span', { class: 'port port-in', 'data-port': 'in', 'aria-hidden': 'true' }));
     node.replaceChildren(
       h('span', { class: 'node-icon', 'aria-hidden': 'true' }, icon(glyph, 14)),
       h('span', { class: 'node-name' }),
       h('span', { class: 'badge node-badge', hidden: true, 'aria-hidden': 'true' }),
+      hub,
       ...ports,
     );
+  }
+
+  /** Clickable wire-degree badge on a foldable hub's corner; positioned absolutely so it never alters nodeSize(). */
+  #drawHubBadge(element: HTMLElement, state: State, key: string) {
+    const badge = element.querySelector<HTMLButtonElement>('[data-hub-fold]')!;
+    const foldable = isFoldableHub(state.graph, key);
+    badge.hidden = !foldable;
+    if (!foldable) return;
+    const degree = hubDegree(state.graph, key);
+    const folded = state.foldedHubs.has(key);
+    const label = folded ? `Show ${degree} hub wires` : `Fold ${degree} hub wires`;
+    setText(badge, String(degree));
+    setAttributes(badge, {
+      'aria-pressed': String(folded),
+      'aria-label': label,
+      'data-tip': label,
+      'data-tip-side': key.startsWith('rule:') ? 'below' : 'above',
+    });
   }
 
   /** A rule's problem count, a badge on the card's top-left corner that takes no width. */
@@ -1324,6 +1420,7 @@ class Canvas implements CanvasCommands {
   #drawPositions() {
     for (const [key, item] of this.#nodes.entries()) this.#place(item.element, key);
     const state = this.#store.state;
+    this.#drawGroups(state);
     const press = this.#press?.moved ? this.#press : undefined;
     if (press) {
       // While a node is dragged only its own wires are routed again. The rest keep their routes, bent to their
@@ -1386,6 +1483,7 @@ class Canvas implements CanvasCommands {
     const press = this.#press?.moved ? this.#press : undefined;
     const held = new Set(press ? [press.key, ...press.carried.map(result => result.key)] : []);
     const gliding = this.#motion.gliding;
+    const buses = gliding ? undefined : busTrunks(graph, rects);
     for (const edge of graph.edges) {
       const key = edgeKey(edge);
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
@@ -1402,11 +1500,26 @@ class Canvas implements CanvasCommands {
       const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
       const produce = edge.kind === 'produce';
       const ofHeld = !gliding && (held.has(from) || held.has(to));
-      const route = gliding ? looseRoute(source, target, produce) : ofHeld ? heldRoute(source, target, produce) : wireRoute(source, target, produce, nodes, others);
+      let route: Route | undefined;
+      let isBus = false;
+      if (gliding) {
+        route = looseRoute(source, target, produce);
+      } else if (ofHeld) {
+        route = heldRoute(source, target, produce);
+      } else if (!produce && buses) {
+        const broadcastX = buses.broadcast.get(from);
+        if (broadcastX !== undefined) route = busWireRoute(source, target, broadcastX, nodes);
+        if (!route) {
+          const aggregatorX = buses.aggregator.get(to);
+          if (aggregatorX !== undefined) route = busWireRoute(source, target, aggregatorX, nodes);
+        }
+        isBus = !!route;
+      }
+      route ??= wireRoute(source, target, produce, nodes, others);
       this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
-      setAttributes(group, { 'data-edge': key });
+      setAttributes(group, { 'data-edge': key, 'data-route': isBus ? 'bus' : undefined });
     }
     if (!only) this.#wires.end();
     this.#drawWireStates(state);
@@ -1474,6 +1587,7 @@ class Canvas implements CanvasCommands {
         ? !cycle.has(key) && heldKey(state) !== (edge.kind === 'produce' ? rule : fact)
         : (isolatedOut || selectionOut || queryMiss || scopeOut);
       const dimStrong = !held && (selectionOut || scopeOut);
+      const hubFolded = edge.kind === 'read' && (state.foldedHubs.has(fact) || state.foldedHubs.has(rule));
       const states = [
         this.#findings.errorEdges.has(key) && 'error',
         cycle.has(key) && 'cycle',
@@ -1485,7 +1599,8 @@ class Canvas implements CanvasCommands {
         isLineage && 'lineage',
         touches(lit) && 'lit',
       ].filter(Boolean);
-      const hoverDim = hoverFocus && !touches(lit) && this.#openWire !== key && !states.length;
+      const foldedOut = hubFolded && !states.length;
+      const hoverDim = !foldedOut && hoverFocus && !touches(lit) && this.#openWire !== key && !states.length;
       const crosses = group.classList.contains('crosses');
       const className = [
         'wire', crosses && 'crosses', ...states,
@@ -1494,9 +1609,10 @@ class Canvas implements CanvasCommands {
         dim && 'dim',
         dimStrong && 'dim-strong',
         isolatedOut && 'isolated-out',
+        foldedOut && 'hub-folded',
       ].filter(Boolean).join(' ');
       if (group.getAttribute('class') !== className) group.setAttribute('class', className);
-      if (dim || !states.length) continue;
+      if ((dim && !(hubFolded && touches(lit) && !isolatedOut)) || !states.length) continue;
       const line = group.querySelector('.wire-line')!.getAttribute('d') ?? '';
       const head = group.querySelector('.wire-arrow')!.getAttribute('d') ?? '';
       const copy = this.#topWires.part(key, `${line}|${head}`, g => {
@@ -1692,6 +1808,15 @@ class Canvas implements CanvasCommands {
       if (rule && !(event.target as Element).closest('button')) void store.openInEditor({ rule });
     });
     nodes.addEventListener('click', event => {
+      const hub = (event.target as Element).closest<HTMLElement>('[data-hub-fold]');
+      if (hub) {
+        const key = hub.closest<HTMLElement>('[data-node]')?.dataset.node;
+        if (key) {
+          event.stopPropagation();
+          store.toggleFoldHub(key);
+        }
+        return;
+      }
       const edit = (event.target as Element).closest<HTMLElement>('[data-action="edit"]');
       const rule = edit?.closest<HTMLElement>('.node-rule')?.dataset.rule;
       if (!rule) return;
@@ -1700,10 +1825,18 @@ class Canvas implements CanvasCommands {
       void store.openInEditor({ rule });
     });
 
+    this.#groupLayer.addEventListener('click', event => {
+      const label = (event.target as Element).closest<HTMLElement>('[data-group-file]');
+      const file = label?.dataset.groupFile;
+      if (!file) return;
+      event.stopPropagation();
+      store.toggleFileFilter(file, event.shiftKey || event.metaKey || event.ctrlKey);
+    });
+
     // Clicks on the canvas: a wire selects its edge, empty canvas clears the selection.
     this.#viewport.addEventListener('click', event => {
       const target = event.target instanceof Element ? event.target : undefined;
-      if (!target || target.closest('[data-node], .graph-overlay > *, .graph-toolbar, .graph-zoom, .graph-minimap')) return;
+      if (!target || target.closest('[data-node], .graph-group-label, .graph-overlay > *, .graph-toolbar, .graph-zoom, .graph-minimap')) return;
       const wire = target.closest<SVGGElement>('[data-edge]');
       const edge = wire && store.state.graph.edges.find(candidate => edgeKey(candidate) === wire.dataset.edge);
       store.select(edge ? { edge } : {});

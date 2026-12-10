@@ -266,15 +266,28 @@ screen size at any zoom. The delete question opens beside its node.
   `crosshair`. Its hit area is 20 px.
 - A wire is a 1.5 px `--edge` line from the source's right edge to the target's
   left edge, with a small arrowhead and no label. Forward wires are horizontal
-  curves. A wire into a result stacked under its rule is an elbow, like a
-  branch in a tree view. Backward wires turn with rounded corners. Wires at rest
-  paint under the nodes and never cross the nodes they join.
+  curves; high-fan-out broadcast facts (4+ forward reads) and high-fan-in
+  aggregator rules (5+ forward reads) share parallel orthogonal vertical trunks
+  ("buses") with rounded corners when the corridor is clear, falling back to
+  curves otherwise. A wire into a result stacked under its rule is an elbow,
+  like a branch in a tree view. Backward wires turn with rounded corners. Wires
+  at rest paint under the nodes and never cross the nodes they join.
 - Every wire is drawn whole, from port to port, at every zoom and during every
-  drag: never cut into ends, never hidden. Resting wires (including those that
-  run under a node they do not join) paint beneath the nodes; only active wires
-  (lit, selected, pointed at, in a selected lineage, fresh, in error, or on a
-  cycle) are also drawn above the nodes at 60%, so they never disappear under
-  one.
+  drag: never cut into ends, never hidden at rest unless the author explicitly
+  folds a high-degree hub (6+ fan-out or fan-in). A foldable hub carries a
+  corner degree badge (and an inspector header toggle) that hides its resting
+  read wires; error/cycle wires stay visible, and hovering, focusing, or
+  selecting the hub or a connected node (or tracing a lineage through it)
+  immediately unfurls the relevant wires above the nodes. Resting wires
+  (including those that run under a node they do not join) paint beneath the
+  nodes; only active wires (lit, selected, pointed at, in a selected lineage,
+  fresh, in error, or on a cycle) are also drawn above the nodes at 60%, so they
+  never disappear under one.
+- Multi-file rulesets organize each Go file's rules into coherent vertical
+  bands and draw whisper-quiet passive frames (`1 px` `--border`, `10 px` mono
+  label in the top-left corner that toggles file scope) beneath the wires. Any
+  frame that overlaps another file's frame or encloses a rule from another file
+  auto-hides, so manual node placement never produces broken boxes.
 - A wire under the pointer, touching the selected node, or touching the hovered
   node is `--primary`, and the
   selected wire is `--primary` at 2 px. A wire on a cycle or with a type

@@ -293,3 +293,41 @@ test('Find matches rule file, requirement, and fact type in addition to names', 
   assert.equal(matchesQuery(store.state, undefined, 'bool'), false);
   store.dispose();
 });
+
+test('foldedHubs toggles foldable hubs, ignores non-hubs, and prunes hubs that disappear or drop below threshold', async () => {
+  const store = await connect(mockApi({ ...instant, model: 'large' }));
+  assert.equal(store.state.foldedHubs.size, 0);
+
+  // Non-hub nodes cannot be folded.
+  store.toggleFoldHub('fact:grossIncomeCents');
+  store.toggleFoldHub('rule:DecisionAudit');
+  assert.equal(store.state.foldedHubs.size, 0);
+
+  // Foldable fact and rule hubs toggle cleanly.
+  store.toggleFoldHub('fact:applicantRegion');
+  store.toggleFoldHub('rule:RiskAssessment');
+  assert.deepEqual([...store.state.foldedHubs].sort(), ['fact:applicantRegion', 'rule:RiskAssessment']);
+  store.toggleFoldHub('fact:applicantRegion');
+  assert.deepEqual([...store.state.foldedHubs], ['rule:RiskAssessment']);
+
+  // setFoldedHubs filters out invalid/non-hub keys; unfoldAllHubs clears everything.
+  store.setFoldedHubs(['fact:productTier', 'fact:grossIncomeCents', 'rule:OfferTerms', 'rule:Missing']);
+  assert.deepEqual([...store.state.foldedHubs].sort(), ['fact:productTier', 'rule:OfferTerms']);
+  store.unfoldAllHubs();
+  assert.equal(store.state.foldedHubs.size, 0);
+
+  // Removing a read from a 6-read hub drops it below threshold and prunes it on model update.
+  store.toggleFoldHub('rule:RiskAssessment');
+  assert.ok(store.state.foldedHubs.has('rule:RiskAssessment'));
+  await store.apply({ op: 'remove_read', rule: 'RiskAssessment', fact: 'applicantRegion' });
+  await until(store, state => state.graph.rules.get('RiskAssessment')!.reads.length === 5);
+  assert.equal(store.state.foldedHubs.has('rule:RiskAssessment'), false);
+
+  // Deleting a folded hub rule also prunes it cleanly.
+  store.toggleFoldHub('rule:OfferTerms');
+  assert.ok(store.state.foldedHubs.has('rule:OfferTerms'));
+  await store.apply({ op: 'delete_rule', rule: 'OfferTerms' });
+  await until(store, state => !state.graph.rules.has('OfferTerms'));
+  assert.equal(store.state.foldedHubs.has('rule:OfferTerms'), false);
+  store.dispose();
+});

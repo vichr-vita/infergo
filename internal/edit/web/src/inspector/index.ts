@@ -45,7 +45,7 @@ export const mount: Region = (root, store, shell) => {
   root.append(rule.element, fact.element, edge.element);
   let shownKind: Subject['kind'] | undefined;
 
-  store.watch(s => [s.selection, s.isolated, s.graph, s.check, s.held, s.preview, s.model.outputs, s.model.inputs], () => {
+  store.watch(s => [s.selection, s.isolated, s.foldedHubs, s.graph, s.check, s.held, s.preview, s.model.outputs, s.model.inputs], () => {
     const state = store.state;
     const subject = subjectOf(state);
     rule.leave(subject?.kind === 'rule' ? subject.rule.id : undefined);
