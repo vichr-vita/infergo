@@ -73,8 +73,9 @@ export function ruleItems(state: State, rule: string, commands: CanvasCommands):
 }
 
 /**
- * A fact: Edit, Wire to rule, Request output, Rename and Copy name, and
- * Remove input or Remove result, disabled with the reason Delete gives.
+ * A fact: Edit, Select its producer when it has one, Wire to rule, Request
+ * output, Rename and Copy name, and Remove input or Remove result, disabled
+ * with the reason Delete gives, shortened as the menu names the fact.
  * Empty for a fact the graph does not have.
  */
 export function factItems(state: State, fact: string, commands: CanvasCommands): MenuItem[] {
@@ -85,10 +86,15 @@ export function factItems(state: State, fact: string, commands: CanvasCommands):
   const requestable = info.producers.length > 0 || info.requested;
   const removal = info.input ? locked(state.model.inputs)
     : info.producers.length === 1 ? undefined
-    : info.producers.length ? `${fact} has ${info.producers.length} producers. Remove one wire instead.`
-    : `${fact} has no producer. Remove its reads instead.`;
+    : info.producers.length ? `Has ${info.producers.length} producers. Remove one wire instead.`
+    : 'No producer. Remove its reads instead.';
+  // The rule that produces it, when there is exactly one: with several, none is the obvious one to go to.
+  const producer = info.producers.length === 1 ? info.producers[0] : undefined;
   return tidy([
     { kind: 'item', id: 'edit', label: 'Edit', icon: 'code', run: () => commands.edit({ fact }) },
+    ...producer ? [{
+      kind: 'item', id: 'select-producer', label: `Select ${producer}`, icon: 'square-function', run: () => commands.select({ rule: producer }),
+    } satisfies MenuItem] : [],
     separator,
     { kind: 'item', id: 'wire', label: 'Wire to rule', icon: 'arrow-right', keys: 'W', disabled: takers ? undefined : 'No rule can take it', run: () => commands.hold(fact) },
     ...requestable ? [{

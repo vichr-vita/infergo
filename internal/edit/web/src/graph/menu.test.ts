@@ -43,7 +43,7 @@ const { commands } = recorder();
 test('Each menu lists its rows in order', () => {
   assert.deepEqual(ids(canvasItems(state, commands)), ['new-rule', 'new-input', '-', 'organize', 'fit']);
   assert.deepEqual(ids(ruleItems(state, 'TenureAward', commands)), ['edit', '-', 'add-read', 'add-result', '-', 'rename', 'copy-name', '-', 'delete']);
-  assert.deepEqual(ids(factItems(state, 'goodPerformance', commands)), ['edit', '-', 'wire', 'request-output', '-', 'rename', 'copy-name', '-', 'remove']);
+  assert.deepEqual(ids(factItems(state, 'goodPerformance', commands)), ['edit', 'select-producer', '-', 'wire', 'request-output', '-', 'rename', 'copy-name', '-', 'remove']);
   assert.deepEqual(ids(edgeItems(state, { kind: 'read', rule: 'TenureAward', fact: 'tenureMonths' }, commands)), ['select-fact', 'select-rule', '-', 'remove']);
 });
 
@@ -104,11 +104,23 @@ test('A fact with two producers, or none, cannot be removed from its menu', () =
   const twice = changed(model => {
     model.rules.find(rule => rule.id === 'RetentionAward')!.produces.push({ name: 'tenureAwardCents', type: 'int64' });
   });
-  assert.equal(row(factItems(twice, 'tenureAwardCents', commands), 'remove').disabled, 'tenureAwardCents has 2 producers. Remove one wire instead.');
+  assert.equal(row(factItems(twice, 'tenureAwardCents', commands), 'remove').disabled, 'Has 2 producers. Remove one wire instead.');
+  // With two producers neither is the one to go to, so there is no Select row.
+  assert.equal(factItems(twice, 'tenureAwardCents', commands).some(item => item.kind === 'item' && item.id === 'select-producer'), false);
   const dangling = changed(model => { model.rules.find(rule => rule.id === 'TenureAward')!.reads.push({ name: 'ghost', type: 'bool' }); });
   const items = factItems(dangling, 'ghost', commands);
-  assert.equal(row(items, 'remove').disabled, 'ghost has no producer. Remove its reads instead.');
+  assert.equal(row(items, 'remove').disabled, 'No producer. Remove its reads instead.');
   assert.equal(items.some(item => item.kind === 'item' && item.id === 'request-output'), false);
+});
+
+test('A derived fact selects its one producer, and an input has no such row', () => {
+  const { commands, calls } = recorder();
+  const select = row(factItems(state, 'goodPerformance', commands), 'select-producer');
+  assert.equal(select.label, 'Select GoodPerformance');
+  assert.equal(select.icon, 'square-function');
+  select.run();
+  assert.deepEqual(calls, [['select', { rule: 'GoodPerformance' }]]);
+  assert.equal(factItems(state, 'tenureMonths', commands).some(item => item.kind === 'item' && item.id === 'select-producer'), false);
 });
 
 test('Wire to rule is disabled when no rule can take the fact', () => {

@@ -53,8 +53,11 @@
 .graph-wires .wire.error .wire-arrow { fill: var(--error); stroke: var(--error); }
 .graph-wires .wire.cycle .wire-line { stroke: var(--warning); stroke-width: 2; }
 .graph-wires .wire.cycle .wire-arrow { fill: var(--warning); stroke: var(--warning); }
-.graph-wires .wire.selected .wire-line { stroke: var(--primary); stroke-width: 2; }
-.graph-wires .wire.selected .wire-arrow { fill: var(--primary); stroke: var(--primary); }
+/* A selected wire, and a wire whose menu is open (.menu-opener) without selecting it. */
+.graph-wires .wire:is(.selected, .menu-opener) .wire-line { stroke: var(--primary); stroke-width: 2; }
+.graph-wires .wire:is(.selected, .menu-opener) .wire-arrow { fill: var(--primary); stroke: var(--primary); }
+/* The wire's own stroke marks it; the outline .menu-opener gives a node would box the whole group. */
+.graph-wires .wire.menu-opener { outline: none; }
 .graph-wires .wire.dim .wire-line, .graph-wires .wire.dim .wire-arrow { opacity: 0.25; }
 /* Every wire is drawn whole, from port to port, at every zoom and during every gesture. A wire that is lit, selected,
    pointed at, in error, or on a cycle, and one that runs under a node it does not connect (`.crosses`, when no clean

@@ -23,12 +23,22 @@ export type Menu = {
   label: string;
   /** No rows means: suppress the browser's menu and open nothing. */
   items: MenuItem[];
-  /** Keyboard only: the box to open under. Defaults to the focused element's box. */
+  /**
+   * The box to open against. The keyboard opens against it, by default the
+   * focused element's box; a long press opens against it and the finger
+   * together, so the menu covers neither.
+   */
   anchor?: DOMRect;
   /** Keyboard only: which side of the anchor the menu opens on. Below by default; beside keeps a node's neighbours under it in view. */
   side?: 'below' | 'beside';
-  /** Where focus returns. Defaults to the element that had focus when the menu opened. It is marked with `.menu-opener` while the menu is open. */
+  /** The free area a side is chosen in, such as the canvas the inspector leaves free. The menu is still kept inside the viewport. */
+  room?: Rect;
+  /** Where focus returns. Defaults to the element that had focus when the menu opened. */
   focus?: HTMLElement;
+  /** Carries `.menu-opener` while the menu is open, so a target the menu did not select still shows what the menu is about. */
+  mark?: Element;
+  /** Runs once when the menu closes, however it closes: for a region that marks the target itself. */
+  closed?(): void;
 };
 
 export type MenuRequest = { target: Element; via: 'pointer' | 'keyboard' | 'touch'; point?: { x: number; y: number } };
@@ -51,7 +61,7 @@ const longPress = 500;
 type Focusable = HTMLElement | SVGElement;
 
 /** The open menu: its rows by index into `items`, where focus returns, and the target marked while it is open. */
-type Open = { items: MenuItem[]; rows: Map<number, HTMLButtonElement>; opener: Focusable | undefined; marked: HTMLElement | undefined };
+type Open = { items: MenuItem[]; rows: Map<number, HTMLButtonElement>; opener: Focusable | undefined; marked: Element | undefined; closed: (() => void) | undefined };
 
 let element: HTMLDivElement | undefined;
 let open: Open | undefined;
@@ -146,6 +156,7 @@ function install(): HTMLDivElement {
     if (!open || event.isComposing) return;
     const current = focusedIndex();
     const key = event.key;
+    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End' || key.length === 1) menu.classList.remove('pointer-lit');
     if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
       event.preventDefault();
       light(step(open.items, current, key));
@@ -166,9 +177,12 @@ function install(): HTMLDivElement {
   // The browser's echo of the key that opened the menu lands here, on the focused row.
   menu.addEventListener('contextmenu', event => { swallowContextMenu = false; event.preventDefault(); });
   // A pointer entering a row lights it by focusing it, so there is never a second highlight.
+  // `.pointer-lit` drops the keyboard's ring until a key moves focus again.
   menu.addEventListener('pointermove', event => {
     const row = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.menu-item') : null;
-    if (row && document.activeElement !== row) focusQuietly(row);
+    if (!row || document.activeElement === row) return;
+    menu.classList.add('pointer-lit');
+    focusQuietly(row);
   });
   menu.addEventListener('pointerleave', () => { if (open && menu.contains(document.activeElement) && document.activeElement !== menu) focusQuietly(menu); });
   menu.addEventListener('click', event => {
@@ -226,22 +240,26 @@ function show(menu: Menu, via: MenuRequest['via'], point?: Point) {
     return row;
   }));
   container.setAttribute('aria-label', menu.label);
-  const marked = menu.focus;
+  container.classList.remove('pointer-lit');
+  const marked = menu.mark;
   marked?.classList.add('menu-opener');
-  open = { items, rows, opener, marked };
+  open = { items, rows, opener, marked, closed: menu.closed };
 
   container.style.left = '0px';
   container.style.top = '0px';
   container.style.maxHeight = '';
   container.hidden = false;
   const box = container.getBoundingClientRect();
-  // A pointer opens at its point. A finger gets a box around its point, and the menu opens above or beside it so
-  // the finger does not cover the first row. The keyboard opens against the anchor, on the menu's side.
+  // A pointer opens at its point. A finger gets a box around its point, joined with the anchor, and the menu opens
+  // above or beside both, so neither the finger nor the target covers the first row. The keyboard opens against the
+  // anchor, on the menu's side.
   const reach = fingerClearance;
-  const [at, side]: [Point | Rect, Side] = via === 'touch' && point ? [{ left: point.x - reach, right: point.x + reach, top: point.y - reach, bottom: point.y + reach }, 'above']
+  const finger = point && { left: point.x - reach, right: point.x + reach, top: point.y - reach, bottom: point.y + reach };
+  const [at, side]: [Point | Rect, Side] = via === 'touch' && finger ? [menu.anchor ? union(finger, menu.anchor) : finger, 'above']
     : via === 'keyboard' || !point ? [menu.anchor ?? opener?.getBoundingClientRect() ?? { left: 8, top: 8, right: 8, bottom: 8 }, menu.side ?? 'below']
     : [point, 'below'];
-  const place = placeMenu({ width: box.width, height: box.height }, at, { width: document.documentElement.clientWidth, height: innerHeight }, 8, side);
+  const viewport = { width: document.documentElement.clientWidth, height: innerHeight };
+  const place = placeMenu({ width: box.width, height: box.height }, at, viewport, { side, room: menu.room });
   container.style.left = `${Math.round(place.left)}px`;
   container.style.top = `${Math.round(place.top)}px`;
   container.style.maxHeight = `${place.maxHeight}px`;
@@ -257,13 +275,15 @@ function show(menu: Menu, via: MenuRequest['via'], point?: Point) {
  */
 function menuRow(item: Extract<MenuItem, { kind: 'item' }>, index: number): HTMLButtonElement {
   const keys = item.keys?.split(' ').filter(Boolean) ?? [];
+  // The name is the label alone; the reason is the description, so a screen reader reads each once.
+  const labelId = `menu-label-${index}`;
   const reasonId = item.disabled ? `menu-reason-${index}` : undefined;
   const row = h('button', {
     type: 'button', class: `menu-row menu-item${item.danger ? ' danger' : ''}`, role: 'menuitem', tabindex: -1, 'data-menu-item': item.id,
     'aria-keyshortcuts': keys.length ? keys.map(key => key === 'Ctrl' ? 'Control' : key).join('+') : undefined,
-    'aria-disabled': item.disabled ? 'true' : undefined, 'aria-describedby': reasonId,
+    'aria-disabled': item.disabled ? 'true' : undefined, 'aria-labelledby': labelId, 'aria-describedby': reasonId,
   }, icon(item.icon), h('span', { class: 'menu-text' },
-    h('span', { class: 'menu-label' }, item.label),
+    h('span', { class: 'menu-label', id: labelId }, item.label),
     item.disabled && h('span', { class: 'menu-reason', id: reasonId }, item.disabled)));
   if (keys.length) row.append(h('span', { class: 'menu-keys', 'aria-hidden': 'true' }, ...keys.map(key => h('kbd', { class: 'kbd' }, key))));
   return row;
@@ -292,12 +312,18 @@ function choose(index: number) {
 
 function close(returnFocus: boolean) {
   if (!open || !element) return;
-  const { opener, marked } = open;
+  const { opener, marked, closed } = open;
   open = undefined;
   marked?.classList.remove('menu-opener');
+  closed?.();
   element.hidden = true;
   element.replaceChildren();
   if (returnFocus && opener?.isConnected) focusQuietly(opener);
+}
+
+/** The smallest box holding both. */
+function union(a: Rect, b: Rect): Rect {
+  return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
 }
 
 function activeFocusable(): Focusable | undefined {
@@ -321,11 +347,13 @@ function typeahead(items: readonly MenuItem[], from: number, key: string): numbe
  * Where a menu of `size` goes: with its top-left corner at a point, flipped
  * left or up where it would pass the viewport's edge, or against a box on
  * `side`: under it (or over it when there is no room), beside it top-aligned
- * (right, else left, else under), or over it (else beside, else under). The
- * result is clamped `margin` px inside the viewport, and a menu taller than
- * the viewport starts at the top and scrolls.
+ * (right, else left, else under), or over it (else beside, else under). Room
+ * for a side is measured inside `room`, by default the viewport. The result is
+ * clamped `margin` px inside the viewport, and a menu taller than the
+ * viewport starts at the top and scrolls.
  */
-export function placeMenu(size: Size, at: Point | Rect, viewport: Size, margin = 8, side: Side = 'below'): { left: number; top: number; maxHeight: number } {
+export function placeMenu(size: Size, at: Point | Rect, viewport: Size, options: { margin?: number; side?: Side; room?: Rect } = {}): { left: number; top: number; maxHeight: number } {
+  const { margin = 8, side = 'below' } = options;
   const maxHeight = Math.max(0, viewport.height - 2 * margin);
   const height = Math.min(size.height, maxHeight);
   const right = viewport.width - margin;
@@ -334,10 +362,11 @@ export function placeMenu(size: Size, at: Point | Rect, viewport: Size, margin =
   let top: number;
   // A DOMRect also has x and y, so a box is told apart by its edges.
   if ('bottom' in at) {
-    const roomRight = at.right + anchorGap + size.width <= right;
-    const roomLeft = at.left - anchorGap - size.width >= margin;
-    const roomAbove = at.top - anchorGap - height >= margin;
-    const roomBelow = at.bottom + anchorGap + height <= bottom;
+    const free = options.room ?? { left: 0, top: 0, right: viewport.width, bottom: viewport.height };
+    const roomRight = at.right + anchorGap + size.width <= Math.min(right, free.right - margin);
+    const roomLeft = at.left - anchorGap - size.width >= Math.max(margin, free.left + margin);
+    const roomAbove = at.top - anchorGap - height >= Math.max(margin, free.top + margin);
+    const roomBelow = at.bottom + anchorGap + height <= Math.min(bottom, free.bottom - margin);
     const beside = (side === 'beside' || (side === 'above' && !roomAbove)) && (roomRight || roomLeft);
     if (beside) {
       left = roomRight ? at.right + anchorGap : at.left - anchorGap - size.width;

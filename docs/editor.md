@@ -122,9 +122,10 @@ adds a line, and Esc cancels.
 in the inspector for the actions that apply to it, such as Rename, Copy name,
 or Delete. Press Shift+F10 or the menu key to open it for the focused node;
 a rule's menu opens beside the rule. On a touch screen, hold a finger on a
-node for half a second. The menu opens beside your finger and the node is
-outlined but not selected, so the inspector stays closed until you choose a
-row. A row that cannot run stays in the menu with the reason under its name.
+node or a wire for half a second. The menu opens clear of your finger and of
+the node, and the node or wire is marked but not selected, so the inspector
+stays closed until you choose a row. A row that cannot run stays in the menu
+with the reason under its name.
 Shift+right-click shows the browser's own menu.
 
 ## Edit the code

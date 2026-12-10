@@ -42,19 +42,27 @@ test('under a box, a menu opens 4 px below it, or above it when there is no room
 
 test('beside a box, a menu opens at its right edge, top-aligned, and flips left when there is no room', () => {
   const node = { left: 300, top: 200, right: 460, bottom: 236 };
-  assert.deepEqual(placeMenu(menu, node, desktop, 8, 'beside'), { left: 464, top: 200, maxHeight: 784 });
+  assert.deepEqual(placeMenu(menu, node, desktop, { side: 'beside' }), { left: 464, top: 200, maxHeight: 784 });
   const nearRight = { left: 1000, top: 200, right: 1160, bottom: 236 };
-  assert.equal(placeMenu(menu, nearRight, desktop, 8, 'beside').left, 1000 - 4 - 200);
+  assert.equal(placeMenu(menu, nearRight, desktop, { side: 'beside' }).left, 1000 - 4 - 200);
   // A box as wide as a phone leaves no room on either side, so the menu opens under it.
   const wide = { left: 10, top: 100, right: 300, bottom: 136 };
-  assert.deepEqual(placeMenu(menu, wide, { width: 320, height: 568 }, 8, 'beside'), { left: 10, top: 140, maxHeight: 552 });
+  assert.deepEqual(placeMenu(menu, wide, { width: 320, height: 568 }, { side: 'beside' }), { left: 10, top: 140, maxHeight: 552 });
+});
+
+test('beside a box, room is measured in the free area, so a menu does not open over the inspector', () => {
+  const node = { left: 900, top: 200, right: 1060, bottom: 236 };
+  // The inspector covers x from 1000: the right side has no room there, so the menu opens on the left.
+  const room = { left: 0, top: 48, right: 1000, bottom: 800 };
+  assert.equal(placeMenu(menu, node, desktop, { side: 'beside' }).left, 1064);
+  assert.equal(placeMenu(menu, node, desktop, { side: 'beside', room }).left, 900 - 4 - 200);
 });
 
 test('above a box, a menu ends over it, and goes beside it when there is no room above', () => {
   const finger = { left: 388, top: 588, right: 412, bottom: 612 };
-  assert.deepEqual(placeMenu(menu, finger, desktop, 8, 'above'), { left: 388, top: 588 - 4 - 150, maxHeight: 784 });
+  assert.deepEqual(placeMenu(menu, finger, desktop, { side: 'above' }), { left: 388, top: 588 - 4 - 150, maxHeight: 784 });
   const high = { left: 388, top: 40, right: 412, bottom: 64 };
-  assert.deepEqual(placeMenu(menu, high, desktop, 8, 'above'), { left: 416, top: 40, maxHeight: 784 });
+  assert.deepEqual(placeMenu(menu, high, desktop, { side: 'above' }), { left: 416, top: 40, maxHeight: 784 });
 });
 
 const row = (id: string, disabled?: string): MenuItem => ({ kind: 'item', id, label: id, icon: 'plus', disabled, run() {} });

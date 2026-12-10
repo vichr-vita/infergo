@@ -356,13 +356,17 @@ key, or Shift+F10 inside `root` calls `provide` with the target, and it
 returns a `Menu` (its rows as `MenuItem`s) or undefined to keep the browser's
 menu. The provider focuses its target before it answers, and the canvas
 selects it too except for a long press (`via: 'touch'`), whose rows select
-when they run. A `Menu`'s `focus` element carries `.menu-opener` while the
-menu is open, and its `side` puts a keyboard menu below or beside its anchor;
-a touch menu opens above or beside the finger. A
+when they run. A `Menu`'s `mark` carries `.menu-opener` while the menu is
+open, and `closed` runs when it closes, for a region that marks its target
+itself (the canvas draws a long-pressed wire as selected). `side` puts a
+keyboard menu below or beside its `anchor`, measured inside `room` (the canvas
+the inspector leaves free); a touch menu opens above or beside the anchor and
+the finger together. A
 Shift+right-click and any text field keep the browser's menu, and a menu with
 no rows suppresses it and opens nothing. The menu is one `#menu` element on
 `<body>`, placed by `placeMenu` inside the viewport. A row that cannot run
-shows its reason under its label and names it in `aria-describedby`. It takes focus and every
+shows its reason under its label; the row is named by its label alone
+(`aria-labelledby`) and described by the reason (`aria-describedby`). It takes focus and every
 key while open, and returns focus to the opener when a row is chosen (before
 the row runs), on Esc and Tab, and on a wheel, resize, or blur. A press
 outside closes it and leaves focus where the press put it. `main.ts` closes

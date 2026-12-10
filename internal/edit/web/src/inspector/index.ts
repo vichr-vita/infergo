@@ -79,6 +79,7 @@ export const mount: Region = (root, store, shell) => {
     return {
       label: item.name,
       focus: main,
+      mark: main,
       items: chipItems(item, {
         select: chosen => (chosen.kind === 'rule' ? selectRule(store, chosen.name) : selectFact(store, chosen.name)),
         edit: () => void store.openInEditor(named),

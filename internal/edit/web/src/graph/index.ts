@@ -306,6 +306,8 @@ class Canvas implements CanvasCommands {
   #leaving?: { key: string; rect: Rect; wired: string[] };
   /** The wire the pointer is on, lit while it stays there. */
   #openWire?: string;
+  /** The wire whose menu a long press opened, drawn as selected until the menu closes. */
+  #menuWire?: string;
   /** A node to focus and select once a model that has it is drawn. */
   #focusWhenDrawn?: string;
   /** The current Find match, marked with data-find-current. */
@@ -1397,6 +1399,7 @@ class Canvas implements CanvasCommands {
         cycle.has(key) && 'cycle',
         selectedEdge === key && 'selected',
         this.#openWire === key && 'open',
+        this.#menuWire === key && 'menu-opener',
         this.#motion.isFresh(key) && 'fresh',
         touches(selectedKey) && 'near',
         touches(lit) && 'lit',
@@ -2074,8 +2077,10 @@ class Canvas implements CanvasCommands {
       }
       const state = store.state;
       const items = rule ? ruleItems(state, name, this) : factItems(state, name, this);
+      // A selected node is ringed already; a long press selects nothing, so the menu rings it.
       return {
-        label: name, focus: element, side: rule ? 'beside' : 'below',
+        label: name, focus: element, mark: touch ? element : undefined, side: rule ? 'beside' : 'below',
+        anchor: element.getBoundingClientRect(), room: this.#uncoveredRect(),
         items: touch ? items.map(item => item.kind === 'item' && item.id !== 'copy-name' ? { ...item, run: () => { store.select(selection); item.run(); } } : item) : items,
       };
     }
@@ -2083,9 +2088,21 @@ class Canvas implements CanvasCommands {
     const selected = store.state.selection.edge;
     const wire = via === 'keyboard' ? selected && store.state.graph.edges.find(edge => edgeKey(edge) === edgeKey(selected)) : this.#edgeAt(target);
     if (wire) {
-      if (!touch) store.select({ edge: wire });
       const [from, to] = wire.kind === 'read' ? [wire.fact, wire.rule] : [wire.rule, wire.fact];
-      return { label: `Wire from ${from} to ${to}`, items: edgeItems(store.state, wire, this), anchor: via === 'keyboard' ? this.#wireMiddle(wire) : undefined };
+      const menu: Menu = { label: `Wire from ${from} to ${to}`, items: edgeItems(store.state, wire, this), anchor: via === 'keyboard' ? this.#wireMiddle(wire) : undefined };
+      if (!touch) {
+        store.select({ edge: wire });
+        return menu;
+      }
+      // A long press does not select the wire, so it is drawn as selected while the menu is open.
+      const key = edgeKey(wire);
+      this.#menuWire = key;
+      this.#drawWireStates(store.state);
+      return { ...menu, closed: () => {
+        if (this.#menuWire !== key) return;
+        this.#menuWire = undefined;
+        this.#drawWireStates(this.#store.state);
+      } };
     }
     const anchor = via === 'keyboard' ? this.#uncoveredCentre() : undefined;
     return { label: 'Canvas', items: canvasItems(store.state, this, via === 'keyboard' ? undefined : point), anchor };
@@ -2104,6 +2121,13 @@ class Canvas implements CanvasCommands {
     if (!path || !matrix) return undefined;
     const middle = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(matrix);
     return new DOMRect(middle.x, middle.y, 0, 0);
+  }
+
+  /** The part of the canvas the inspector leaves free, in client pixels. */
+  #uncoveredRect(): DOMRect {
+    const { width, height } = this.#uncovered();
+    const box = this.#viewport.getBoundingClientRect();
+    return new DOMRect(box.left, box.top, width, height);
   }
 
   /** The centre of the part of the canvas the inspector leaves free, as an empty box in client pixels. */

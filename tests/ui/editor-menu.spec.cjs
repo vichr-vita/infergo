@@ -56,6 +56,8 @@ test('Shift+F10 on a focused fact opens its menu, the arrows and Enter request i
   // The keyboard lights the first row; the arrows skip the separator.
   await expect(menuItem(page, 'edit')).toBeFocused();
   await page.keyboard.press('ArrowDown');
+  await expect(menuItem(page, 'select-producer')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await expect(menuItem(page, 'request-output')).toBeFocused();
   await expect(menuItem(page, 'request-output')).toHaveText(/Request output/);
@@ -122,6 +124,24 @@ test('Shift+F10 on a rule opens its menu beside it, clear of the results stacked
   expect(box.x >= node.x + node.width || box.x + box.width <= node.x).toBe(true);
   await page.keyboard.press('Escape');
   await expect(rule).toBeFocused();
+});
+
+test('a row that cannot run is named by its label alone and described by its reason', async ({ app: page }) => {
+  // Removing tenureAwardCents from TenureAward leaves ProposedBonus reading a fact with no producer.
+  await showNode(page, 'fact:tenureAwardCents', 0.85);
+  const fact = factNode(page, 'tenureAwardCents');
+  await fact.focus();
+  await page.keyboard.press('Delete');
+  await page.locator('.graph-confirm .inline-confirm').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(toast(page)).toContainText('tenureAwardCents');
+  await expect(fact).toHaveCount(1);
+
+  await fact.focus();
+  await page.keyboard.press('Shift+F10');
+  const remove = menuItem(page, 'remove');
+  await expect(remove).toHaveAttribute('aria-disabled', 'true');
+  await expect(remove).toHaveAccessibleName('Remove result');
+  await expect(remove).toHaveAccessibleDescription('No producer. Remove its reads instead.');
 });
 
 test('on a phone, a menu asked for in the bottom right corner stays inside the window', async ({ app: page }) => {
@@ -195,5 +215,24 @@ test.describe('touch', () => {
     await expect(ruleNode(page, 'TenureAward')).toHaveClass(/selected/);
     await expect(ruleNode(page, 'TenureAward')).not.toHaveClass(/menu-opener/);
     await expect(page.getByRole('textbox', { name: 'Rename TenureAward' })).toBeFocused();
+  });
+
+  test('a long press on a wire draws it as selected while its menu is open, without selecting it', async ({ app: page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'the touch is sent through the Chromium DevTools protocol');
+    const id = 'read:approvalsSatisfied>ReviewRequired';
+    await showNodes(page, ['fact:approvalsSatisfied', 'rule:ReviewRequired']);
+    const at = await wirePoint(page, id);
+    const client = await page.context().newCDPSession(page);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(at.x), y: Math.round(at.y) }] });
+    await page.waitForTimeout(600);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    await expect(menu(page)).toBeVisible();
+    await expect(readWire(page, 'approvalsSatisfied', 'ReviewRequired').first()).toHaveClass(/menu-opener/);
+    await expect(readWire(page, 'approvalsSatisfied', 'ReviewRequired').first()).not.toHaveClass(/selected/);
+    await expect(inspector(page)).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toBeHidden();
+    await expect(readWire(page, 'approvalsSatisfied', 'ReviewRequired').first()).not.toHaveClass(/menu-opener/);
   });
 });

@@ -437,7 +437,7 @@ Reads, choose Remove read, and the parameter leaves the file.
 
 ## Decisions
 
-1. A right-click or Shift+F10 selects its node, on every width, and the menu acts on the selection, as Delete and F2 do. A long press selects nothing, so on a phone no inspector sheet rises behind the menu. While the menu is open its node is ringed (`.menu-opener`), and a row selects the node when it runs, except Copy name. The touch menu opens about 12 px from the finger, above it or beside it, so the finger does not cover the first row.
+1. A right-click or Shift+F10 selects its node, on every width, and the menu acts on the selection, as Delete and F2 do. A long press selects nothing, so on a phone no inspector sheet rises behind the menu. While the menu is open its node is ringed (`.menu-opener`) and its wire drawn as selected, and a row selects the node when it runs, except Copy name. The touch menu opens about 12 px from the finger and clear of the node, above or beside both, so neither covers the first row. A derived fact with one producer gets a Select row for it; with several it gets none.
 2. Copy name stays.
 3. History rows get no menu. Their button already does the one thing.
 4. While a fact is held, a right-click puts it down and opens nothing, as Esc does.
