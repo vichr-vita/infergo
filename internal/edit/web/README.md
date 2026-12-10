@@ -206,7 +206,7 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   or a rule with the results docked under it, and the canvas draws every node
   at anchor plus offset (`#shown`). Positions that are
   saved, navigated, fitted, or shown in the minimap are always anchors. A
-  dragged node is pinned to the pointer; bodies up to three wires away follow
+  dragged node is pinned to the pointer; bodies up to two wires away follow
   it part of the way, bodies in its way step aside, no wire pulls one body
   onto another, and a forward wire never folds. A node that was let go stays
   put until the graph rests: no wire pulls it. A node let go on top of
@@ -216,7 +216,7 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   Organize, Undo, and the first draw set the anchors and glide the offsets to
   zero, all in step. In Space mode a new wire and a placed node give one kick
   each (`#snap`, `#land`), with a spark along the wire and a ripple under the
-  node. In Light mode the simulation is `calm`: a weaker pull, no overshoot,
+  node. In Light mode the simulation is `calm`: a weaker pull that reaches one wire, no overshoot,
   no kicks, sparks, or ripples, a quicker glide, nothing steps aside, and no
   glide on the first draw.
 - A wire is routed between its nodes' anchors (`#drawWires`, kept in

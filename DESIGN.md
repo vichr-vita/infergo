@@ -272,7 +272,7 @@ may draw it a little away from that anchor while something is moving. It
 always comes back to exactly the saved position.
 
 - A dragged node tugs the nodes wired to it a few dozen units, less with each
-  wire further away, and nothing more than three wires away, while it is held
+  wire further away, and nothing more than two wires away, while it is held
   and after it is let go. In Space mode a node in its way steps aside, above
   or below, and no node is pulled onto another. On release, everything but
   the dragged node springs back, overshooting once. The dragged node itself
@@ -288,7 +288,7 @@ always comes back to exactly the saved position.
   grows, for 560 ms, and the nodes around it are pushed outward once.
 - Organize, its Undo, and the first draw in Space mode glide every node to
   its place with no bounce, all in step, so no wire turns round on the way.
-  The glide rests in about 0.7 s in Space mode and 0.3 s in Light mode.
+  The glide rests in about 0.4 s in Space mode and 0.3 s in Light mode.
   On the first draw in Space mode the graph also fades in over 480 ms as it
   gathers from a wider spread.
 - A wire keeps the shape of its route and bends with its two nodes while they
@@ -300,9 +300,8 @@ always comes back to exactly the saved position.
   from its anchor, and every effect is one-shot.
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
-- Light mode is quieter: neighbours lean after a dragged node about a quarter
-  as far and return without overshooting, and Organize glides in less than
-  half the time. Nothing steps aside, nothing sparks, ripples, pops, or is
+- Light mode is quieter: only the nodes wired straight to a dragged node
+  lean after it, about a quarter as far, and return without overshooting. Nothing steps aside, nothing sparks, ripples, pops, or is
   pushed by a new wire or a placed node, and the first draw is in place.
 
 ### Floating controls
