@@ -25,13 +25,13 @@
 // Motion. `#positions` are the anchors, and a node is drawn at its anchor plus
 // the offset Motion gives it (#shown): motion.ts has the springs, the frame
 // loop, the glide, and the one-shot effects.
-import { deleteNote, edgeKey, factKey, factKind, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
+import { deleteNote, edgeKey, factKey, factKind, fileScope, lineageOf, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
 import { icon } from '../icons';
 import type { Diagnostic, Fact, Layout, Op, Point } from '../protocol';
 import type { Region, Shell } from '../region';
-import { matchesQuery, validTargets, type State, type Store } from '../store';
+import { hasSelection, matchesFact, matchesNode, matchesRule, validTargets, type State, type Store } from '../store';
 import { applyAndSettle } from '../widgets/actions';
 import { matchCount, orderMatches, stepMatch } from './find';
 import { Forms, type Place, type PlaceholderKind } from './forms';
@@ -45,7 +45,7 @@ import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize
 import { Parts, round, setAttributes, svg } from './paint';
 import { Motion, type Held } from './motion';
 import { Starfield } from './starfield';
-import { besideBox, clampBox, clearOf, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
+import { besideBox, clampBox, clearOf, fitTransform, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
 
 declare global {
@@ -353,9 +353,13 @@ class Canvas {
     this.#forms = new Forms(this.#overlay, store, () => this.#focusCurrent(true));
     this.#view.setGrownBounds(k => this.#grownBounds(k));
     this.#listen();
-    store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight], () => this.#render());
+    store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight, s.isolated, s.fileFilter], () => this.#render());
     store.watch(s => [s.query, s.graph], () => this.#syncFind(), { immediate: false });
     store.watch(s => s.selection, () => this.#revealSelected(), { immediate: false });
+    store.watch(s => s.isolated, isolated => {
+      if (isolated) requestAnimationFrame(() => this.#fitLineage());
+    }, { immediate: false });
+    document.addEventListener('infergo:fit-file', event => this.#fitFile((event as CustomEvent<{ file: string }>).detail.file));
     // A fact dropped on a rule selects the rule (store.drop); focus follows it there, wherever the gesture started.
     let aimed: string | undefined;
     store.watch(s => s.held, held => {
@@ -523,14 +527,56 @@ class Canvas {
     this.#view.set({ x: width / 2 - centre.x * k, y: height / 2 - centre.y * k, k });
   }
 
-  /** Redraws the minimap's nodes, then its outline of the view. */
+  /** Redraws the minimap's nodes (with state tints and focus dimming), then its outline of the view. */
   #drawMinimap(state: State) {
-    const rules: Rect[] = [], facts: Rect[] = [];
-    for (const [key, rect] of this.#rects()) (key.startsWith('rule:') ? rules : facts).push(rect);
+    const rules: Rect[] = [], facts: Rect[] = [], outputs: Rect[] = [], errors: Rect[] = [], dimRules: Rect[] = [], dimFacts: Rect[] = [];
+    const lineage = hasSelection(state.selection) ? lineageOf(state.graph, state.selection) : undefined;
+    const scope = state.fileFilter.size ? fileScope(state.model, state.graph, state.fileFilter) : undefined;
+    for (const [key, rect] of this.#rects()) {
+      const isRule = key.startsWith('rule:');
+      const dimmed = (!!lineage && !lineage.lineageNodes.has(key))
+        || (!!state.query && !matchesNode(state, key))
+        || (!lineage && !!scope && !scope.primaryNodes.has(key) && !scope.boundaryNodes.has(key));
+      if (dimmed) {
+        (isRule ? dimRules : dimFacts).push(rect);
+        continue;
+      }
+      if ((this.#findings.counts.get(key)?.errors ?? 0) > 0) errors.push(rect);
+      else if (!isRule && state.graph.facts.get(keyName(key))?.requested) outputs.push(rect);
+      else (isRule ? rules : facts).push(rect);
+    }
     const { rule, fact } = state.selection;
     const selected = rule ? this.#rect(ruleKey(rule)) : fact ? this.#rect(factKey(fact)) : undefined;
-    this.#minimap.nodes(rules, facts, selected, this.#bounds());
+    this.#minimap.nodes({ rules, facts, outputs, errors, dimRules, dimFacts, selected }, this.#bounds());
     this.#minimap.view(this.#view.transform, this.#view.size);
+  }
+
+  /** Smoothly glides the viewport to frame the given node keys inside the uncovered canvas. */
+  #fitKeys(keys: Iterable<string>) {
+    const rects: Rect[] = [];
+    for (const key of keys) {
+      const rect = this.#drawnRect(key) ?? this.#rect(key);
+      if (rect) rects.push(rect);
+    }
+    const bounds = boundsOf(rects);
+    const area = this.#uncovered();
+    if (!bounds || !area.width || !area.height) return;
+    const left = this.#toolbar.offsetLeft + this.#toolbar.offsetWidth + 16;
+    const insets: Insets = { top: 24, right: 24, bottom: 24, left: Number.isFinite(left) && left > 16 ? left : 88 };
+    this.#view.glideTo(fitTransform(bounds, area.width, area.height, insets));
+  }
+
+  #fitLineage() {
+    const state = this.#store.state;
+    if (!state.isolated || !hasSelection(state.selection)) return;
+    const { lineageNodes } = lineageOf(state.graph, state.selection);
+    if (lineageNodes.size) this.#fitKeys(lineageNodes);
+  }
+
+  #fitFile(file: string) {
+    const state = this.#store.state;
+    const { primaryNodes } = fileScope(state.model, state.graph, new Set([file]));
+    if (primaryNodes.size) this.#fitKeys(primaryNodes);
   }
 
   #toScreen(point: Point): Point {
@@ -860,7 +906,7 @@ class Canvas {
     show(heldKey(state), false);
     show(this.#pullOver, false);
     show(this.#findCurrent, false);
-    if (state.query) for (const info of state.graph.facts.values()) if (matchesQuery(state, info.name)) named.add(factKey(info.name));
+    if (state.query) for (const info of state.graph.facts.values()) if (matchesFact(state, info)) named.add(factKey(info.name));
     const taken: Rect[] = [];
     for (const key of wired) if (!named.has(key) && this.#roomForName(key, taken)) named.add(key);
     return { named, showing };
@@ -1102,9 +1148,27 @@ class Canvas {
   }
 
   #drawNodes(state: State) {
-    const { graph, held, selection } = state;
+    const { graph, held, selection, isolated } = state;
     const findings = this.#findings;
     const heldSource = held ? factKey(held.fact.name) : undefined;
+    const lineage = !held && hasSelection(selection) ? lineageOf(graph, selection) : undefined;
+    const scope = !held && state.fileFilter.size ? fileScope(state.model, graph, state.fileFilter) : undefined;
+    const nodeFocusClasses = (key: string, selected: boolean, matches: boolean) => {
+      if (held) return [];
+      const inLineage = !lineage || lineage.lineageNodes.has(key);
+      if (lineage && isolated && !inLineage) return ['dim', 'isolated-out'];
+      if (lineage) {
+        if (!inLineage || !matches) return ['dim'];
+        if (selected) return [];
+        return [lineage.directNodes.has(key) ? 'near' : 'lineage'];
+      }
+      if (!matches) return ['dim'];
+      if (scope) {
+        if (scope.primaryNodes.has(key)) return [];
+        return [scope.boundaryNodes.has(key) ? 'scope-boundary' : 'dim'];
+      }
+      return [];
+    };
     this.#nodes.begin();
     for (const rule of graph.rules.values()) {
       const key = ruleKey(rule.id);
@@ -1112,13 +1176,14 @@ class Canvas {
       const counts = findings.counts.get(key);
       const verdict = held?.verdicts.get(rule.id);
       const aimed = held?.over === rule.id ? held.verdict : undefined;
-      const matches = matchesQuery(state, rule.id);
+      const selected = selection.rule === rule.id;
+      const matches = matchesRule(state, rule);
       element.className = ['node', 'node-rule',
-        selection.rule === rule.id && 'selected',
+        selected && 'selected',
         held && verdict?.ok && !aimed && 'valid',
         aimed && (aimed.ok ? 'aimed' : 'refused'),
         held && !verdict?.ok && !aimed && 'dim',
-        !held && !matches && 'dim',
+        ...nodeFocusClasses(key, selected, matches),
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         findings.pruned.has(rule.id) && 'pruned',
         this.#isMoving(key) && 'moving',
@@ -1133,7 +1198,7 @@ class Canvas {
         'data-node': key, 'data-rule': rule.id, 'data-drop-rule': rule.id, role: 'group', 'aria-roledescription': 'rule',
         'aria-label': ruleLabel(graph, rule.id, counts),
         'data-tip': ruleTip(rule, named), 'data-tip-side': 'above',
-        'aria-keyshortcuts': 'Enter W A F2 Delete', 'aria-current': selection.rule === rule.id ? 'true' : undefined,
+        'aria-keyshortcuts': 'Enter W A F F2 Delete', 'aria-current': selected ? 'true' : undefined,
       });
       this.#drawName(element.querySelector<HTMLElement>('.node-name')!, rule.id);
       this.#drawCount(element, counts);
@@ -1147,14 +1212,15 @@ class Canvas {
       const missing = !info.input && !info.producers.length;
       const element = this.#nodes.part(key, `fact:${kind}:${missing}`, node => this.#buildFact(node, kind, missing));
       const counts = findings.counts.get(key);
-      const matches = matchesQuery(state, info.name);
+      const selected = selection.fact === info.name;
+      const matches = matchesFact(state, info);
       const lit = state.highlight === info.name;
       element.className = ['node', 'node-fact', `kind-${kind}`,
         missing && 'no-producer',
-        selection.fact === info.name && 'selected',
+        selected && 'selected',
         heldSource === key && 'source',
         held && heldSource !== key && 'dim',
-        !held && !matches && 'dim',
+        ...nodeFocusClasses(key, selected, matches),
         lit && 'lit',
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         this.#isMoving(key) && 'moving',
@@ -1167,8 +1233,8 @@ class Canvas {
       ].filter(Boolean).join(' ');
       setAttributes(element, {
         'data-node': key, 'data-fact': info.name, 'data-kind': kind, role: 'group', 'aria-roledescription': 'fact',
-        'aria-label': factLabel(info, counts), 'data-tip': factTip(info, missing, this.#tier === 'shapes'), 'aria-keyshortcuts': 'W F2 Delete',
-        'aria-current': selection.fact === info.name ? 'true' : undefined,
+        'aria-label': factLabel(info, counts), 'data-tip': factTip(info, missing, this.#tier === 'shapes'), 'aria-keyshortcuts': 'W F F2 Delete',
+        'aria-current': selected ? 'true' : undefined,
       });
       setText(element.querySelector('.node-name')!, info.name);
       this.#drawBadge(element, counts);
@@ -1365,16 +1431,19 @@ class Canvas {
   }
 
   /**
-   * Each wire's state classes only: lit, selected, dimmed, in error. Hover and
-   * focus changes redraw just these. A wire in any of these states and not
-   * dimmed, or one that runs under a node it does not connect, also gets a
-   * copy in the layer above the nodes, so no node hides it.
+   * Each wire's state classes only: lit, selected, lineage, dimmed, in error.
+   * Hover and focus changes redraw just these. Only wires in an active state
+   * (lit, selected, open, fresh, near, lineage, error, cycle) and not dimmed
+   * get a copy in the layer above the nodes; resting wires stay under cards.
    */
   #drawWireStates(state: State) {
-    const { selection, held } = state;
+    const { selection, held, isolated } = state;
     const lit = this.#litKey(state);
     const selectedKey = selection.rule ? ruleKey(selection.rule) : selection.fact ? factKey(selection.fact) : undefined;
     const selectedEdge = selection.edge ? edgeKey(selection.edge) : undefined;
+    const lineage = !held && hasSelection(selection) ? lineageOf(state.graph, selection) : undefined;
+    const scope = !held && state.fileFilter.size ? fileScope(state.model, state.graph, state.fileFilter) : undefined;
+    const hoverFocus = !held && !state.query && !lineage && !scope && !!(lit || this.#openWire);
     // A refused drop that would close a cycle shows the loop it would close.
     const cycle = new Set<string>();
     if (held?.verdict && !held.verdict.ok && held.verdict.reason === 'cycle') {
@@ -1390,20 +1459,40 @@ class Canvas {
       if (!group) continue;
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
       const touches = (node?: string) => !!node && (node === rule || node === fact);
-      const dim = held ? !cycle.has(key) && heldKey(state) !== (edge.kind === 'produce' ? rule : fact) : !!state.query && !matchesQuery(state, edge.rule) && !matchesQuery(state, edge.fact);
+      const isSelected = selectedEdge === key;
+      const isDirect = (!!lineage && lineage.directEdges.has(key)) || touches(selectedKey);
+      const isLineage = !!lineage && !isSelected && !isDirect && lineage.lineageEdges.has(key);
+      const isolatedOut = !held && !!lineage && isolated && !lineage.lineageEdges.has(key);
+      const selectionOut = !held && !!lineage && !lineage.lineageEdges.has(key);
+      const queryMiss = !!state.query && !matchesNode(state, rule) && !matchesNode(state, fact);
+      const scopeBoundary = !held && !lineage && !!scope && scope.boundaryEdges.has(key);
+      const scopeOut = !held && !lineage && !!scope && !scope.primaryEdges.has(key) && !scopeBoundary;
+      const dim = held
+        ? !cycle.has(key) && heldKey(state) !== (edge.kind === 'produce' ? rule : fact)
+        : (isolatedOut || selectionOut || queryMiss || scopeOut);
+      const dimStrong = !held && (selectionOut || scopeOut);
       const states = [
         this.#findings.errorEdges.has(key) && 'error',
         cycle.has(key) && 'cycle',
-        selectedEdge === key && 'selected',
+        isSelected && 'selected',
         this.#openWire === key && 'open',
         this.#motion.isFresh(key) && 'fresh',
-        touches(selectedKey) && 'near',
+        isDirect && !isSelected && 'near',
+        isLineage && 'lineage',
         touches(lit) && 'lit',
       ].filter(Boolean);
+      const hoverDim = hoverFocus && !touches(lit) && this.#openWire !== key && !states.length;
       const crosses = group.classList.contains('crosses');
-      const className = ['wire', crosses && 'crosses', ...states, dim && 'dim'].filter(Boolean).join(' ');
+      const className = [
+        'wire', crosses && 'crosses', ...states,
+        scopeBoundary && 'scope-boundary',
+        hoverDim && 'hover-dim',
+        dim && 'dim',
+        dimStrong && 'dim-strong',
+        isolatedOut && 'isolated-out',
+      ].filter(Boolean).join(' ');
       if (group.getAttribute('class') !== className) group.setAttribute('class', className);
-      if (dim || (!states.length && !crosses)) continue;
+      if (dim || !states.length) continue;
       const line = group.querySelector('.wire-line')!.getAttribute('d') ?? '';
       const head = group.querySelector('.wire-arrow')!.getAttribute('d') ?? '';
       const copy = this.#topWires.part(key, `${line}|${head}`, g => {
@@ -1549,7 +1638,7 @@ class Canvas {
   #syncFind(delta?: 1 | -1) {
     const state = this.#store.state;
     const rects = this.#rects();
-    const matches = state.query ? orderMatches(rects, nodeKeys(state.graph).filter(key => matchesQuery(state, keyName(key)))) : [];
+    const matches = state.query ? orderMatches(rects, nodeKeys(state.graph).filter(key => matchesNode(state, key))) : [];
     let current = this.#findCurrent && matches.includes(this.#findCurrent) ? this.#findCurrent : undefined;
     let reveal = false;
     if (delta) {
@@ -2150,6 +2239,10 @@ class Canvas {
         handled();
         this.#createAtCentre('input');
         return;
+      case 'f':
+      case 'F':
+        if (hasSelection(state.selection)) { handled(); store.toggleIsolate(); }
+        return;
       case 'F2': {
         if (!key) return;
         handled();
@@ -2169,7 +2262,9 @@ class Canvas {
         this.#remove(key, state);
         return;
       case 'Escape':
-        if (state.selection.rule || state.selection.fact || state.selection.edge) { handled(); store.select({}); }
+        if (state.isolated) { handled(); store.setIsolated(false); }
+        else if (state.fileFilter.size) { handled(); store.clearFileFilter(); }
+        else if (hasSelection(state.selection)) { handled(); store.select({}); }
         return;
     }
   }

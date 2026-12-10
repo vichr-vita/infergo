@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addRuleOp, deleteNote, deriveGraph, edgeKey, factKind, nodeKeys, renamedFact, verdict, verdictMessage, verdicts, wirePath } from './derive';
+import { addRuleOp, deleteNote, deriveGraph, edgeKey, factKey, factKind, fileScope, lineageOf, nodeKeys, renamedFact, ruleKey, verdict, verdictMessage, verdicts, wirePath } from './derive';
 import { fixtures } from './fixtures.check';
 import type { Model } from './protocol';
 
@@ -101,4 +101,81 @@ test('deleteNote names what a delete takes beyond the node, and nothing when it 
   const twice = deriveGraph({ ...fixtures.model, rules: fixtures.model.rules.map(rule => rule.id === 'FinanceRequired' ? rule : rule.id === 'ReviewRequired'
     ? { ...rule, produces: [...rule.produces, { name: 'financeRequired', type: 'bool' }] } : rule) });
   assert.equal(deleteNote(twice, { result: { rule: 'FinanceRequired', fact: 'financeRequired' } }), undefined);
+});
+
+test('derives transitive descendants alongside ancestors, cycle-safely', () => {
+  assert.ok(graph.descendants.get('TenureAward')!.has('ProposedBonus'));
+  assert.ok(graph.descendants.get('TenureAward')!.has('FinalBonus'));
+  assert.ok(graph.descendants.get('TenureAward')!.has('TotalCompensation'));
+  assert.ok(!graph.descendants.get('TenureAward')!.has('TenureAward'));
+  assert.ok(!graph.descendants.get('FinalBonus')!.has('TenureAward'));
+
+  const model: Model = structuredClone(fixtures.model);
+  model.rules.find(rule => rule.id === 'CappedBonus')!.reads.push({ name: 'finalBonusCents', type: 'uint64' });
+  const cyclic = deriveGraph(model);
+  assert.ok(cyclic.descendants.get('CappedBonus')!.has('CappedBonus'));
+  assert.ok(cyclic.descendants.get('FinalBonus')!.has('FinalBonus'));
+  assert.ok(!cyclic.descendants.get('TenureAward')!.has('TenureAward'));
+});
+
+test('lineageOf computes direct and transitive upstream + downstream causal paths for rule, fact, and edge', () => {
+  assert.equal(lineageOf(graph, {}).lineageNodes.size, 0);
+
+  // Rule selection: TenureAward sits upstream of ProposedBonus -> ... -> FinalBonus, and reads tenureMonths.
+  const ruleLin = lineageOf(graph, { rule: 'TenureAward' });
+  assert.ok(ruleLin.directNodes.has(ruleKey('TenureAward')));
+  assert.ok(ruleLin.directNodes.has(factKey('tenureMonths')));
+  assert.ok(ruleLin.directNodes.has(factKey('tenureAwardCents')));
+  assert.ok(ruleLin.directEdges.has('read:tenureMonths>TenureAward'));
+  assert.ok(ruleLin.directEdges.has('produce:TenureAward>tenureAwardCents'));
+  // Transitive downstream reaches FinalBonus and finalBonusCents, without pulling in unrelated sibling inputs like disciplinaryHold.
+  assert.ok(ruleLin.lineageNodes.has(ruleKey('FinalBonus')));
+  assert.ok(ruleLin.lineageNodes.has(factKey('finalBonusCents')));
+  assert.ok(ruleLin.lineageEdges.has('produce:FinalBonus>finalBonusCents'));
+  assert.ok(!ruleLin.lineageNodes.has(factKey('disciplinaryHold')));
+  assert.ok(!ruleLin.lineageNodes.has(ruleKey('ConductClear')));
+
+  // Fact selection: cappedBonusCents has upstream CappedBonus and downstream FinalBonus, FinanceRequired, ReviewRequired.
+  const factLin = lineageOf(graph, { fact: 'cappedBonusCents' });
+  assert.ok(factLin.directNodes.has(factKey('cappedBonusCents')));
+  assert.ok(factLin.directNodes.has(ruleKey('CappedBonus')));
+  assert.ok(factLin.directNodes.has(ruleKey('FinalBonus')));
+  assert.ok(factLin.directEdges.has('produce:CappedBonus>cappedBonusCents'));
+  assert.ok(factLin.directEdges.has('read:cappedBonusCents>FinalBonus'));
+  assert.ok(factLin.lineageNodes.has(factKey('tenureMonths')));
+  assert.ok(factLin.lineageNodes.has(factKey('finalBonusCents')));
+
+  // Edge selection: read:cappedBonusCents>FinalBonus traces upstream of cappedBonusCents and downstream of FinalBonus.
+  const edge = { kind: 'read' as const, rule: 'FinalBonus', fact: 'cappedBonusCents' };
+  const edgeLin = lineageOf(graph, { edge });
+  assert.deepEqual([...edgeLin.directEdges], ['read:cappedBonusCents>FinalBonus']);
+  assert.ok(edgeLin.lineageNodes.has(ruleKey('CappedBonus')));
+  assert.ok(edgeLin.lineageNodes.has(factKey('finalBonusCents')));
+  assert.ok(edgeLin.lineageNodes.has(ruleKey('TotalCompensation')));
+  assert.ok(!edgeLin.lineageNodes.has(ruleKey('ReviewRequired')));
+
+  // Cycle safety on lineageOf.
+  const model: Model = structuredClone(fixtures.model);
+  model.rules.find(rule => rule.id === 'CappedBonus')!.reads.push({ name: 'finalBonusCents', type: 'uint64' });
+  const cyclicLin = lineageOf(deriveGraph(model), { rule: 'CappedBonus' });
+  assert.ok(cyclicLin.lineageNodes.has(ruleKey('FinalBonus')));
+  assert.ok(cyclicLin.lineageEdges.has('read:finalBonusCents>CappedBonus'));
+});
+
+test('fileScope matches rules + produced facts for rule files, contract facts for ruleless files, and 1-hop boundary', () => {
+  // Ruleless contract file facts.go: matches inputs and requested outputs, with their direct rules as boundary.
+  const factsOnly = fileScope(fixtures.model, graph, new Set(['facts.go']));
+  assert.ok(factsOnly.primaryNodes.has(factKey('salaryCents')));
+  assert.ok(factsOnly.primaryNodes.has(factKey('finalBonusCents')));
+  assert.ok(!factsOnly.primaryNodes.has(factKey('cappedBonusCents')));
+  assert.ok(!factsOnly.primaryNodes.has(ruleKey('FinalBonus')));
+  assert.ok(factsOnly.boundaryNodes.has(ruleKey('FinalBonus')));
+  assert.ok(factsOnly.boundaryEdges.has('produce:FinalBonus>finalBonusCents'));
+
+  // Rule file bonus.go: matches all rules in bonus.go and their produced facts, with inputs as boundary.
+  const bonusOnly = fileScope(fixtures.model, graph, new Set(['bonus.go']));
+  assert.ok(bonusOnly.primaryNodes.has(ruleKey('FinalBonus')));
+  assert.ok(bonusOnly.primaryNodes.has(factKey('finalBonusCents')));
+  assert.ok(!bonusOnly.primaryNodes.has(factKey('salaryCents')));
+  assert.ok(bonusOnly.boundaryNodes.has(factKey('salaryCents')));
 });

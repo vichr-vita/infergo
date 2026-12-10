@@ -4,7 +4,7 @@ import type { Api, Result } from './api';
 import { fixtures } from './fixtures.check';
 import { mockApi } from './mock';
 import type { ApplyReply, Diagnostic, PreviewReply } from './protocol';
-import { canUndo, diagnosticsForEdge, Store, validTargets, type State } from './store';
+import { canUndo, diagnosticsForEdge, matchesFact, matchesNode, matchesQuery, matchesRule, Store, validTargets, type State } from './store';
 
 const instant = { latency: { request: 0, check: 0, values: 0 } };
 
@@ -211,5 +211,85 @@ test('Edit reports where the code editor opened', async () => {
   const result = await store.openInEditor({ rule });
   assert.ok(result.kind === 'ok');
   assert.deepEqual(store.state.notice, { kind: 'opened', file: result.value.file, line: result.value.line });
+  store.dispose();
+});
+
+test('isolate mode requires a selection and clears automatically when selection clears or the selected rule is deleted', async () => {
+  const store = await connect(mockApi(instant));
+  assert.equal(store.state.isolated, false);
+  // With nothing selected, toggling isolate is a no-op.
+  store.toggleIsolate();
+  assert.equal(store.state.isolated, false);
+
+  store.select({ rule: 'RoleRate' });
+  store.toggleIsolate();
+  assert.equal(store.state.isolated, true);
+  // Switching to another selection keeps isolate active; clearing selection exits isolate.
+  store.select({ rule: 'FinalBonus' });
+  assert.equal(store.state.isolated, true);
+  store.select({});
+  assert.equal(store.state.isolated, false);
+
+  // Deleting the selected rule clears selection and isolate automatically.
+  store.select({ rule: 'RoleRate' });
+  store.setIsolated(true);
+  assert.equal(store.state.isolated, true);
+  await store.apply({ op: 'delete_rule', rule: 'RoleRate' });
+  await until(store, state => !state.graph.rules.has('RoleRate'));
+  assert.deepEqual(store.state.selection, {});
+  assert.equal(store.state.isolated, false);
+  store.dispose();
+});
+
+test('fileFilter toggles single files, supports multi-select, and clears cleanly', async () => {
+  const store = await connect(mockApi({ ...instant, model: 'large' }));
+  assert.equal(store.state.fileFilter.size, 0);
+
+  // Single click activates one file; clicking the same file again clears.
+  store.toggleFileFilter('eligibility.go', false);
+  assert.deepEqual([...store.state.fileFilter], ['eligibility.go']);
+  store.toggleFileFilter('income.go', false);
+  assert.deepEqual([...store.state.fileFilter], ['income.go']);
+  store.toggleFileFilter('income.go', false);
+  assert.equal(store.state.fileFilter.size, 0);
+
+  // Multi-select combines files and toggles individual files out.
+  store.toggleFileFilter('eligibility.go', true);
+  store.toggleFileFilter('limits.go', true);
+  assert.deepEqual([...store.state.fileFilter].sort(), ['eligibility.go', 'limits.go']);
+  store.toggleFileFilter('eligibility.go', true);
+  assert.deepEqual([...store.state.fileFilter], ['limits.go']);
+  store.clearFileFilter();
+  assert.equal(store.state.fileFilter.size, 0);
+  store.dispose();
+});
+
+test('Find matches rule file, requirement, and fact type in addition to names', async () => {
+  const store = await connect(mockApi({ ...instant, model: 'large' }));
+  const ageRule = store.state.graph.rules.get('AgeEligible')!;
+  const incomeRule = store.state.graph.rules.get('TotalGrossIncome')!;
+  const rateFact = store.state.graph.facts.get('referenceRateBps')!;
+
+  // Matches by rule.file
+  store.setQuery('eligibility.go');
+  assert.equal(matchesRule(store.state, ageRule), true);
+  assert.equal(matchesRule(store.state, incomeRule), false);
+  assert.equal(matchesNode(store.state, 'rule:AgeEligible'), true);
+  assert.equal(matchesNode(store.state, 'rule:TotalGrossIncome'), false);
+
+  // Matches by rule.requirement
+  store.setQuery('uw-06');
+  assert.equal(matchesRule(store.state, incomeRule), true);
+  assert.equal(matchesRule(store.state, ageRule), false);
+
+  // Matches by fact.type
+  store.setQuery('uint32');
+  assert.equal(matchesFact(store.state, rateFact), true);
+  assert.equal(matchesNode(store.state, 'fact:referenceRateBps'), true);
+  assert.equal(matchesNode(store.state, 'fact:applicantRegion'), false);
+
+  // matchesQuery handles undefined safely.
+  assert.equal(matchesQuery(store.state, undefined, 'uint32'), true);
+  assert.equal(matchesQuery(store.state, undefined, 'bool'), false);
   store.dispose();
 });

@@ -22,7 +22,7 @@ test('the page opens with every rule and fact as a node of the right kind', asyn
   await expect(page.locator('[data-edge="produce:FinalBonus>finalBonusCents"]')).toHaveCount(1);
 
   await expect(page.locator('#package')).toHaveText('bonus');
-  await expect(page.locator('#files')).toHaveText('bonus.go, facts.go');
+  await expect(page.locator('#files [data-file]')).toHaveText(['bonus.go', 'facts.go']);
   await expect(page.locator('#evaluator')).toHaveAttribute('data-state', 'current');
   await expect(page.locator('[data-action="problems"]')).toHaveAttribute('data-errors', '0');
   await expect(page.locator('[data-action="problems"]')).toHaveAttribute('data-warnings', '0');

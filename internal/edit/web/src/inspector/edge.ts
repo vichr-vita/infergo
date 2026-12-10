@@ -41,6 +41,7 @@ export function edgeView(store: Store): EdgeView {
 
   function render(state: State, edge: Edge) {
     current = edge;
+    head.setIsolated(state.isolated);
     setText(head.title, edge.kind === 'read' ? 'Read' : 'Result');
     const info = state.graph.facts.get(edge.fact);
     setText(type, info?.type ?? '');

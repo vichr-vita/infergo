@@ -12,7 +12,7 @@ import { icon, type IconName } from './icons';
 import { mount as mountInspector } from './inspector/index';
 import type { Diagnostic, SourceFile } from './protocol';
 import type { Shell } from './region';
-import { canRedo, canUndo, checkPending, problemCounts, validTargets, Store, type State } from './store';
+import { canRedo, canUndo, checkPending, hasSelection, problemCounts, validTargets, Store, type State } from './store';
 import { bindThemeButton, installTheme } from './theme';
 import { fixButton } from './widgets/actions';
 import { popover, type Popover } from './widgets/popover';
@@ -98,18 +98,122 @@ export async function start(api: Api): Promise<Store | undefined> {
 // ---- Top bar ----------------------------------------------------------------
 
 function renderTitle(store: Store) {
+  const title = required('.topbar-title', HTMLElement);
   const name = required('#package', HTMLElement);
   const files = required('#files', HTMLElement);
+  const picker = required('[data-action="files"]', HTMLButtonElement);
+  const panel = required('#files-popover', HTMLElement);
   const mock = required('#mock', HTMLElement);
-  store.watch(s => [s.model.package, s.model.files, s.backend], () => {
-    const { model, backend } = store.state;
-    const list = model.files.map(file => file.path).join(', ');
+
+  const heading = h('h2', { class: 'popover-heading' }, 'Files');
+  const clearRow = h('button', { type: 'button', class: 'menu-row files-clear', hidden: true }, 'Show all files');
+  const menuList = h('ul', { class: 'files-list' });
+  panel.append(heading, menuList, clearRow);
+  clearRow.addEventListener('click', () => {
+    store.clearFileFilter();
+    pop?.close(true);
+  });
+
+  const pop = popover(picker, panel, {
+    focus: () => panel.querySelector<HTMLElement>('.files-list button') ?? undefined,
+  });
+
+  const fitFile = (path: string) => {
+    store.setFileFilter([path]);
+    document.dispatchEvent(new CustomEvent('infergo:fit-file', { detail: { file: path } }));
+  };
+
+  let chipsWidth = 0;
+  let lastPaths = '';
+
+  const measureChips = () => {
+    if (files.childElementCount === 0) { chipsWidth = 0; return; }
+    const wasCollapsed = title.classList.contains('files-collapsed');
+    if (wasCollapsed) title.classList.remove('files-collapsed');
+    chipsWidth = Math.ceil(files.scrollWidth);
+    if (wasCollapsed) title.classList.add('files-collapsed');
+  };
+
+  const syncCollapse = () => {
+    const multi = store.state.model.files.length > 1;
+    if (!multi) {
+      title.classList.remove('files-collapsed');
+      picker.hidden = true;
+      return;
+    }
+    const narrow = window.innerWidth <= 720;
+    const mockWidth = mock.hidden ? 0 : mock.offsetWidth + 8;
+    const available = title.clientWidth - name.scrollWidth - mockWidth - 16;
+    const collapse = narrow || (chipsWidth > 0 && chipsWidth > available);
+    title.classList.toggle('files-collapsed', collapse);
+    picker.hidden = !collapse;
+    if (!collapse && picker.getAttribute('aria-expanded') === 'true') pop.close(false);
+  };
+
+  new ResizeObserver(() => syncCollapse()).observe(title);
+  addEventListener('resize', syncCollapse);
+
+  store.watch(s => [s.model.package, s.model.files, s.backend, s.fileFilter], () => {
+    const { model, backend, fileFilter } = store.state;
+    const paths = model.files.map(file => file.path);
+    const list = paths.join(', ');
     setText(name, model.package);
-    setText(files, list);
     // The file names hide on narrow screens; the package name then carries them.
     name.dataset.tip = list;
     mock.hidden = backend !== 'mock';
     document.title = `${model.package} | Infergo editor`;
+
+    const multi = model.files.length > 1;
+    if (!multi) {
+      files.removeAttribute('role');
+      files.removeAttribute('aria-label');
+      setText(files, list);
+      menuList.replaceChildren();
+      lastPaths = list;
+      chipsWidth = 0;
+      syncCollapse();
+      return;
+    }
+
+    files.setAttribute('role', 'group');
+    files.setAttribute('aria-label', 'Filter by file');
+    const pathsKey = paths.join('\0');
+    if (pathsKey !== lastPaths) {
+      lastPaths = pathsKey;
+      reconcile(files, paths, path => path, path => {
+        const chip = h('button', {
+          type: 'button', class: 'file-chip mono', 'data-file': path, 'aria-pressed': 'false',
+          'data-tip': 'Click to filter, double-click to fit',
+        }, path);
+        chip.addEventListener('click', event => store.toggleFileFilter(path, event.shiftKey || event.metaKey || event.ctrlKey));
+        chip.addEventListener('dblclick', () => fitFile(path));
+        return chip;
+      }, () => undefined);
+      reconcile(menuList, paths, path => path, path => {
+        const row = h('button', { type: 'button', class: 'menu-row file-menu-row mono', 'data-file': path, 'aria-pressed': 'false' },
+          h('span', { class: 'file-menu-name' }, path));
+        row.addEventListener('click', event => store.toggleFileFilter(path, event.shiftKey || event.metaKey || event.ctrlKey));
+        row.addEventListener('dblclick', () => { fitFile(path); pop.close(true); });
+        return h('li', {}, row);
+      }, () => undefined);
+      measureChips();
+    }
+
+    for (const chip of files.querySelectorAll<HTMLButtonElement>('[data-file]')) {
+      chip.setAttribute('aria-pressed', String(fileFilter.has(chip.dataset.file!)));
+    }
+    for (const row of menuList.querySelectorAll<HTMLButtonElement>('[data-file]')) {
+      row.setAttribute('aria-pressed', String(fileFilter.has(row.dataset.file!)));
+    }
+    clearRow.hidden = fileFilter.size === 0;
+    const activeCount = fileFilter.size;
+    picker.setAttribute('aria-pressed', String(activeCount > 0));
+    const pickerLabel = activeCount > 0 ? `Filter by file (${activeCount} active)` : 'Filter by file';
+    picker.setAttribute('aria-label', pickerLabel);
+    picker.dataset.tip = pickerLabel;
+    picker.replaceChildren(icon('files', 14), ...(activeCount > 0 ? [h('span', { class: 'badge badge-info files-badge' }, String(activeCount))] : []));
+    picker.classList.toggle('btn-icon', activeCount === 0);
+    syncCollapse();
   });
 }
 
@@ -397,12 +501,36 @@ function bindKeys(store: Store, find: Find, keys: HTMLDialogElement) {
       find.open();
       return;
     }
-    if (event.key === 'Escape' && store.state.held) {
-      event.preventDefault();
-      store.cancel();
-      return;
+    if (event.key === 'Escape') {
+      if (store.state.held) {
+        event.preventDefault();
+        store.cancel();
+        return;
+      }
+      if (!editable(event.target) && !document.querySelector('dialog[open], [aria-expanded="true"]')) {
+        if (store.state.isolated) {
+          event.preventDefault();
+          store.setIsolated(false);
+          return;
+        }
+        if (store.state.fileFilter.size) {
+          event.preventDefault();
+          store.clearFileFilter();
+          return;
+        }
+        if (hasSelection(store.state.selection)) {
+          event.preventDefault();
+          store.select({});
+          return;
+        }
+      }
     }
     if (command || event.altKey || editable(event.target)) return;
+    if ((key === 'f') && hasSelection(store.state.selection) && !document.querySelector('dialog[open], [aria-expanded="true"]')) {
+      event.preventDefault();
+      store.toggleIsolate();
+      return;
+    }
     if (canvasKeys.has(event.key) && unfocused(event.target)) {
       // Nothing has focus, as on a fresh load: the canvas takes focus and the key.
       const canvas = required('#graph-root', HTMLElement);

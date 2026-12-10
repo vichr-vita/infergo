@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { deriveGraph } from './derive';
 import { fixtures } from './fixtures.check';
-import { applyOp, mockApi, parseDecl, wrapComment } from './mock';
+import { applyOp, largeModel, mockApi, parseDecl, wrapComment } from './mock';
 import type { Check, Model, Op, Rule } from './protocol';
 
 function applied(model: Model, op: Op): Model {
@@ -109,4 +110,26 @@ test('the computed check reports a removed read still used in the body as a Go e
   const source = rule(api.current(), 'ReviewRequired');
   assert.deepEqual(go.map(({ rule, line, message }) => ({ rule, line, message })), [{ rule: 'ReviewRequired', line: source.line + 1, message: 'undefined: approvalsSatisfied' }]);
   assert.equal(source.source.split('\n')[2]!.slice(go[0]!.column! - 1).startsWith('approvalsSatisfied'), true);
+});
+
+test('largeModel builds a clean 32-rule multi-file hub-heavy fixture that passes computed check', async () => {
+  const model = largeModel();
+  const graph = deriveGraph(model);
+  assert.equal(model.rules.length, 32);
+  assert.equal(model.files.length, 8);
+  assert.ok(model.files.some(file => file.path === 'facts.go'));
+  // 3 broadcast inputs with high fan-out (>= 6 readers each).
+  const hubs = [...graph.facts.values()].filter(fact => fact.input && fact.readers.length >= 6);
+  assert.ok(hubs.length >= 3, `expected >= 3 broadcast inputs, got ${hubs.length}`);
+  // >= 3 fan-in aggregator sinks (>= 5 reads each).
+  const sinks = model.rules.filter(r => r.reads.length >= 5);
+  assert.ok(sinks.length >= 3, `expected >= 3 fan-in sinks, got ${sinks.length}`);
+
+  const api = mockApi({ model: 'large', latency: { request: 0, check: 0, values: 0 } });
+  const checks: Check[] = [];
+  api.subscribe({ model() {}, history() {}, values() {}, connection() {}, check: check => checks.push(check) });
+  for (const deadline = Date.now() + 1000; checks.length < 1 && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0]!.ok, true);
+  assert.deepEqual(checks[0]!.diagnostics, []);
 });

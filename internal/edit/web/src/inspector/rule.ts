@@ -343,6 +343,7 @@ export function ruleView(store: Store, shell: Shell): RuleView {
 
   function render(state: State, rule: Rule) {
     current = rule;
+    head.setIsolated(state.isolated);
     types.replaceChildren(...modelTypes(state.model).map(type => h('option', { value: type })));
     setText(head.title, rule.id);
     setText(where, `${rule.file}:${rule.line}`);

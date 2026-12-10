@@ -58,7 +58,7 @@ its component recipes translate directly.
 | `--primary-border` | `--primary` at 32% | `--primary` at 48% | Border of a requested output. |
 | `--ring` | `--primary` | `--primary` | Focus ring. |
 | `--error-surface`, `--warning-surface`, `--success-surface`, `--info-surface` | the colour at 8% | the colour at 16% | Badge fills, danger hover. |
-| `--edge` | `#a1a1aa` | `oklch(0.86 0.07 255)` at 52% | Wires at rest. In Space mode a pale starlight blue. |
+| `--edge` | `#a1a1aa` | `oklch(0.86 0.07 255)` at 38% | Wires at rest. In Space mode a pale starlight blue. |
 | `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. Space mode draws no grid. |
 | `--star`, `--star-warm`, `--star-cool` | none | `#fff`, `#ffe3c2`, `#c9dcff` | Stars in the sky, mostly `--star`. |
 | `--nebula-cool`, `--nebula-warm` | none | `oklch(0.3 0.12 264)` at 42%, `oklch(0.3 0.1 318)` at 30% | The two clouds of colour behind the stars. |
@@ -225,8 +225,8 @@ zooming out is one look that loses detail gradually, never a second mode.
   name holds 10 px inside its own pill, which grows where it has room. Where
   the whole name does not fit, the pill shows a shortened name or none, inputs
   and requested outputs first. A pill with no room for a name keeps its
-  detail size and look and shows a `--muted-foreground` ellipsis at 10 px, so
-  it never reads as a placeholder. No two nodes overlap at any zoom, and the
+  detail size and quiet pill look (retaining requested-output tint and finding
+  dots), with no ellipsis noise. No two nodes overlap at any zoom, and the
   looks never change while panning.
   Pointing at, focusing, or selecting a fact shows its whole name at once,
   above its neighbours. Doing so to a rule names those of its facts whose
@@ -255,9 +255,11 @@ screen size at any zoom. The delete question opens beside its node.
   branch in a tree view. Backward wires turn with rounded corners. Wires at rest
   paint under the nodes and never cross the nodes they join.
 - Every wire is drawn whole, from port to port, at every zoom and during every
-  drag: never cut into ends, never hidden. A wire that runs under a node it
-  does not join, and a wire that is lit, selected, pointed at, or in error, is
-  also drawn above the nodes at 60%, so it never disappears under one.
+  drag: never cut into ends, never hidden. Resting wires (including those that
+  run under a node they do not join) paint beneath the nodes; only active wires
+  (lit, selected, pointed at, in a selected lineage, fresh, in error, or on a
+  cycle) are also drawn above the nodes at 60%, so they never disappear under
+  one.
 - A wire under the pointer, touching the selected node, or touching the hovered
   node is `--primary`, and the
   selected wire is `--primary` at 2 px. A wire on a cycle or with a type

@@ -42,7 +42,7 @@ export const mount: Region = (root, store, shell) => {
   root.append(rule.element, fact.element, edge.element);
   let shownKind: Subject['kind'] | undefined;
 
-  store.watch(s => [s.selection, s.graph, s.check, s.held, s.preview, s.model.outputs, s.model.inputs], () => {
+  store.watch(s => [s.selection, s.isolated, s.graph, s.check, s.held, s.preview, s.model.outputs, s.model.inputs], () => {
     const state = store.state;
     const subject = subjectOf(state);
     rule.leave(subject?.kind === 'rule' ? subject.rule.id : undefined);
@@ -74,9 +74,14 @@ export const mount: Region = (root, store, shell) => {
     } else if ((event.key === 'a' || event.key === 'A') && shownKind === 'rule') {
       event.preventDefault();
       rule.openAddRead(event.target instanceof HTMLElement ? event.target : undefined);
+    } else if (event.key === 'f' || event.key === 'F') {
+      event.preventDefault();
+      store.toggleIsolate();
     } else if (event.key === 'Escape' && !store.state.held) {
       event.preventDefault();
-      closeInspector(store);
+      if (store.state.isolated) store.setIsolated(false);
+      else if (store.state.fileFilter.size) store.clearFileFilter();
+      else closeInspector(store);
     }
   });
 
