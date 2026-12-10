@@ -207,13 +207,13 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   at anchor plus offset (`#shown`). Positions that are
   saved, navigated, fitted, or shown in the minimap are always anchors. A
   dragged node is pinned to the pointer; the bodies wired to it follow it
-  part of the way, bodies in its way step aside (two bodies out and no
-  further), no wire pulls one body
+  part of the way, bodies in its way step aside where they have room and
+  push nothing on, no wire pulls one body
   onto another, and a forward wire never folds. A node that was let go stays
   put until the graph rests: no wire pulls it. A node let go on top of
-  another takes the nearest free spot on any side and slides there over the
-  other (`#clearDrop`, `nearestFree`), and the view follows if that is out of
-  sight.
+  another takes the nearest free spot on any side, when one is within
+  `slideMost`, and slides there over the other (`#clearDrop`,
+  `nearestFree`), and the view follows if that is out of sight.
   Organize, Undo, and the first draw set the anchors and glide the offsets to
   zero, all in step. In Space mode a new wire and a placed node give one kick
   each (`#snap`, `#land`), with a spark along the wire and a ripple under the
@@ -228,7 +228,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   `layout.ts`, which moves the points of the route's `shape` and never reads
   a path string). A frame of motion only bends; it never routes. A drag
   routes only the dragged node's own wires, around nothing but their own two
-  nodes (`heldRoute`), and every wire is routed again when it is let go
+  nodes and with no corner (`heldRoute`), and every wire is routed again
+  when it is let go
   (`#drawPositions`). During a glide every wire is one plain curve
   (`looseRoute`), and takes its route when the glide ends (`#tick`). Routing a
   moving wire around the boxes as drawn makes it flip between a curve and a

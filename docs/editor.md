@@ -145,7 +145,7 @@ their own places. A new wire pulls its two ends together for a moment and
 sends a spark along itself, and a new node lands with a small ripple. Light
 mode has none of that: a drag moves only the node you hold. In both modes
 Organize glides the graph into its new layout, and a node you let go on top
-of another slides to the nearest free spot. None of this changes
+of another slides to a free spot when there is one close by. None of this changes
 a saved position, and nothing
 moves once the graph has settled. If your system asks for reduced motion, the
 page skips all of it: a drag moves only the node you hold, and Organize jumps.

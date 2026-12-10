@@ -271,15 +271,16 @@ In Space mode the canvas has weight. A node's saved position is its anchor,
 and the canvas may draw it a little away from that anchor while something is
 moving. It always comes back to exactly the saved position.
 
-- In Space mode a dragged node tugs the nodes wired straight to it a few
-  dozen units, and no others, while it is held and after it is let go. A
-  node in its way steps aside, above or below, and no node is pulled onto
-  another. On release, everything but the dragged node springs back,
+- In Space mode a dragged node tugs the nodes wired straight to it about 30
+  units, never 50, and no others, while it is held and after it is let go.
+  A node in its way steps aside, above or below, where it has room, and
+  stays where it has none. No node is pushed or pulled onto another. On release, everything but the dragged node springs back,
   overshooting once. The dragged node itself stays exactly where it was let
   go.
 - In both modes a node set down on top of another slides to the nearest free
-  spot on any side without passing it, and that is the position saved. The
-  mode never decides where a node ends up.
+  spot on any side without passing it, when one lies within 96 units, and
+  that is the position saved. With no room that near it stays where it was
+  let go. The mode never decides where a node ends up.
 - A new wire is `--primary` and 4 px for a moment. In Space mode it also
   pulls its two ends together once and carries one spark from its source to
   its target: a 6 px `--foreground` dot in an 18 px `--primary` halo at 35%,
@@ -291,7 +292,7 @@ moving. It always comes back to exactly the saved position.
 - Organize, its Undo, and the first draw in Space mode glide every node to
   its place with no bounce, all in step, so no wire turns round on the way.
   The glide rests in about 0.4 s in Space mode and 0.3 s in Light mode.
-  On the first draw in Space mode the graph also fades in over 480 ms as it
+  On the first draw in Space mode the graph also fades in over 200 ms as it
   gathers from a wider spread.
 - A wire keeps the shape of its route and bends with its two nodes while they
   move; it never changes route in the middle of a motion. The wires of a
