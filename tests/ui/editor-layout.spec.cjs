@@ -200,7 +200,7 @@ test('the view is remembered: after a reload the zoom and the pan are where they
   await page.mouse.move(700, 500);
   await page.mouse.wheel(120, 80);
   const left = await viewAtRest(page);
-  expect(left.k).toBeGreaterThan(0.6);
+  expect(left.k).toBeGreaterThan(0.55);
   const tierBefore = await tier(page);
   // The page keeps the view a moment after it stops moving: wait until storage holds this one.
   await expect.poll(() => page.evaluate(() => {

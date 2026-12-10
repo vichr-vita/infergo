@@ -49,7 +49,9 @@ test('in Space a dragged rule tugs the nodes wired to it and nudges aside the on
   const before = await positions(page);
   const idle = (await motion(page)).frames;
 
-  await pickUp(page, 'BaseBonus', { x: 30, y: -120 });
+  // Drag BaseBonus directly onto ExceptionalPerformance so it tugs PerformanceBonus up and nudges ExceptionalPerformance aside without hitting PerformanceFactor.
+  const [from, over] = await Promise.all([centre(ruleNode(page, 'BaseBonus')), centre(ruleNode(page, 'ExceptionalPerformance'))]);
+  await pickUp(page, 'BaseBonus', { x: over.x - from.x, y: over.y - from.y });
   // Held still, the graph hangs where the pulls balance, and then nothing more is drawn.
   await atRest(page);
   const held = await motion(page);
