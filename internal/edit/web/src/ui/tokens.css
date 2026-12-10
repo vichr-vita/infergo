@@ -123,4 +123,6 @@
   /* The haze under every node (graph/dust.ts), mostly cool with a few warm puffs, like the two clouds. */
   --dust-cool: oklch(0.74 0.11 262 / 85%);
   --dust-warm: oklch(0.72 0.11 318 / 75%);
+  /* The light the pointer casts on the nearest wire (graph/flashlight.ts). */
+  --wire-light: oklch(0.94 0.06 255);
 }

@@ -7,7 +7,7 @@
 //   .graph-viewport      data-drop-zone="canvas"; pans and zooms through View; draws the dot grid
 //     canvas.graph-sky, .graph-dust, .graph-veil   Space mode only: the sky, the dust under the nodes, the veil
 //     .graph-scene       one CSS transform for everything below
-//       svg.graph-wires  the wires
+//       svg.graph-wires  the wires, and the light the pointer casts on the nearest one (Space mode)
 //       .graph-nodes     the nodes, HTML, positioned by transform
 //       svg.graph-wires-top  copies of the wires shown whole, over the nodes; the pending wire
 //     .graph-overlay     unscaled: inline forms, the refused note, the toolbar drag ghost
@@ -45,12 +45,14 @@ import {
   type Measure, type NodeContent, type Rect, type Route, type Size,
 } from './layout';
 import { Dust, type Glow } from './dust';
+import { Flashlight, flashlight, nearestWire, polylineOf, type Polyline } from './flashlight';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
 import { Parts, round, setAttributes, svg } from './paint';
 import { Motion, type Held } from './motion';
 import { Starfield } from './starfield';
 import { besideBox, clampBox, clearOf, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
+import { currentTheme } from '../theme';
 
 declare global {
   interface Window {
@@ -116,6 +118,9 @@ function canvasMeasure(): Measure {
 
 /** How long a hovered node's names and wires stay shown after the pointer leaves it for empty canvas, so crossing a gap between a rule and its facts never flickers. */
 const hoverLinger = 250;
+
+/** Whether the primary pointer can point precisely: only then does the pointer light the wires (#lightNearestWire). */
+const finePointer = matchMedia('(pointer: fine)');
 
 /** Room kept under a naming form, inside the visible canvas, for the problem line it may show. */
 const formProblemRoom = 32;
@@ -256,6 +261,13 @@ class Canvas implements CanvasCommands {
   #minimap = new Minimap(centre => this.#centreOn(centre));
   #dust = new Dust({ nodes: () => this.#dustNodes() });
   #sky = new Starfield(() => this.#busy(), () => this.#dust.beat());
+  #flashlight = new Flashlight();
+  /** Where a fine pointer is over the canvas, in client pixels, for the flashlight; undefined while it is elsewhere. */
+  #pointer?: Point;
+  /** The pending frame that aims the flashlight. */
+  #aimFrame?: number;
+  /** Each wire's drawn path flattened, kept while the path stays the same. */
+  #polylines = new Map<string, { d: string; polyline: Polyline }>();
 
   #view: View;
   #forms: Forms;
@@ -435,7 +447,7 @@ class Canvas implements CanvasCommands {
     const zoomButton = (action: string, name: 'minus' | 'plus' | 'maximize', label: string, kbd: string) =>
       h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'data-action': action, 'aria-label': label, 'data-tip': label, 'data-tip-kbd': kbd }, icon(name));
     this.#zoom.append(zoomButton('zoom-out', 'minus', 'Zoom out', '-'), zoomButton('zoom-in', 'plus', 'Zoom in', '+'), zoomButton('fit', 'maximize', 'Fit', '0'));
-    this.#svg.append(this.#wireLayer);
+    this.#svg.append(this.#wireLayer, this.#flashlight.element);
     this.#topSvg.append(this.#topLayer, this.#pendingWire);
     this.#scene.append(this.#svg, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
@@ -469,6 +481,7 @@ class Canvas implements CanvasCommands {
     this.#minimap.view({ x, y, k }, size);
     this.#sky.view({ x, y, k }, size);
     this.#dust.view({ x, y, k }, size);
+    this.#aimFlashlight();
     this.#yieldMinimap();
     if (this.#viewOpened) this.#rememberView();
   }
@@ -1429,6 +1442,8 @@ class Canvas implements CanvasCommands {
       if (copy.getAttribute('class') !== copyClass) copy.setAttribute('class', copyClass);
     }
     this.#topWires.end();
+    // A wire that moved or dimmed may no longer be the one the pointer lights.
+    this.#aimFlashlight();
   }
 
   /** Whether the canvas is moving nodes or the author is dragging something: the sky, and the dust with it, hold their beats. */
@@ -1447,6 +1462,39 @@ class Canvas implements CanvasCommands {
           : key === this.#hovered || key === this.#focused || classes.contains('moving') ? 'hover' : 'rest';
       yield { key, rect: this.#drawnRect(key, shown)!, glow };
     }
+  }
+
+  /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Light mode asks for no frame. */
+  #aimFlashlight() {
+    if (this.#aimFrame !== undefined || (!this.#flashlight.key && (!this.#pointer || currentTheme() !== 'space'))) return;
+    this.#aimFrame = requestAnimationFrame(() => { this.#aimFrame = undefined; this.#lightNearestWire(); });
+  }
+
+  /**
+   * Lights the wire nearest the pointer, inside the flashlight's disc
+   * (flashlight.ts), or none when no wire comes within it. Only in Space mode,
+   * for a fine pointer over the canvas, and never while something is moving or
+   * dragged, panned, or held: the light would slide along a wire that moves
+   * under it. A dimmed wire is never lit.
+   */
+  #lightNearestWire() {
+    const pointer = this.#pointer;
+    const idle = !this.#busy() && !this.#store.state.held && !this.#viewport.classList.contains('panning');
+    if (!pointer || currentTheme() !== 'space' || !finePointer.matches || !idle) { this.#flashlight.hide(); return; }
+    const at = this.#view.toGraph(pointer);
+    const reach = flashlight.radius / this.#view.transform.k;
+    const polylines = new Map<string, { d: string; polyline: Polyline }>();
+    for (const [key, { element }] of this.#wires.entries()) {
+      if (element.classList.contains('dim')) continue;
+      const d = element.children[1]?.getAttribute('d');
+      if (!d) continue;
+      const kept = this.#polylines.get(key);
+      polylines.set(key, kept?.d === d ? kept : { d, polyline: polylineOf(d) });
+    }
+    this.#polylines = polylines;
+    const nearest = nearestWire(at, [...polylines].map(([key, { polyline }]) => [key, polyline] as const), reach);
+    if (!nearest) { this.#flashlight.hide(); return; }
+    this.#flashlight.show(nearest.key, polylines.get(nearest.key)!.d, at, reach);
   }
 
   // The wire being pulled: from the held fact's out port to the aimed rule, or
@@ -1678,6 +1726,16 @@ class Canvas implements CanvasCommands {
       this.#focused = undefined;
       queueMicrotask(() => { this.#drawWireStates(store.state); this.#drawNames(store.state); this.#dust.changed(); });
     });
+
+    // A fine pointer over the canvas lights the nearest wire in Space mode (#lightNearestWire). Over a floating
+    // control or a form it lights nothing.
+    this.#viewport.addEventListener('pointermove', event => {
+      if (event.pointerType === 'touch') return;
+      const over = event.target instanceof Element && event.target.closest('.graph-toolbar, .graph-zoom, .graph-minimap, .graph-overlay > *');
+      this.#pointer = over ? undefined : { x: event.clientX, y: event.clientY };
+      this.#aimFlashlight();
+    }, { passive: true });
+    this.#viewport.addEventListener('pointerleave', () => { this.#pointer = undefined; this.#aimFlashlight(); });
 
     // A fact pulled out of its port and released on empty canvas starts a rule that reads it.
     this.#viewport.addEventListener('infergo:drop', event => {

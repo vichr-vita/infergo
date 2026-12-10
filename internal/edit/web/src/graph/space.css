@@ -53,6 +53,27 @@
 :root[data-theme="space"] .node.selected:hover { box-shadow: 0 0 0 2px var(--primary-ring), 0 0 28px 0 var(--primary-border); }
 :root[data-theme="space"] .node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md), 0 0 30px -2px var(--primary-border); }
 
+/* The light the pointer casts on the nearest wire (graph/flashlight.ts): a copy of the wire stroked with gradients
+   centred on the pointer, a wide --primary glow under a --wire-light core, both gone at the disc's edge. It fades in and out
+   briefly, and at once under reduced motion. Fine pointers only: on touch there is nothing to hover. */
+.wire-flashlight { pointer-events: none; opacity: 0; transition: opacity 160ms; }
+.wire-flashlight.on { opacity: 1; }
+:root:not([data-theme="space"]) .wire-flashlight { display: none; }
+@media not (pointer: fine) { .wire-flashlight { display: none; } }
+@media (prefers-reduced-motion: reduce) { .wire-flashlight { transition: none; } }
+.wire-flashlight path { fill: none; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.wire-flashlight .flashlight-glow { stroke-width: 8; }
+.wire-flashlight .flashlight-core { stroke-width: 2; }
+#graph-flashlight-glow stop { stop-color: var(--primary); }
+#graph-flashlight-glow .stop-0 { stop-opacity: 0.55; }
+#graph-flashlight-glow .stop-1 { stop-opacity: 0.2; }
+#graph-flashlight-glow .stop-2 { stop-opacity: 0; }
+#graph-flashlight-core stop { stop-color: var(--wire-light); }
+#graph-flashlight-core .stop-0 { stop-opacity: 1; }
+#graph-flashlight-core .stop-1 { stop-opacity: 0.75; }
+#graph-flashlight-core .stop-2 { stop-opacity: 0.3; }
+#graph-flashlight-core .stop-3 { stop-opacity: 0; }
+
 /* The graph is the constellation. Every node carries a star where its wires leave it: at rest its out port is a small
    point of light, and it grows into the port itself under the pointer, on focus, and on selection. Touch screens
    keep the port, which is their handle. Zoomed out furthest, where a node is only an outline, the outline glows. */
