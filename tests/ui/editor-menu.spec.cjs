@@ -146,15 +146,18 @@ test('a row that cannot run is named by its label alone and described by its rea
 
 test('on a phone, a menu asked for in the bottom right corner stays inside the window', async ({ app: page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
+  await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([320, 568]);
   const spot = await cornerSpot(page);
   await page.mouse.click(spot.x, spot.y, { button: 'right' });
 
   await expect(menu(page)).toBeVisible();
-  const box = await menu(page).boundingBox();
-  expect(box.x).toBeGreaterThanOrEqual(7.5);
-  expect(box.y).toBeGreaterThanOrEqual(7.5);
-  expect(box.x + box.width).toBeLessThanOrEqual(320 - 7.5);
-  expect(box.y + box.height).toBeLessThanOrEqual(568 - 7.5);
+  // A resize event for the size the menu opened at, as WebKit may deliver late, leaves it open.
+  await page.evaluate(() => dispatchEvent(new Event('resize')));
+  await expect(menu(page)).toBeVisible();
+  await expect.poll(async () => {
+    const box = await menu(page).boundingBox();
+    return box && box.x >= 7.5 && box.y >= 7.5 && box.x + box.width <= 320 - 7.5 && box.y + box.height <= 568 - 7.5;
+  }).toBe(true);
   await expectFits(page);
 });
 

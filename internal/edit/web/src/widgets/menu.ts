@@ -61,7 +61,11 @@ const longPress = 500;
 type Focusable = HTMLElement | SVGElement;
 
 /** The open menu: its rows by index into `items`, where focus returns, and the target marked while it is open. */
-type Open = { items: MenuItem[]; rows: Map<number, HTMLButtonElement>; opener: Focusable | undefined; marked: Element | undefined; closed: (() => void) | undefined };
+type Open = {
+  items: MenuItem[]; rows: Map<number, HTMLButtonElement>; opener: Focusable | undefined; marked: Element | undefined; closed: (() => void) | undefined;
+  /** The window's size when the menu opened, so a late or repeated resize event for that same size leaves it open. */
+  size: Size;
+};
 
 let element: HTMLDivElement | undefined;
 let open: Open | undefined;
@@ -218,7 +222,8 @@ function install(): HTMLDivElement {
   }, true);
   // The document has no scrolling of its own, and a glide of the view is a transform, so neither closes the menu.
   addEventListener('wheel', event => { if (open && !(event.target instanceof Node && menu.contains(event.target))) close(true); }, { capture: true, passive: true });
-  addEventListener('resize', () => close(true));
+  // WebKit can deliver the resize of a viewport change after a menu opened at the new size; only a real change closes it.
+  addEventListener('resize', () => { if (open && (innerWidth !== open.size.width || innerHeight !== open.size.height)) close(true); });
   addEventListener('blur', () => close(true));
   document.addEventListener('visibilitychange', () => { if (document.hidden) close(true); });
   return menu;
@@ -244,7 +249,7 @@ function show(menu: Menu, via: MenuRequest['via'], point?: Point) {
   container.classList.remove('pointer-lit');
   const marked = menu.mark;
   marked?.classList.add('menu-opener');
-  open = { items, rows, opener, marked, closed: menu.closed };
+  open = { items, rows, opener, marked, closed: menu.closed, size: { width: innerWidth, height: innerHeight } };
 
   container.style.left = '0px';
   container.style.top = '0px';
