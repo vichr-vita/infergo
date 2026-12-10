@@ -105,6 +105,14 @@ export type ChipItem = {
 
 type ChipParts = { main: HTMLButtonElement; glyph: HTMLElement; name: HTMLElement; remove: HTMLButtonElement };
 const chipParts = new WeakMap<HTMLElement, ChipParts>();
+type ChipElement = HTMLElement & { item?: ChipItem };
+
+/** The chip `renderChips` drew around `target`, with the item it shows and its main button, or undefined outside every chip. */
+export function chipAt(target: Element): { item: ChipItem; main: HTMLButtonElement } | undefined {
+  const li = target.closest<ChipElement>('li.chip');
+  const parts = li && chipParts.get(li);
+  return li?.item && parts ? { item: li.item, main: parts.main } : undefined;
+}
 
 /**
  * Renders chips into `list` (a `ul`). `choose` runs when a chip is pressed,
@@ -119,7 +127,7 @@ export function renderChips(list: HTMLElement, items: ChipItem[], choose: (item:
     const li = h('li', { class: `chip chip-${item.kind}` }, main, remove);
     chipParts.set(li, { main, glyph, name, remove });
     // Handlers read the item stored on the element, so a reused chip always acts on its current meaning.
-    const current = () => (li as HTMLElement & { item?: ChipItem }).item!;
+    const current = () => (li as ChipElement).item!;
     main.addEventListener('click', () => { if (!current().pending) choose(current()); });
     main.addEventListener('keydown', event => {
       if ((event.key === 'Delete' || event.key === 'Backspace') && current().remove && !current().remove!.disabled) {
@@ -134,7 +142,7 @@ export function renderChips(list: HTMLElement, items: ChipItem[], choose: (item:
     }
     return li;
   }, (li, item) => {
-    (li as HTMLElement & { item?: ChipItem }).item = item;
+    (li as ChipElement).item = item;
     const p = chipParts.get(li)!;
     setGlyph(p.glyph, item.error ? 'circle-alert' : item.glyph);
     setText(p.name, item.pending ? `+ ${item.name}` : item.name);

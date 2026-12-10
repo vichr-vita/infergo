@@ -8,10 +8,13 @@ import { holdsFocus } from '../dom';
 import type { Rule } from '../protocol';
 import type { Region } from '../region';
 import type { Edge, State } from '../store';
-import { plainKey, typingTarget } from '../widgets/actions';
+import { copyText, plainKey, typingTarget } from '../widgets/actions';
+import { provideMenu } from '../widgets/menu';
+import { focusQuietly } from '../widgets/tooltip';
 import { edgeView } from './edge';
 import { factView } from './fact';
-import { closeInspector, selectRule } from './parts';
+import { chipItems } from './menu';
+import { chipAt, closeInspector, selectFact, selectRule } from './parts';
 import { ruleView } from './rule';
 
 /** Detail of the 'infergo:add-read' event the graph dispatches for its A key. */
@@ -64,6 +67,25 @@ export const mount: Region = (root, store, shell) => {
     // Focus that was in a view that just hid moves to the new view's heading.
     // activeElement still names the hidden element until the next frame, so ask the shown view.
     if (hadFocus && previous !== subject.kind && !holdsFocus(views[subject.kind].element)) views[subject.kind].title.focus();
+  });
+
+  // A chip's menu acts on the chip's node without selecting it, because selecting replaces the view the chip is in.
+  provideMenu(root, ({ target }) => {
+    const chip = chipAt(target);
+    if (!chip) return undefined;
+    const { item, main } = chip;
+    if (!item.pending) focusQuietly(main);
+    const named = item.kind === 'rule' ? { rule: item.name } : { fact: item.name };
+    return {
+      label: item.name,
+      focus: main,
+      mark: main,
+      items: chipItems(item, {
+        select: chosen => (chosen.kind === 'rule' ? selectRule(store, chosen.name) : selectFact(store, chosen.name)),
+        edit: () => void store.openInEditor(named),
+        copy: name => void copyText(store, name),
+      }),
+    };
   });
 
   root.addEventListener('keydown', event => {
