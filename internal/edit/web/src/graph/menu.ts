@@ -3,10 +3,11 @@
 // whose `run` calls one of the CanvasCommands the canvas implements, so Node
 // tests them (menu.test.ts). index.ts resolves the target and opens the menu
 // through provideMenu.
-import { factKey, factKind, ruleKey, verdicts, type Edge, type FactInfo } from '../derive';
-import type { IconName } from '../icons';
+import { factKey, ruleKey, verdicts, type Edge } from '../derive';
+import { typeGlyph } from '../glyphs';
 import type { OpenRequest, Point } from '../protocol';
 import type { Selection, State } from '../store';
+import { factTypeKind } from '../typekind';
 import { tidy, type MenuItem } from '../widgets/menu';
 
 /** What the menus can ask of the canvas. Canvas implements each with the code its key or button already runs. */
@@ -28,13 +29,6 @@ export type CanvasCommands = {
 };
 
 const separator: MenuItem = { kind: 'separator' };
-
-/** The kind icon a fact node shows: an input, a requested output, a derived fact, or one nobody produces. */
-export function factGlyph(info: FactInfo): IconName {
-  if (!info.input && !info.producers.length) return 'circle-alert';
-  const kind = factKind(info);
-  return kind === 'input' ? 'log-in' : kind === 'output' ? 'flag' : 'circle-dot';
-}
 
 /** Why a contract's fields cannot be changed here, or undefined when they can. */
 function locked(contract: { type: string; editable: boolean }): string | undefined {
@@ -118,7 +112,7 @@ export function edgeItems(state: State, edge: Edge, commands: CanvasCommands): M
   const info = state.graph.facts.get(edge.fact);
   const selectRule: MenuItem = { kind: 'item', id: 'select-rule', label: `Select ${edge.rule}`, icon: 'square-function', run: () => commands.select({ rule: edge.rule }) };
   const selectFact: MenuItem = {
-    kind: 'item', id: 'select-fact', label: `Select ${edge.fact}`, icon: info ? factGlyph(info) : 'circle-dot', run: () => commands.select({ fact: edge.fact }),
+    kind: 'item', id: 'select-fact', label: `Select ${edge.fact}`, icon: typeGlyph(info && factTypeKind(info, state.model, state.check)), run: () => commands.select({ fact: edge.fact }),
   };
   return tidy([
     ...edge.kind === 'read' ? [selectFact, selectRule] : [selectRule, selectFact],

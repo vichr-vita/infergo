@@ -198,3 +198,40 @@ func TestStandardPackages(t *testing.T) {
 		}
 	}
 }
+
+// Syntax shows the kind of a type declared in the package, through names,
+// pointers, and generic instantiations, but not of another package's type.
+func TestParseNamedTypes(t *testing.T) {
+	files := Files{"rules.go": []byte(`package rules
+
+import clock "time"
+
+type (
+	Role      string
+	Customer  struct{ Name string }
+	Ref       = *Customer
+	Sourced[T any] struct{ Value T }
+	Name      = Sourced[string]
+	Stamp     clock.Time
+	When      = clock.Time
+	Wait      *clock.Duration
+	Tags      []Role
+	Totals    map[string]int
+	Anything  interface{ Any() }
+	Hook      func()
+	Outside   = other.Thing
+	Loop      Loop2
+	Loop2     Loop
+	Inputs    struct{}
+	Outputs   struct{}
+)
+`)}
+	got := Parse(files, Config{RuleFiles: []string{"rules.go"}, Inputs: "Inputs", Outputs: "Outputs"}).NamedTypes
+	want := map[string]string{
+		"Role": "string", "Customer": "struct", "Ref": "struct", "Sourced": "struct", "Name": "struct", "Stamp": "struct", "When": "time", "Wait": "time",
+		"Tags": "slice", "Totals": "map", "Anything": "interface", "Hook": "func", "Inputs": "struct", "Outputs": "struct",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("named types = %v\nwant %v", got, want)
+	}
+}

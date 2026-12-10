@@ -80,6 +80,7 @@ func (s *Server) runCheck() (check protocol.Check, ok bool) {
 	} else {
 		check.Diagnostics = diagnostics(report.Diagnostics, model)
 		check.Pruned = report.Pruned
+		check.TypeKinds = report.TypeKinds
 	}
 	if err == nil && report.Result != nil {
 		check.OK = true

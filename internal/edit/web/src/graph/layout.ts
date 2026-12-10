@@ -35,8 +35,8 @@ export const metrics = {
     compactHeight: 54,
     /** Left/right border + padding enclosing the inline compact result strip (1 + 8 + 12 + 1). */
     compactPadX: 1 + 8 + 12 + 1,
-    /** Border + horizontal padding of one inline compact result chip (1 + 5 each side). */
-    chipPadX: 12,
+    /** Border, the 2 px padding that centres the 12 px type icon in the chip's round end, the icon, the gap after it, the 7 px end padding, and border. */
+    chipPadX: 1 + 2 + 12 + 4 + 7 + 1,
     /** Gap between adjacent inline compact result chips. */
     chipGap: 4,
     /** Extra width inside a chip carrying a diagnostic dot (6 px dot + 4 px gap). */
@@ -44,10 +44,12 @@ export const metrics = {
   },
   fact: {
     height: 26, minWidth: 72, maxWidth: 320,
-    /** Border, left padding, the 14 px kind icon, and the gap after it. */
-    lead: 1 + 8 + 14 + 6,
+    /** Border, the left padding that centres the 14 px type icon in the pill's round end, the icon, and the gap after it. */
+    lead: 1 + 5 + 14 + 6,
     /** Right padding and border. */
     trail: 12 + 1,
+    /** In place of `trail` on an input or requested output: the gap, the 12 px role mark, the padding that centres it in the round end, and border. */
+    roleTrail: 6 + 12 + 6 + 1,
   },
   cluster: {
     height: 44, minWidth: 168, maxWidth: 320,
@@ -66,7 +68,7 @@ export const metrics = {
 /** What a node's size depends on. */
 export type NodeContent =
   | { kind: 'rule'; name: string; problems: number; compactResults?: readonly { name: string; problem?: boolean }[] }
-  | { kind: 'fact'; name: string; problems: number }
+  | { kind: 'fact'; name: string; problems: number; role?: boolean }
   | { kind: 'cluster'; file: string; ruleCount: number; problems: number };
 
 function badgeWidth(count: string, measure: Measure): number {
@@ -82,7 +84,8 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
  * appearing or the pointer arriving never changes its width. In Compact Results
  * mode, a rule card carrying inline result chips grows to `compactHeight` and
  * widens if needed to hold its chips without truncation. A fact makes room for
- * a badge only while it has one.
+ * a badge only while it has one, and for its role mark (`role`) when it is an
+ * input or a requested output.
  */
 export function nodeSize(content: NodeContent, measure: Measure): Size {
   if (content.kind === 'rule') {
@@ -105,9 +108,9 @@ export function nodeSize(content: NodeContent, measure: Measure): Size {
     const width = lead + measure(content.file, 'fact') + measure(countLabel, 'badge') + badge + trail + metrics.slack;
     return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
   }
-  const { height, minWidth, maxWidth, lead, trail } = metrics.fact;
+  const { height, minWidth, maxWidth, lead, trail, roleTrail } = metrics.fact;
   const badge = content.problems ? badgeWidth(String(content.problems), measure) + metrics.badge.gap : 0;
-  const width = lead + measure(content.name, 'fact') + badge + trail + metrics.slack;
+  const width = lead + measure(content.name, 'fact') + badge + (content.role ? roleTrail : trail) + metrics.slack;
   return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
 }
 

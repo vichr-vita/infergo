@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { metrics } from './layout';
 import { declutter, factBox, factSize, partsAt, ruleSize, type OverviewFact, type OverviewRule } from './overview';
 
 const rule = (key: string, x: number, y: number, one = 100, two?: number, docked: string[] = []): OverviewRule =>
@@ -18,6 +19,20 @@ test('at the detail floor a node keeps its detail size, and text stops shrinking
   assert.equal(Math.round(half.width), Math.round(2 * 2 + 12 + 28 + 100 * 11 / 6 + 12 + 1));
   assert.equal(half.height, 28 + 26);
   assert.equal(factSize({ width: 120, height: 26 }, 80, 0.5).height, 28);
+});
+
+test('a card with result chips keeps its detail chip strip width under the overview padding and borders', () => {
+  const k = 0.38, detail = { width: 200, height: 54 };
+  // A name wrapped to two short lines, so only the chip strip asks for room.
+  const inner = (compact: boolean) => ruleSize(detail, 60, 2, k, undefined, undefined, compact).width - (2 / k + Math.max(8, 6 / k) + Math.max(12, 6 / k));
+  assert.ok(inner(false) < detail.width - metrics.rule.compactPadX);
+  assert.ok(inner(true) >= detail.width - metrics.rule.compactPadX - 1e-9);
+});
+
+test('a named pill makes room for its role mark only while icons show', () => {
+  const plain = factSize({ width: 0, height: 26 }, 80, 0.8).width;
+  assert.equal(factSize({ width: 0, height: 26 }, 80, 0.8, true).width - plain, 18 + Math.max(6, 6 / 0.8) - Math.max(12, 6 / 0.8));
+  assert.equal(factSize({ width: 0, height: 26 }, 80, 0.6, true).width, factSize({ width: 0, height: 26 }, 80, 0.6).width);
 });
 
 test('the icon tile and the kind icons drop out once they would be under 10 px, the Edit button and the count below 0.8', () => {

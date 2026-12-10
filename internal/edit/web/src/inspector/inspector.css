@@ -138,7 +138,11 @@
 .chip:has(> .chip-remove:not([hidden])) .chip-main { padding-right: 2px; }
 .chip-glyph { display: inline-flex; flex: none; color: var(--muted-foreground); }
 .chip-glyph > svg { width: 12px; height: 12px; }
-.chip-glyph[data-glyph="flag"] { color: var(--primary); }
+.chip-mark { display: inline-flex; flex: none; color: var(--muted-foreground); }
+.chip-mark[hidden] { display: none; }
+.chip-mark > svg { width: 12px; height: 12px; }
+.chip-mark[data-glyph="flag"] { color: var(--primary); }
+.chip-mark[data-glyph="circle-alert"] { color: var(--error-foreground); }
 .chip-name { min-width: 0; overflow: hidden; font-size: var(--text-xs); line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
 .chip-rule .chip-name { font-family: var(--font-sans); font-weight: 600; }
 .chip-remove {

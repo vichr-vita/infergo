@@ -101,7 +101,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   anatomy and their text stops shrinking: rule names hold 11 px and fact names
   10 px on screen, and a node grows just enough to hold its name. Parts drop
   out by size (`partsAt` in `src/graph/overview.ts`): `.no-icons` on the
-  viewport hides the kind icons, `.no-tiles` the rule's icon tile, and
+  viewport hides the type icons and role marks (a named pill with a role mark
+  makes room for it only while they show), `.no-tiles` the rule's icon tile, and
   `.no-controls`, below 0.8, hides Edit and turns the finding count into a dot.
 - `declutter` in `src/graph/overview.ts` decides each node's look in the
   overview. It is a pure function of the node rectangles, the name widths, and

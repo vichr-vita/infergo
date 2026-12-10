@@ -198,21 +198,52 @@ A rule and a fact must be told apart at a glance and at any zoom.
 | Height | 36 px | 26 px |
 | Width | 120 to 320 px, fitted to the name | 72 to 320 px, fitted to the name and badge |
 | Surface | `--card`, `--border`, `--shadow-xs` | `--muted`, `--border`, no shadow |
-| Lead | `square-function` on a 20 px `--accent` tile | A 14 px kind icon |
+| Lead | `square-function` on a 20 px `--accent` tile | A 14 px type icon, centred in the round end |
 | Name | Sans, 12 px, 600 | Mono, 12 px, 400 |
 | Findings | Count badge on the top-left corner, half above the card | Badge after the name |
 | Edit | `square-pen` outline button on the top edge near the right end, on hover, focus, and selection | None |
 
 Finding badges and the Edit button never change a rule's width. Only a name
-longer than the maximum ends in an ellipsis. A fact's type is in its tooltip,
-not on the node.
+longer than the maximum ends in an ellipsis. A fact's type is spelled in its
+tooltip, with its kind added where the spelling does not say it, such as
+`Role (string)`; on the node, the lead icon says what kind of Go value the
+fact holds. The compiler's check decides the kind, so aliases, generic
+instantiations, and other packages' types resolve. Until a check arrives, or
+while the package does not type-check, the spelling and the package's own
+type declarations stand in, and a type they cannot place gets `circle-dashed`.
+A pointer has the kind of what it points to.
 
-| Fact kind | Look |
+| Type kind | Go types | Icon |
+| --- | --- | --- |
+| Struct | Structs, generic structs, aliases of either | `braces-dots`, `{…}`, drawn here: braces narrower than Lucide's `braces`, with three 2.8-unit dots 4.5 units apart, which stay apart at 14 px on a 1x screen |
+| String | `string` and named strings | `type` |
+| Number | Integers, floats, complex numbers, named numbers | `hash` |
+| Bool | `bool` and named bools | `square-check`: a checkbox reads as yes or no at 14 px, where a toggle reads as an eye |
+| Time | `time.Time`, `time.Duration` | `clock` |
+| Slice | Slices and arrays | `brackets-lines`, `[≡]`, drawn here: square brackets with 4-unit arms and mitred corners around three 5-unit lines, so at 1x it reads as a list and never as the dots of `{…}` |
+| Map | Maps | `key-round` |
+| Func | Function types | `lambda` |
+| Interface | `any` and interfaces | `shapes`: many concrete types behind one; `*` would read as a Go pointer, and in red as a required field |
+
+The role of a fact never rests on colour alone:
+
+| Fact role | Look |
 | --- | --- |
-| Input | `log-in` icon. |
-| Derived | `circle-dot` icon. |
-| Requested output | `flag` icon in `--primary`, `--primary-surface` fill, `--primary-border` border. |
-| No producer | `circle-alert` icon, dashed `--error` border. |
+| Input | A 12 px `log-in` role mark at the end of the pill, centred in the round end. No in port. |
+| Derived | No role mark. |
+| Requested output | A 12 px `flag` role mark; the type icon and mark in `--primary`, `--primary-surface` fill, `--primary-border` border. |
+| No producer | Dashed `--error` border, the type icon in `--error-foreground`. |
+
+The inspector's header keeps the role icon (`log-in`, `circle-dot`, `flag`, or
+`circle-alert`), and the chips and menu rows that stand for a fact lead with
+its type icon, as its pill does. An inspector chip also ends in a 12 px role
+mark: `flag` in `--primary` for a requested output, `log-in` in
+`--muted-foreground` for an input, and `circle-alert` in `--error-foreground`
+for a fact nothing produces or a chip with an error. A derived fact's chip has
+none. A rule's read and result chips spell that rule's own declaration, so
+their icon and tooltip follow its spelling, and the check's kind fills in only
+where the spelling cannot tell. A foldable hub's wire count sits left of an
+input's or requested output's role mark.
 
 | Node state | Look |
 | --- | --- |
@@ -248,7 +279,7 @@ zooming out is one look that loses detail gradually, never a second mode.
   Pointing at, focusing, or selecting a fact shows its whole name at once,
   above its neighbours. Doing so to a rule names those of its facts whose
   whole names have room. Parts drop out as they become too small to read or
-  press: kind icons, then the icon tile, and below 0.8 the Edit button and the
+  press: type icons and role marks, then the icon tile, and below 0.8 the Edit button and the
   finding count, which leaves a small `--error` or `--warning` dot.
 - **Shapes**, below 0.35, draws each node as a small outline of itself: its
   own fill and a border kept at 1 px on screen, `--muted-foreground` for a
@@ -302,7 +333,8 @@ screen size at any zoom. The delete question opens beside its node.
   selecting, finding, or editing a hidden member auto-expands its cluster.
 - Compact results (toolbar toggle `fold-vertical`, shortcut `C`, off by default)
   is a view-only density toggle that folds 1:1 derived facts (neither inputs nor
-  requested outputs) into an inline strip of mono chips inside their producer
+  requested outputs) into an inline strip of mono chips, each led by its 12 px
+  type icon in the chip's round end, inside their producer
   rule card (54 px tall), hiding the produce elbows and routing downstream reads
   from the producer rule's right edge. Clicking a chip opens the Fact inspector
   and hovering highlights that fact; dragging a compact rule carries its folded
@@ -490,7 +522,7 @@ hide, under 480 px the evaluator hides, and nothing wraps.
 
 The inspector is a 280 px `--card` panel at the canvas's right edge with a 1 px
 left border, shown while something is selected. Under 720 px it is a sheet at
-the bottom, at most half the window's height. Its header holds the kind icon,
+the bottom, at most half the window's height. Its header holds the kind icon (a fact's role icon),
 the name, and a close button. The action row follows: Edit as a
 `.btn-outline` with `code`, then Rename (`pencil`) and Delete (`trash`). A wire
 has Remove (`trash`) and shows its two ends as chips with an `arrow-right`

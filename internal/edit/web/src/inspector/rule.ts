@@ -4,17 +4,19 @@
 // Add result form.
 import { addReadOp, deleteNote, hubDegree, isFoldableHub, ruleKey } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
+import { chipMark, typeGlyph } from '../glyphs';
 import { icon } from '../icons';
 import type { Diagnostic, Fix, Op, Rule } from '../protocol';
 import type { Shell } from '../region';
 import { diagnosticsFor, pendingRead, type State, type Store } from '../store';
+import { declaredTypeKind, typeText } from '../typekind';
 import { applyAndSettle, failureText } from '../widgets/actions';
 import { combobox, type Combobox } from '../widgets/combobox';
 import { inlineConfirm, inlineName, submitOnEnter, uniqueId } from '../widgets/inline';
 import { factNameProblem, modelTypes, requirementIsEmpty, ruleNameProblem, typeProblem, withLeadingName } from '../widgets/names';
 import { readOptions } from '../widgets/pickers';
 import {
-  actionBar, disable, factGlyph, header, iconButton, renderChips, renderProblems, section, selectFact, setGlyph, type ChipItem,
+  actionBar, disable, header, iconButton, renderChips, renderProblems, section, selectFact, setGlyph, type ChipItem,
 } from './parts';
 
 type Kind = 'read' | 'produce';
@@ -324,10 +326,11 @@ export function ruleView(store: Store, shell: Shell): RuleView {
   function chips(state: State, rule: Rule, kind: Kind): ChipItem[] {
     const facts = kind === 'read' ? rule.reads : rule.produces;
     const items: ChipItem[] = facts.map(fact => {
-      const info = state.graph.facts.get(fact.name);
       const errors = diagnosticsFor(state, { rule: rule.id, fact: fact.name }).some(diagnostic => diagnostic.severity === 'error');
+      const typeKind = declaredTypeKind(fact, state.model, state.check);
       return {
-        key: fact.name, kind: 'fact', name: fact.name, tip: fact.type, glyph: factGlyph(info), error: errors,
+        key: fact.name, kind: 'fact', name: fact.name, tip: typeText(fact.type, typeKind), glyph: typeGlyph(typeKind), error: errors,
+        mark: chipMark(state.graph.facts.get(fact.name)),
         label: `${kind === 'read' ? 'Reads' : 'Produces'} ${fact.name} ${fact.type}`,
         remove: {
           label: `${kind === 'read' ? 'Remove read' : 'Remove result'} ${fact.name}`,

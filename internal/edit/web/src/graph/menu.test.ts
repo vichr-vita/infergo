@@ -136,7 +136,7 @@ test('Wire to rule is disabled when no rule can take the fact', () => {
 
 test('A read wire lists the fact first, a result wire the rule first', () => {
   const read = edgeItems(state, { kind: 'read', rule: 'TenureAward', fact: 'tenureMonths' }, commands);
-  assert.deepEqual(read.slice(0, 2).map(item => item.kind === 'item' && [item.label, item.icon]), [['Select tenureMonths', 'log-in'], ['Select TenureAward', 'square-function']]);
+  assert.deepEqual(read.slice(0, 2).map(item => item.kind === 'item' && [item.label, item.icon]), [['Select tenureMonths', 'hash'], ['Select TenureAward', 'square-function']]);
   const result = edgeItems(state, { kind: 'produce', rule: 'TenureAward', fact: 'tenureAwardCents' }, commands);
   assert.deepEqual(result.slice(0, 2).map(item => item.kind === 'item' && item.label), ['Select TenureAward', 'Select tenureAwardCents']);
 });

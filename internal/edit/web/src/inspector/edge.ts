@@ -4,10 +4,12 @@
 // and "rule → fact" for a result. A chip selects its node. The wire's
 // findings follow, as in the rule and fact views.
 import { h, setText } from '../dom';
+import { chipMark, typeGlyph } from '../glyphs';
 import { icon } from '../icons';
 import { diagnosticsForEdge, type Edge, type State, type Store } from '../store';
+import { factTypeKind, typeText } from '../typekind';
 import { applyAndSettle } from '../widgets/actions';
-import { factGlyph, header, iconButton, renderChips, renderProblems, ruleChips, section, selectFact, selectRule, setGlyph, type ChipItem } from './parts';
+import { header, iconButton, renderChips, renderProblems, ruleChips, section, selectFact, selectRule, setGlyph, type ChipItem } from './parts';
 
 export type EdgeView = { element: HTMLElement; title: HTMLElement; render(state: State, edge: Edge): void };
 
@@ -44,11 +46,13 @@ export function edgeView(store: Store): EdgeView {
     head.setIsolated(state.isolated);
     setText(head.title, edge.kind === 'read' ? 'Read' : 'Result');
     const info = state.graph.facts.get(edge.fact);
+    const typeKind = info && factTypeKind(info, state.model, state.check);
     setText(type, info?.type ?? '');
     const diagnostics = diagnosticsForEdge(state, edge);
     const mismatch = diagnostics.some(diagnostic => diagnostic.kind === 'type_mismatch');
     const factChip: ChipItem = {
-      key: `fact:${edge.fact}`, kind: 'fact', name: edge.fact, tip: info?.type ?? '', glyph: factGlyph(info), label: `Fact ${edge.fact}`, error: mismatch,
+      key: `fact:${edge.fact}`, kind: 'fact', name: edge.fact, label: `Fact ${edge.fact}`, error: mismatch,
+      tip: info ? typeText(info.type, typeKind) : '', glyph: typeGlyph(typeKind), mark: chipMark(info),
     };
     const ruleChip = ruleChips(state.graph, [edge.rule], 'Rule')[0]!;
     renderChips(from, [edge.kind === 'read' ? factChip : ruleChip], choose);
