@@ -1,8 +1,9 @@
 // Light and Space mode: which one a first visit opens in, the top bar toggle
 // and the choice it keeps, and the sky behind the canvas in Space mode, which
 // twinkles while the window is looked at, otherwise draws only when the view
-// changes, and never shows through what sits above it, and the flashlight that
-// lights the wire nearest the pointer there.
+// changes, and never shows through what sits above it, the flashlight that
+// lights the wire nearest the pointer there, and the wave of light that runs
+// through the wires.
 const { test, expect, ready, emptySpot, drag, atRest, centre, fit, ruleNode, showNode } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
@@ -276,5 +277,53 @@ test('in Space mode the pointer lights only the nearest wire within the flashlig
   await page.mouse.move(spot.x, spot.y);
   await page.waitForTimeout(200);
   expect(await lit()).toBe(null);
+  expect(errors).toEqual([]);
+});
+
+test('in Space mode a wave of light leaves the sources first and runs on through the wires, and stops under reduced motion and in Light', async ({ page, editor }) => {
+  const errors = await open(page, editor, 'dark');
+  const lit = () => page.evaluate(() => [...document.querySelectorAll('.wire-wave [data-wave]')].map(light => light.dataset.wave));
+  // The nodes no wire comes into, and the node each wire leaves, from the wire keys (derive.ts, edgeKey).
+  const { sources, from } = await page.evaluate(() => {
+    const ends = key => {
+      const [kind, rest] = key.split(/:(.*)/s);
+      const [a, b] = rest.split('>');
+      return kind === 'read' ? [`fact:${a}`, `rule:${b}`] : [`rule:${a}`, `fact:${b}`];
+    };
+    const keys = [...document.querySelectorAll('.graph-wires:not(.graph-wires-top) [data-edge]')].map(wire => wire.dataset.edge);
+    const targets = new Set(keys.map(key => ends(key)[1]));
+    return { sources: keys.map(key => ends(key)[0]).filter(node => !targets.has(node)), from: Object.fromEntries(keys.map(key => [key, ends(key)[0]])) };
+  });
+  // When each wire first lights, from the moment the wave first lights any, for four seconds.
+  const first = await page.evaluate(() => new Promise(resolve => {
+    const seen = {};
+    let start;
+    const sample = () => {
+      const now = performance.now();
+      for (const light of document.querySelectorAll('.wire-wave [data-wave]')) { start ??= now; seen[light.dataset.wave] ??= now - start; }
+      if (start !== undefined && now - start > 4000) resolve(seen); else requestAnimationFrame(sample);
+    };
+    sample();
+  }));
+  const leading = Object.keys(first).filter(key => first[key] === 0);
+  expect(leading.length).toBeGreaterThan(0);
+  for (const key of leading) expect(sources, `${key} lights first`).toContain(from[key]);
+  const onward = Object.keys(first).filter(key => !sources.includes(from[key]));
+  expect(onward.length, 'the wave runs on past the sources').toBeGreaterThan(0);
+  for (const key of onward) expect(first[key], `${key} lights after the sources' wires`).toBeGreaterThan(0);
+
+  // Under reduced motion the lights go out at once, mid-wave, and stay out; they come back with motion.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(lit).toEqual([]);
+  await page.waitForTimeout(600);
+  expect(await lit()).toEqual([]);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect.poll(async () => (await lit()).length).toBeGreaterThan(0);
+  // In Light there is no wave.
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => theme(page)).toBe('light');
+  await expect.poll(lit).toEqual([]);
+  await page.waitForTimeout(600);
+  expect(await lit()).toEqual([]);
   expect(errors).toEqual([]);
 });

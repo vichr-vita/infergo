@@ -65,7 +65,7 @@ its component recipes translate directly.
 | `--glow` | none | `oklch(0.8 0.08 264)` at 28% | The glow of a node in hand. |
 | `--star-glow` | none | `oklch(0.86 0.07 255)` at 50% | The light around a node's star, around its outline at the far zoom, and around a node under the pointer. |
 | `--dust-cool`, `--dust-warm` | none | `oklch(0.74 0.11 262)` at 85%, `oklch(0.72 0.11 318)` at 75% | The haze under every node, mostly cool with about one puff in five warm. |
-| `--wire-light` | none | `oklch(0.94 0.06 255)` | The core of the light the pointer casts on the nearest wire. |
+| `--wire-light` | none | `oklch(0.94 0.06 255)` | The core of the light the pointer casts on the nearest wire, and of the wave through the wires. |
 | `--overlay` | black at 24% | black at 60% | The page behind a modal dialog. |
 
 The status colours have a base for fills, borders, and dots, and a
@@ -298,7 +298,8 @@ screen size at any zoom. The delete question opens beside its node.
   under the pointer it grows to 12 px, fills with `--primary`, and shows cursor
   `crosshair`. Its hit area is 20 px.
 - A wire is a 1.5 px `--edge` line from the source's right edge to the target's
-  left edge, with a small arrowhead and no label. Forward wires are horizontal
+  left edge, with a small arrowhead (only a hint in Space mode, where a wave of
+  light shows the direction) and no label. Forward wires are horizontal
   curves; high-fan-out broadcast facts (4+ forward reads) and high-fan-in
   aggregator rules (5+ forward reads) share parallel orthogonal vertical trunks
   ("buses") with rounded corners when the corridor is clear, falling back to
@@ -452,8 +453,8 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   crosses a quarter of the sky in 0.7 s, the first one 7 s after the sky
   comes alive and then one every 22 to 48 s: a 1.2 px line of `--star` that
   fades in and out. No star drifts.
-- That, the motes of the dust, and the float of the nodes are the only
-  motion in the editor that nobody started, and the only exceptions to the
+- That, the motes of the dust, the float of the nodes, and the wave through
+  the wires are the only motion in the editor that nobody started, and the only exceptions to the
   rule against running animation. It is kept cheap: a beat draws only the small boxes around the stars that changed, three times a
   second (30 for a shooting star, and only the box around its streak), never
   the whole sky and never at the display's rate. It stands still while the tab is hidden, the
@@ -524,6 +525,30 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   anything is dragged, panned, or moving, and when the pointer leaves. It
   fades in and out in 160 ms, at once under reduced motion, where it still
   shows.
+- A wave of light runs through the wires, which shows which way the graph
+  flows. It leaves the sources (the nodes no wire comes into) along each of
+  their wires, and a node that every wire into it has reached sends it on
+  along its own, 0.08 s later, a layer at a time, until it has reached the
+  last nodes. Then the graph rests for 5 s before the next wave; the first
+  starts 1.5 s after the sky comes alive. There is one wave at a time. A
+  wire takes about 0.65 s to carry it, from 0.4 s for the shortest to 1.6 s
+  for the longest (the square root of its length, 0.65 s at 100 units), so
+  the bonus ruleset's twelve layers of rules take about 11 s. Wires on one
+  bus trunk travel at one speed and leave or arrive together, so their
+  lights run along the trunk as one. The light is the flashlight's, a 2 px
+  `--wire-light` core in an 8 px `--primary` glow, 44 units around a point
+  that comes out of the source node and goes into the target, at 65% of the
+  flashlight's strength so the pointer's light still stands out. A wire
+  faded by a selection, Find, or a hovered node carries it at 35%, one on a
+  file scope's boundary at 55%, and one faded out of sight or folded into its
+  hub not at all; it still runs through them, and through a compact rule or
+  a collapsed file, so it never waits for what is not drawn. The cards do not
+  light up. The light follows the wires as they bend with the float. It
+  moves 30 times a second, only while a wave is in flight, and holds with its
+  lights out while the canvas moves nodes. It stands still where the sky
+  does, and Light mode and `prefers-reduced-motion: reduce` have none of it.
+  Since the wave shows the direction, a wire's arrowhead in Space mode is
+  only a hint, at 40%.
 - The graph is the constellation. At rest every node shows its out port as a
   star: a 5 px `--star-cool` point with a 6 px `--star-glow`, where its wires
   leave it. Under the pointer, on focus, and on selection it grows into the
@@ -556,11 +581,11 @@ weight 500 in `--muted-foreground`.
 
 - No continuously running animation: no pulse, shimmer, spinner, or marching
   dashes. The springs of the canvas stop when the graph is at rest. The one
-  exception is the Space sky and the dust under its nodes, which move under
-  the sky's limits in Space mode.
+  exception is Space mode's sky, the dust and float of its nodes, and the
+  wave through its wires, which move under the sky's limits.
 - No gradients, glows, or blur, outside the Space sky, the dust, the glow of
-  a node pointed at, selected, or held, and the flashlight on a wire, all in
-  Space mode.
+  a node pointed at, selected, or held, the flashlight on a wire, and the
+  wave through the wires, all in Space mode.
 - No full sentences as permanent page text. No hint lines.
 - No raw hex colours, pixel radii, or font sizes outside `ui/tokens.css`.
 - No horizontal page scroll at any width down to 320 px. The canvas pans inside

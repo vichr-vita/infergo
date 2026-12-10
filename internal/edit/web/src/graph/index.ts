@@ -58,6 +58,7 @@ import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize
 import { Parts, round, setAttributes, svg } from './paint';
 import { Motion, type Held } from './motion';
 import { Starfield } from './starfield';
+import { Wave } from './wave';
 import { besideBox, clampBox, clearOf, fitTransform, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
 import { currentTheme } from '../theme';
@@ -276,8 +277,11 @@ class Canvas implements CanvasCommands {
   #nodes = new Parts<HTMLDivElement>(this.#nodeLayer, () => h('div'));
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
-  /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
-  #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; count?: number; held?: { produce: boolean } }>();
+  /**
+   * For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. `bus`
+   * for a wire on a bus trunk out of its source or into its target, which the wave (wave.ts) runs along as one.
+   */
+  #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; count?: number; held?: { produce: boolean }; bus?: 'out' | 'in' }>();
   /** Top-left corner of each currently collapsed file cluster card (`cluster:<file>`), derived from its member anchors. */
   #clusterPositions = new Map<string, Point>();
   /** Aggregated external wires touching collapsed file clusters, keyed by `cluster-wire:<from>><to>`. */
@@ -287,7 +291,8 @@ class Canvas implements CanvasCommands {
   #minimap = new Minimap(centre => this.#centreOn(centre));
   #float = new Float({ floated: keys => this.#drawFloated(keys), busy: () => this.#busy() });
   #dust = new Dust({ nodes: () => this.#dustNodes() });
-  #sky = new Starfield(() => this.#busy(), () => this.#dust.beat(), alive => this.#float.pulse(alive));
+  #wave = new Wave({ wires: () => this.#waveWires(), wire: key => this.#waveWire(key), busy: () => this.#busy() });
+  #sky = new Starfield(() => this.#busy(), () => this.#dust.beat(), alive => { this.#float.pulse(alive); this.#wave.beat(alive); });
   #flashlight = new Flashlight();
   /** Where a fine pointer is over the canvas, in client pixels, for the flashlight; undefined while it is elsewhere. */
   #pointer?: Point;
@@ -515,7 +520,7 @@ class Canvas implements CanvasCommands {
     const zoomButton = (action: string, name: 'minus' | 'plus' | 'maximize', label: string, kbd: string) =>
       h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'data-action': action, 'aria-label': label, 'data-tip': label, 'data-tip-kbd': kbd }, icon(name));
     this.#zoom.append(zoomButton('zoom-out', 'minus', 'Zoom out', '-'), zoomButton('zoom-in', 'plus', 'Zoom in', '+'), zoomButton('fit', 'maximize', 'Fit', '0'));
-    this.#svg.append(this.#wireLayer, this.#flashlight.element);
+    this.#svg.append(this.#wireLayer, this.#wave.element, this.#flashlight.element);
     this.#topSvg.append(this.#topLayer, this.#pendingWire);
     this.#scene.append(this.#groupLayer, this.#svg, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
@@ -1938,7 +1943,7 @@ class Canvas implements CanvasCommands {
       const produce = edge.kind === 'produce';
       const ofHeld = !gliding && (held.has(from) || held.has(to));
       let route: Route | undefined;
-      let isBus = false;
+      let bus: 'out' | 'in' | undefined;
       if (gliding) {
         route = looseRoute(source, target, produce);
       } else if (ofHeld) {
@@ -1946,17 +1951,18 @@ class Canvas implements CanvasCommands {
       } else if (!produce && buses) {
         const broadcastX = buses.broadcast.get(from);
         if (broadcastX !== undefined) route = busWireRoute(source, target, broadcastX, nodes);
-        if (!route) {
+        if (route) bus = 'out';
+        else {
           const aggregatorX = buses.aggregator.get(to);
           if (aggregatorX !== undefined) route = busWireRoute(source, target, aggregatorX, nodes);
+          if (route) bus = 'in';
         }
-        isBus = !!route;
       }
       route ??= wireRoute(source, target, produce, nodes, others);
-      this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined });
+      this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined, bus });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
-      setAttributes(group, { 'data-edge': key, 'data-route': isBus ? 'bus' : undefined, 'data-cluster-wire': undefined, 'data-cluster-count': undefined });
+      setAttributes(group, { 'data-edge': key, 'data-route': bus ? 'bus' : undefined, 'data-cluster-wire': undefined, 'data-cluster-count': undefined });
     }
     if (!only) this.#clusterWires = new Map([...clusterGroups.values()].map(bucket => [`cluster-wire:${bucket.id}`, bucket]));
     for (const bucket of clusterGroups.values()) {
@@ -2190,6 +2196,30 @@ class Canvas implements CanvasCommands {
           : key === this.#hovered || key === this.#focused || classes.contains('moving') ? 'hover' : 'rest';
       yield { key, rect: this.#drawnRect(key, shown)!, glow, float: this.#float.offset(key) };
     }
+  }
+
+  /** Every wire drawn now, for the wave (WaveStage.wires in wave.ts). */
+  *#waveWires(): Iterable<{ key: string; from: string; to: string; d: string; bus?: 'out' | 'in' }> {
+    for (const [key, { from, to, bus }] of this.#routes) {
+      const d = this.#wires.get(key)?.querySelector('.wire-line')?.getAttribute('d');
+      if (d) yield { key, from, to, d, bus };
+    }
+  }
+
+  /**
+   * Wire `key` as drawn now, for the wave (WaveStage.wire): a wire faded by a
+   * selection, Find, or a hovered node carries a fainter light, one on a file
+   * scope's boundary a little fainter, and one faded out of sight or folded
+   * into its hub none.
+   */
+  #waveWire(key: string): { d: string; strength: number } | undefined {
+    const group = this.#wires.get(key);
+    const d = group?.children[1]?.getAttribute('d');
+    if (!group || !d) return undefined;
+    const strength = group.matches('.dim-strong, .isolated-out, .hub-folded') ? 0
+      : group.matches('.dim, .hover-dim') ? 0.35
+        : group.matches('.scope-boundary') ? 0.55 : 1;
+    return { d, strength };
   }
 
   /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Light mode asks for no frame. */

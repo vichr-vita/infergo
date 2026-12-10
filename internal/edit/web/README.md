@@ -61,7 +61,7 @@ src/dom.ts           h, reconcile, holdsFocus, setText
 src/icons.ts         icon(name): the Lucide icons the page uses
 src/ui/              tokens.css and controls.css: the design system
 src/shell.css        base styles and the shell's layout
-src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky; dust.ts: the dust under the nodes; float.ts: the float of the nodes; flashlight.ts: the light the pointer casts on a wire)
+src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky; dust.ts: the dust under the nodes; float.ts: the float of the nodes; flashlight.ts: the light the pointer casts on a wire; wave.ts: the wave of light through the wires)
 src/inspector/       region: the selected rule, fact, or edge
 src/history/         region: the undo journal, inside the History popover
 src/widgets/         shared parts: tooltip, toast, popover, context menu, combobox, inline forms
@@ -245,6 +245,16 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   nodes, with radial gradients centred on the pointer. It never changes the
   state and takes no pointer events; it goes out while the canvas is busy, a
   fact is held, the view pans, or the pointer leaves.
+- In Space mode a wave of light runs through the wires from the sources to the
+  last nodes, then rests (`src/graph/wave.ts`; see the note at its top).
+  `Starfield`'s `onPulse` also drives `Wave.beat`, so the wave runs only while
+  the sky is alive, and holds with its lights out while the canvas is busy.
+  As a wave starts, `waveSchedule`, a pure function, times every wire in
+  `#routes` (which records whether a wire runs on a bus trunk, `bus`) from the
+  nodes it joins and its length. Each frame, at `waveLook.rate`, it strokes a
+  copy of each wire in flight, `g.wire-wave` under the flashlight, with
+  radial gradients centred on a point along the wire's path as drawn now
+  (`#waveWire`, which also says how faint a faded wire's light is).
 - The canvas has springs (`src/graph/physics.ts`, driven by `Motion` in
   `src/graph/motion.ts`; see the note at its top). A node's saved position is its anchor. The
   `Simulation` holds one offset and one velocity per body, a body being a fact
@@ -446,6 +456,7 @@ Browser tests rely on these. Keep them stable.
 | `.graph-sky`, `.graph-veil` | the sky canvas and the unseen sheet over it, shown in Space mode only |
 | `.graph-dust`, `.dust-hazes canvas`, `.dust-motes` | the dust under the nodes: one haze canvas per node and one canvas of motes, shown in Space mode only |
 | `.wire-flashlight`, `.wire-flashlight.on` | the light on the wire nearest the pointer; `.on` while it is lit |
+| `.wire-wave [data-wave]` | the wave's light on a wire, one per wire it is crossing now; `data-wave` is the wire's key. None in Light mode or under reduced motion |
 | `[data-node].fresh`, `.wire.fresh` | a node just placed or a wire just joined, for 700 ms |
 | `.graph-scene.arriving` | the first draw in Space mode, for 700 ms |
 | `.graph-wires-top > .wire-spark`, `.graph-scene > .graph-ripple` | the spark along a new wire and the ripple under a placed node; each removes itself when its animation ends, and neither is added in Light mode or under reduced motion |

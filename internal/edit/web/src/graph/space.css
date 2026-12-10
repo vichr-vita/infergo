@@ -84,6 +84,27 @@
 #graph-flashlight-core .stop-2 { stop-opacity: 0.3; }
 #graph-flashlight-core .stop-3 { stop-opacity: 0; }
 
+/* The wave of light through the wires (graph/wave.ts): the flashlight's light, travelling by itself from each wire's
+   source to its target, at about half its strength so the pointer's light stands out. Space mode only; the wave
+   itself runs only while the sky is alive, never under reduced motion. */
+.wire-wave { pointer-events: none; opacity: 0.65; }
+:root:not([data-theme="space"]) .wire-wave { display: none; }
+.wire-wave path { fill: none; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.wire-wave .wave-glow { stroke-width: 8; }
+.wire-wave .wave-core { stroke-width: 2; }
+.wire-wave .light-glow stop { stop-color: var(--primary); }
+.wire-wave .light-glow .stop-0 { stop-opacity: 0.55; }
+.wire-wave .light-glow .stop-1 { stop-opacity: 0.2; }
+.wire-wave .light-glow .stop-2 { stop-opacity: 0; }
+.wire-wave .light-core stop { stop-color: var(--wire-light); }
+.wire-wave .light-core .stop-0 { stop-opacity: 1; }
+.wire-wave .light-core .stop-1 { stop-opacity: 0.75; }
+.wire-wave .light-core .stop-2 { stop-opacity: 0.3; }
+.wire-wave .light-core .stop-3 { stop-opacity: 0; }
+/* The wave shows which way a wire runs, so its arrowhead is only a hint. A wire faded for any reason fades its
+   arrowhead further (graph.css), which this leaves alone. */
+:where(:root[data-theme="space"] .graph-wires .wire-arrow) { opacity: 0.4; }
+
 /* The graph is the constellation. Every node carries a star where its wires leave it: at rest its out port is a small
    point of light, and it grows into the port itself under the pointer, on focus, and on selection. Touch screens
    keep the port, which is their handle. Zoomed out furthest, where a node is only an outline, the outline glows. */
