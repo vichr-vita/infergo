@@ -1216,6 +1216,8 @@ class Canvas implements CanvasCommands {
     // Facts named for a rule's sake were given room against the looks before these; choose them again.
     if (changed) this.#drawNames(this.#store.state);
     if (changed) this.#drawWires(this.#store.state);
+    // The dust lies under the boxes the looks just changed.
+    if (changed) this.#dust.changed();
     this.#yieldMinimap();
   }
 
