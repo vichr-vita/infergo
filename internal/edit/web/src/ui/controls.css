@@ -195,8 +195,10 @@ button.menu-row:hover, button.menu-row:focus-visible { background: var(--accent)
 .menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Why a row cannot run, under its label. */
 .menu-reason { color: var(--muted-foreground); font-size: var(--text-2xs); line-height: 16px; overflow-wrap: anywhere; }
-.menu-item:has(.menu-reason) { align-items: flex-start; padding-top: 5px; padding-bottom: 5px; }
-.menu-item:has(.menu-reason) > svg, .menu-item:has(.menu-reason) .menu-keys { margin-top: 1px; }
+/* A row with a reason is a grid, so the reason runs under the label and the key column both. */
+.menu-item:has(.menu-reason) { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; padding-top: 5px; padding-bottom: 5px; }
+.menu-item:has(.menu-reason) .menu-text { display: contents; }
+.menu-item:has(.menu-reason) .menu-reason { grid-row: 2; grid-column: 2 / -1; }
 .menu-keys { display: inline-flex; flex: none; gap: 2px; margin-left: 16px; }
 .menu-keys .kbd { height: 16px; min-width: 16px; font-size: var(--text-2xs); }
 /* The pointer lights a row with --accent; the keyboard lights it with a firmer fill and a ring, so it reads in Light mode too. */

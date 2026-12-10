@@ -99,7 +99,8 @@ export function provideMenu(root: HTMLElement, provide: (request: MenuRequest) =
     if (event.shiftKey || typingTarget(event.target) || !(event.target instanceof Element)) return;
     // A touch press the browser answered before the timer: open now, once.
     if (press) { clearTimeout(press.timer); press.opened = true; }
-    if (!request(event.target, press ? 'touch' : 'pointer', { x: event.clientX, y: event.clientY })) return;
+    const point = { x: event.clientX, y: event.clientY };
+    if (!request(press ? underFinger(root, event.target, point) : event.target, press ? 'touch' : 'pointer', point)) return;
     event.preventDefault();
     if (press) swallowClick = true;
   });
@@ -127,7 +128,7 @@ export function provideMenu(root: HTMLElement, provide: (request: MenuRequest) =
     const start = { x: event.clientX, y: event.clientY };
     const current = { id: event.pointerId, start, opened: false, timer: setTimeout(() => {
       current.opened = true;
-      if (request(target, 'touch', start)) swallowClick = true;
+      if (request(underFinger(root, target, start), 'touch', start)) swallowClick = true;
     }, longPress) };
     press = current;
   });
@@ -319,6 +320,16 @@ function close(returnFocus: boolean) {
   element.hidden = true;
   element.replaceChildren();
   if (returnFocus && opener?.isConnected) focusQuietly(opener);
+}
+
+/**
+ * What a long press is about. The browser aims a touch at the nearest node
+ * within a few pixels, which takes a press on a thin wire beside a node; the
+ * point itself is exact, so a wire under it wins.
+ */
+function underFinger(root: HTMLElement, target: Element, point: Point): Element {
+  const hit = document.elementFromPoint(point.x, point.y);
+  return hit?.closest('[data-edge]') && root.contains(hit) ? hit : target;
 }
 
 /** The smallest box holding both. */

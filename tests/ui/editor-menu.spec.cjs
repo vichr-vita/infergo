@@ -235,4 +235,35 @@ test.describe('touch', () => {
     await expect(menu(page)).toBeHidden();
     await expect(readWire(page, 'approvalsSatisfied', 'ReviewRequired').first()).not.toHaveClass(/menu-opener/);
   });
+
+  test('a long press on a wire a few pixels from a node opens the wire\'s menu, not the node\'s', async ({ app: page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'the touch is sent through the Chromium DevTools protocol');
+    const id = 'read:approvalsSatisfied>ReviewRequired';
+    await showNodes(page, ['fact:approvalsSatisfied', 'rule:ReviewRequired']);
+    await wirePoint(page, id); // waits for the routes to settle
+    // A point on the wire 6 to 10 px from the nearest node, where the browser aims a touch at the node.
+    const at = await page.evaluate(edge => {
+      const group = document.querySelector(`.graph-wires [data-edge="${edge}"]`);
+      const path = group.querySelector('.wire-hit');
+      const matrix = path.getScreenCTM();
+      const length = path.getTotalLength();
+      const nodes = [...document.querySelectorAll('[data-node]')].map(node => node.getBoundingClientRect());
+      const gap = (x, y) => Math.min(...nodes.map(r => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))));
+      for (let step = 0; step <= 400; step++) {
+        const p = path.getPointAtLength(length * step / 400);
+        const x = p.x * matrix.a + p.y * matrix.c + matrix.e, y = p.x * matrix.b + p.y * matrix.d + matrix.f;
+        const distance = gap(x, y);
+        if (distance >= 6 && distance <= 10 && document.elementFromPoint(x, y)?.closest('[data-edge]') === group) return { x: Math.round(x), y: Math.round(y) };
+      }
+      return undefined;
+    }, id);
+    expect(at).toBeDefined();
+    const client = await page.context().newCDPSession(page);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await page.waitForTimeout(600);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    await expect(menu(page)).toHaveAttribute('aria-label', 'Wire from approvalsSatisfied to ReviewRequired');
+    await expect(readWire(page, 'approvalsSatisfied', 'ReviewRequired').first()).toHaveClass(/menu-opener/);
+  });
 });

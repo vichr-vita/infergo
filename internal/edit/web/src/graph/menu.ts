@@ -86,7 +86,7 @@ export function factItems(state: State, fact: string, commands: CanvasCommands):
   const requestable = info.producers.length > 0 || info.requested;
   const removal = info.input ? locked(state.model.inputs)
     : info.producers.length === 1 ? undefined
-    : info.producers.length ? `Has ${info.producers.length} producers. Remove one wire instead.`
+    : info.producers.length ? `Has ${info.producers.length} producers. Remove a wire instead.`
     : 'No producer. Remove its reads instead.';
   // The rule that produces it, when there is exactly one: with several, none is the obvious one to go to.
   const producer = info.producers.length === 1 ? info.producers[0] : undefined;

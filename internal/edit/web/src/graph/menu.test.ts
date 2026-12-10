@@ -104,7 +104,7 @@ test('A fact with two producers, or none, cannot be removed from its menu', () =
   const twice = changed(model => {
     model.rules.find(rule => rule.id === 'RetentionAward')!.produces.push({ name: 'tenureAwardCents', type: 'int64' });
   });
-  assert.equal(row(factItems(twice, 'tenureAwardCents', commands), 'remove').disabled, 'Has 2 producers. Remove one wire instead.');
+  assert.equal(row(factItems(twice, 'tenureAwardCents', commands), 'remove').disabled, 'Has 2 producers. Remove a wire instead.');
   // With two producers neither is the one to go to, so there is no Select row.
   assert.equal(factItems(twice, 'tenureAwardCents', commands).some(item => item.kind === 'item' && item.id === 'select-producer'), false);
   const dangling = changed(model => { model.rules.find(rule => rule.id === 'TenureAward')!.reads.push({ name: 'ghost', type: 'bool' }); });
