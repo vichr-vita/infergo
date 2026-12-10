@@ -4,19 +4,19 @@ import { factKind, type FactInfo } from './derive';
 import type { IconName } from './icons';
 import type { TypeKind } from './protocol';
 
-/** The icon of a kind of Go value, which leads every fact pill and chip. An unresolved type gets `circle-dot`. */
+/** The icon of a kind of Go value, which leads every fact pill and chip. An unresolved type gets `circle-dashed`. */
 export function typeGlyph(kind: TypeKind | undefined): IconName {
   switch (kind) {
     case 'struct': return 'braces-dots';
     case 'string': return 'type';
     case 'number': return 'hash';
-    case 'bool': return 'toggle-right';
+    case 'bool': return 'square-check';
     case 'time': return 'clock';
-    case 'slice': return 'brackets-dots';
+    case 'slice': return 'brackets-lines';
     case 'map': return 'key-round';
     case 'func': return 'lambda';
-    case 'interface': return 'asterisk';
-    case undefined: return 'circle-dot';
+    case 'interface': return 'shapes';
+    case undefined: return 'circle-dashed';
   }
 }
 
@@ -37,4 +37,13 @@ export function roleGlyph(info: FactInfo | undefined): IconName {
  */
 export function roleMark(info: FactInfo): IconName | undefined {
   return info.requested ? 'flag' : info.input ? 'log-in' : undefined;
+}
+
+/**
+ * The mark at the end of an inspector chip for a fact: the role icon, or none
+ * for a derived fact.
+ */
+export function chipMark(info: FactInfo | undefined): IconName | undefined {
+  const glyph = roleGlyph(info);
+  return glyph === 'circle-dot' ? undefined : glyph;
 }

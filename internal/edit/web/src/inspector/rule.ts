@@ -4,12 +4,12 @@
 // Add result form.
 import { addReadOp, deleteNote, hubDegree, isFoldableHub, ruleKey } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
-import { typeGlyph } from '../glyphs';
+import { chipMark, typeGlyph } from '../glyphs';
 import { icon } from '../icons';
 import type { Diagnostic, Fix, Op, Rule } from '../protocol';
 import type { Shell } from '../region';
 import { diagnosticsFor, pendingRead, type State, type Store } from '../store';
-import { factTypeKind, typeText } from '../typekind';
+import { declaredTypeKind, typeText } from '../typekind';
 import { applyAndSettle, failureText } from '../widgets/actions';
 import { combobox, type Combobox } from '../widgets/combobox';
 import { inlineConfirm, inlineName, submitOnEnter, uniqueId } from '../widgets/inline';
@@ -327,9 +327,10 @@ export function ruleView(store: Store, shell: Shell): RuleView {
     const facts = kind === 'read' ? rule.reads : rule.produces;
     const items: ChipItem[] = facts.map(fact => {
       const errors = diagnosticsFor(state, { rule: rule.id, fact: fact.name }).some(diagnostic => diagnostic.severity === 'error');
-      const typeKind = factTypeKind(fact, state.model, state.check);
+      const typeKind = declaredTypeKind(fact, state.model, state.check);
       return {
         key: fact.name, kind: 'fact', name: fact.name, tip: typeText(fact.type, typeKind), glyph: typeGlyph(typeKind), error: errors,
+        mark: chipMark(state.graph.facts.get(fact.name)),
         label: `${kind === 'read' ? 'Reads' : 'Produces'} ${fact.name} ${fact.type}`,
         remove: {
           label: `${kind === 'read' ? 'Remove read' : 'Remove result'} ${fact.name}`,

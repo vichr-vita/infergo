@@ -106,12 +106,14 @@ export type ChipItem = {
   tip: string;
   label: string;
   glyph: IconName;
+  /** A fact's role mark after its name (chipMark). An error replaces it with `circle-alert`. */
+  mark?: IconName;
   pending?: boolean;
   error?: boolean;
   remove?: { label: string; run(): void; disabled?: string };
 };
 
-type ChipParts = { main: HTMLButtonElement; glyph: HTMLElement; name: HTMLElement; remove: HTMLButtonElement };
+type ChipParts = { main: HTMLButtonElement; glyph: HTMLElement; name: HTMLElement; mark: HTMLElement; remove: HTMLButtonElement };
 const chipParts = new WeakMap<HTMLElement, ChipParts>();
 type ChipElement = HTMLElement & { item?: ChipItem };
 
@@ -130,10 +132,11 @@ export function renderChips(list: HTMLElement, items: ChipItem[], choose: (item:
   reconcile(list, items, item => item.key, item => {
     const glyph = h('span', { class: 'chip-glyph' });
     const name = h('span', { class: 'chip-name mono' });
-    const main = h('button', { type: 'button', class: 'chip-main' }, glyph, name);
+    const mark = h('span', { class: 'chip-mark' });
+    const main = h('button', { type: 'button', class: 'chip-main' }, glyph, name, mark);
     const remove = h('button', { type: 'button', class: 'chip-remove', 'data-tip': 'Remove', 'data-tip-kbd': 'Delete' }, icon('x', 12));
     const li = h('li', { class: `chip chip-${item.kind}` }, main, remove);
-    chipParts.set(li, { main, glyph, name, remove });
+    chipParts.set(li, { main, glyph, name, mark, remove });
     // Handlers read the item stored on the element, so a reused chip always acts on its current meaning.
     const current = () => (li as ChipElement).item!;
     main.addEventListener('click', () => { if (!current().pending) choose(current()); });
@@ -152,7 +155,10 @@ export function renderChips(list: HTMLElement, items: ChipItem[], choose: (item:
   }, (li, item) => {
     (li as ChipElement).item = item;
     const p = chipParts.get(li)!;
-    setGlyph(p.glyph, item.error ? 'circle-alert' : item.glyph);
+    setGlyph(p.glyph, item.glyph);
+    const mark = item.error ? 'circle-alert' : item.mark;
+    p.mark.hidden = !mark;
+    if (mark) setGlyph(p.mark, mark);
     setText(p.name, item.pending ? `+ ${item.name}` : item.name);
     li.classList.toggle('chip-pending', !!item.pending);
     li.classList.toggle('chip-error', !!item.error);

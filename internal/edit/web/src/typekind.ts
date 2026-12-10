@@ -48,6 +48,15 @@ export function factTypeKind(fact: { name: string; type: string }, model: Model,
 }
 
 /**
+ * The kind of one declaration of a fact whose own spelling is shown, such as a
+ * rule's parameter: the spelling's where it tells, so a read spelled `string`
+ * of a fact produced as a number stays `string`, else the check's.
+ */
+export function declaredTypeKind(fact: { name: string; type: string }, model: Model, check: Check | undefined): TypeKind | undefined {
+  return spelledKind(fact.type, model.namedTypes) ?? own(check?.typeKinds, fact.name);
+}
+
+/**
  * A fact's type for a tooltip or label: its spelling, followed by its kind
  * where the spelling does not already say it, such as `Role (string)` or
  * `*model.Anna (struct)`, but `bool` and `[]string`.

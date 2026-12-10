@@ -4,7 +4,7 @@
 // and "rule → fact" for a result. A chip selects its node. The wire's
 // findings follow, as in the rule and fact views.
 import { h, setText } from '../dom';
-import { typeGlyph } from '../glyphs';
+import { chipMark, typeGlyph } from '../glyphs';
 import { icon } from '../icons';
 import { diagnosticsForEdge, type Edge, type State, type Store } from '../store';
 import { factTypeKind, typeText } from '../typekind';
@@ -52,7 +52,7 @@ export function edgeView(store: Store): EdgeView {
     const mismatch = diagnostics.some(diagnostic => diagnostic.kind === 'type_mismatch');
     const factChip: ChipItem = {
       key: `fact:${edge.fact}`, kind: 'fact', name: edge.fact, label: `Fact ${edge.fact}`, error: mismatch,
-      tip: info ? typeText(info.type, typeKind) : '', glyph: typeGlyph(typeKind),
+      tip: info ? typeText(info.type, typeKind) : '', glyph: typeGlyph(typeKind), mark: chipMark(info),
     };
     const ruleChip = ruleChips(state.graph, [edge.rule], 'Rule')[0]!;
     renderChips(from, [edge.kind === 'read' ? factChip : ruleChip], choose);

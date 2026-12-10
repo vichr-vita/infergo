@@ -210,20 +210,20 @@ tooltip, with its kind added where the spelling does not say it, such as
 fact holds. The compiler's check decides the kind, so aliases, generic
 instantiations, and other packages' types resolve. Until a check arrives, or
 while the package does not type-check, the spelling and the package's own
-type declarations stand in, and a type they cannot place gets `circle-dot`.
+type declarations stand in, and a type they cannot place gets `circle-dashed`.
 A pointer has the kind of what it points to.
 
 | Type kind | Go types | Icon |
 | --- | --- | --- |
-| Struct | Structs, generic structs, aliases of either | `braces-dots`, `{…}`, drawn here: braces narrower than Lucide's `braces`, with three 2.8-unit dots 4.5 units apart, so they stay apart at 14 px on a 1x screen |
+| Struct | Structs, generic structs, aliases of either | `braces-dots`, `{…}`, drawn here: braces narrower than Lucide's `braces`, with three 2.8-unit dots 4.5 units apart, which stay apart at 14 px on a 1x screen |
 | String | `string` and named strings | `type` |
 | Number | Integers, floats, complex numbers, named numbers | `hash` |
-| Bool | `bool` and named bools | `toggle-right` |
+| Bool | `bool` and named bools | `square-check`: a checkbox reads as yes or no at 14 px, where a toggle reads as an eye |
 | Time | `time.Time`, `time.Duration` | `clock` |
-| Slice | Slices and arrays | `brackets-dots`, `[…]`, the brackets to match `{…}` |
+| Slice | Slices and arrays | `brackets-lines`, `[≡]`, drawn here: square brackets with 4-unit arms and mitred corners around three 5-unit lines, so at 1x it reads as a list and never as the dots of `{…}` |
 | Map | Maps | `key-round` |
 | Func | Function types | `lambda` |
-| Interface | `any` and interfaces | `asterisk` |
+| Interface | `any` and interfaces | `shapes`: many concrete types behind one; `*` would read as a Go pointer, and in red as a required field |
 
 The role of a fact never rests on colour alone:
 
@@ -236,7 +236,14 @@ The role of a fact never rests on colour alone:
 
 The inspector's header keeps the role icon (`log-in`, `circle-dot`, `flag`, or
 `circle-alert`), and the chips and menu rows that stand for a fact lead with
-its type icon, as its pill does.
+its type icon, as its pill does. An inspector chip also ends in a 12 px role
+mark: `flag` in `--primary` for a requested output, `log-in` in
+`--muted-foreground` for an input, and `circle-alert` in `--error-foreground`
+for a fact nothing produces or a chip with an error. A derived fact's chip has
+none. A rule's read and result chips spell that rule's own declaration, so
+their icon and tooltip follow its spelling, and the check's kind fills in only
+where the spelling cannot tell. A foldable hub's wire count sits left of an
+input's or requested output's role mark.
 
 | Node state | Look |
 | --- | --- |

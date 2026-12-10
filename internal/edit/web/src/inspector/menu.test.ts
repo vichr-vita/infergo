@@ -8,7 +8,7 @@ const ids = (items: MenuItem[]) => items.map(item => (item.kind === 'separator' 
 const row = (items: MenuItem[], id: string) => items.find(item => item.kind === 'item' && item.id === id) as Extract<MenuItem, { kind: 'item' }>;
 
 const read: ChipItem = {
-  key: 'tenureMonths', kind: 'fact', name: 'tenureMonths', tip: 'uint16', label: 'Reads tenureMonths uint16', glyph: 'circle-dot',
+  key: 'tenureMonths', kind: 'fact', name: 'tenureMonths', tip: 'uint16', label: 'Reads tenureMonths uint16', glyph: 'hash',
   remove: { label: 'Remove read tenureMonths', run() {} },
 };
 
@@ -51,5 +51,5 @@ test('each row runs its command once with the chip', () => {
   for (const id of ['select', 'edit', 'copy', 'remove']) row(items, id).run();
   assert.deepEqual(calls, ['select tenureMonths', 'edit tenureMonths', 'copy tenureMonths']);
   assert.equal(removed, 1);
-  assert.equal(row(items, 'select').icon, 'circle-dot');
+  assert.equal(row(items, 'select').icon, 'hash');
 });
