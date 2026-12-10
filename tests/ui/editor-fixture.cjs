@@ -235,6 +235,8 @@ async function fit(page) {
   const button = page.locator('[data-action="fit"]');
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
+  // The button reads pressed once the view is within a hair of Fit, which can be a frame before the glide ends.
+  await viewAtRest(page);
 }
 
 /** The view once it has stopped moving: waits until two reads, one poll apart, agree. */
