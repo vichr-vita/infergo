@@ -251,10 +251,12 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   the sky is alive, and holds with its lights out while the canvas is busy.
   As a wave starts, `waveSchedule`, a pure function, times every wire in
   `#routes` (which records whether a wire runs on a bus trunk, `bus`) from the
-  nodes it joins and its length. Each frame, at `waveLook.rate`, it strokes a
-  copy of each wire in flight, `g.wire-wave` under the flashlight, with
-  radial gradients centred on a point along the wire's path as drawn now
-  (`#waveWire`, which also says how faint a faded wire's light is).
+  nodes it joins and its length. Each frame, at `waveLook.rate`, it draws the
+  lit stretch of each wire in flight, along its path as drawn now
+  (`#waveWire`, which also says how faint a faded wire's light is), on
+  `canvas.wire-wave`: a canvas the size of the viewport, placed in the scene
+  between the wires and the nodes under a transform that undoes the scene's
+  (`Wave.view`, called beside the sky's and the dust's).
 - The canvas has springs (`src/graph/physics.ts`, driven by `Motion` in
   `src/graph/motion.ts`; see the note at its top). A node's saved position is its anchor. The
   `Simulation` holds one offset and one velocity per body, a body being a fact
@@ -456,7 +458,7 @@ Browser tests rely on these. Keep them stable.
 | `.graph-sky`, `.graph-veil` | the sky canvas and the unseen sheet over it, shown in Space mode only |
 | `.graph-dust`, `.dust-hazes canvas`, `.dust-motes` | the dust under the nodes: one haze canvas per node and one canvas of motes, shown in Space mode only |
 | `.wire-flashlight`, `.wire-flashlight.on` | the light on the wire nearest the pointer; `.on` while it is lit |
-| `.wire-wave [data-wave]` | the wave's light on a wire, one per wire it is crossing now; `data-wave` is the wire's key. None in Light mode or under reduced motion |
+| `canvas.wire-wave` | the canvas the wave through the wires is drawn on, shown in Space mode only |
 | `[data-node].fresh`, `.wire.fresh` | a node just placed or a wire just joined, for 700 ms |
 | `.graph-scene.arriving` | the first draw in Space mode, for 700 ms |
 | `.graph-wires-top > .wire-spark`, `.graph-scene > .graph-ripple` | the spark along a new wire and the ripple under a placed node; each removes itself when its animation ends, and neither is added in Light mode or under reduced motion |
@@ -474,7 +476,7 @@ Browser tests rely on these. Keep them stable.
 | `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
-| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest), and `float()`: `on` (nodes float: Space mode without reduced motion), `still` (the float stands still with the sky), and `offsets` (how far each floating node is drawn from where the springs put it, for its wires). `positions()` are the saved positions even while nodes are in motion |
+| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest), and `float()`: `on` (nodes float: Space mode without reduced motion), `still` (the float stands still with the sky), and `offsets` (how far each floating node is drawn from where the springs put it, for its wires), and `wave()`, the keys of the wires the wave lights now (none in Light mode or under reduced motion). `positions()` are the saved positions even while nodes are in motion |
 | `window.infergoSky` | read-only: `draws()`, how many times the sky has been drawn since the page loaded, and `alive()`, whether its idle loop is running, so a test can tell how often it draws at rest and that it stops when it should |
 
 ## Focus rule

@@ -8,6 +8,7 @@
 //     canvas.graph-sky, .graph-dust, .graph-veil   Space mode only: the sky, the dust under the nodes, the veil
 //     .graph-scene       one CSS transform for everything below
 //       svg.graph-wires  the wires, and the light the pointer casts on the nearest one (Space mode)
+//       canvas.wire-wave the wave of light through the wires (Space mode), over the view: see wave.ts
 //       .graph-nodes     the nodes, HTML, positioned by transform
 //       svg.graph-wires-top  copies of the wires shown whole, over the nodes; the pending wire
 //     .graph-overlay     unscaled: inline forms, the refused note, the toolbar drag ghost
@@ -76,6 +77,8 @@ declare global {
       motion(): { running: boolean; frames: number; offsets: Record<string, Point> };
       /** Whether nodes float (Space mode), whether the float stands still with the sky, and how far each node floats for its wires now. */
       float(): { on: boolean; still: boolean; offsets: Record<string, Point> };
+      /** The keys of the wires the wave through the wires (wave.ts) lights now. */
+      wave(): string[];
     };
   }
 }
@@ -86,6 +89,7 @@ export const mount: Region = (root, store, shell) => {
     positions: () => canvas.positions(), transform: () => ({ ...canvas.transform }), truncated: () => canvas.truncated(), tier: () => tierOf(canvas.transform.k),
     motion: () => canvas.motion(),
     float: () => canvas.float(),
+    wave: () => canvas.wave(),
   };
 };
 
@@ -457,6 +461,7 @@ class Canvas implements CanvasCommands {
     new ResizeObserver(() => {
       this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size);
       this.#sky.view(this.#view.transform, this.#view.size); this.#dust.view(this.#view.transform, this.#view.size);
+      this.#wave.view(this.#view.transform, this.#view.size);
     }).observe(this.#viewport);
     // Names are measured in fonts that may still be loading; measure again once they are in.
     if (document.fonts && document.fonts.status !== 'loaded') {
@@ -477,6 +482,10 @@ class Canvas implements CanvasCommands {
 
   float(): { on: boolean; still: boolean; offsets: Record<string, Point> } {
     return this.#float.snapshot();
+  }
+
+  wave(): string[] {
+    return this.#wave.lit();
   }
 
   truncated(): string[] {
@@ -520,9 +529,9 @@ class Canvas implements CanvasCommands {
     const zoomButton = (action: string, name: 'minus' | 'plus' | 'maximize', label: string, kbd: string) =>
       h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'data-action': action, 'aria-label': label, 'data-tip': label, 'data-tip-kbd': kbd }, icon(name));
     this.#zoom.append(zoomButton('zoom-out', 'minus', 'Zoom out', '-'), zoomButton('zoom-in', 'plus', 'Zoom in', '+'), zoomButton('fit', 'maximize', 'Fit', '0'));
-    this.#svg.append(this.#wireLayer, this.#wave.element, this.#flashlight.element);
+    this.#svg.append(this.#wireLayer, this.#flashlight.element);
     this.#topSvg.append(this.#topLayer, this.#pendingWire);
-    this.#scene.append(this.#groupLayer, this.#svg, this.#nodeLayer, this.#topSvg);
+    this.#scene.append(this.#groupLayer, this.#svg, this.#wave.element, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
     this.#chrome.append(this.#toolbar, this.#zoom, this.#minimap.element);
     this.#viewport.append(this.#sky.element, this.#dust.element, this.#sky.veil, this.#scene, this.#overlay, this.#chrome);
@@ -554,6 +563,7 @@ class Canvas implements CanvasCommands {
     this.#minimap.view({ x, y, k }, size);
     this.#sky.view({ x, y, k }, size);
     this.#dust.view({ x, y, k }, size);
+    this.#wave.view({ x, y, k }, size);
     this.#aimFlashlight();
     this.#yieldMinimap();
     if (this.#viewOpened) this.#rememberView();

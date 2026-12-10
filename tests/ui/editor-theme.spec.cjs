@@ -282,7 +282,7 @@ test('in Space mode the pointer lights only the nearest wire within the flashlig
 
 test('in Space mode a wave of light leaves the sources first and runs on through the wires, and stops under reduced motion and in Light', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
-  const lit = () => page.evaluate(() => [...document.querySelectorAll('.wire-wave [data-wave]')].map(light => light.dataset.wave));
+  const lit = () => page.evaluate(() => window.infergoCanvas.wave());
   // The nodes no wire comes into, and the node each wire leaves, from the wire keys (derive.ts, edgeKey).
   const { sources, from } = await page.evaluate(() => {
     const ends = key => {
@@ -300,7 +300,7 @@ test('in Space mode a wave of light leaves the sources first and runs on through
     let start;
     const sample = () => {
       const now = performance.now();
-      for (const light of document.querySelectorAll('.wire-wave [data-wave]')) { start ??= now; seen[light.dataset.wave] ??= now - start; }
+      for (const key of window.infergoCanvas.wave()) { start ??= now; seen[key] ??= now - start; }
       if (start !== undefined && now - start > 4000) resolve(seen); else requestAnimationFrame(sample);
     };
     sample();

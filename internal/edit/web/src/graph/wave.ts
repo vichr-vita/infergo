@@ -8,8 +8,8 @@
 // wire, but dimmer, so the pointer's light still stands out. Nothing else
 // changes: the cards do not light up when the wave reaches them.
 //
-// The canvas (index.ts) appends `element` to the wire layer under the nodes,
-// just under the flashlight, and calls `beat` on every beat of the sky
+// The canvas (index.ts) puts `element` in the scene between the wires and the
+// nodes, calls `view` whenever the view changes, and `beat` on every beat of the sky
 // (starfield.ts, `onPulse`), so the wave runs only while the sky is alive: in
 // Space mode, in a visible tab of a focused window, for a user who has not
 // asked for reduced motion. It also holds while the canvas moves nodes or the
@@ -27,26 +27,38 @@
 // aggregating rule, so their lights run along the trunk as one. A wire added
 // during a wave waits for the next one, and a wire removed simply goes out.
 //
-// How it is drawn, and why. A lit wire gets a copy of its path stroked with
-// radial gradients centred on a point that travels along it, as the
-// flashlight's are centred on the pointer, so a frame only moves the
-// gradients' centres. The point starts inside the source node and ends inside
-// the target, so the light comes out of one and goes into the other. Each
-// frame reads the wire's path as drawn, so the light follows a wire that bends
-// with its floating cards (float.ts). A wire faded by a selection, a file
-// scope, or a hovered node carries a fainter light (`WaveStage.wire`), and one
-// faded out of sight or folded into its hub none.
+// How it is drawn, and why. Each frame draws the stretch of every wire in
+// flight that lies within `waveLook.radius` of a point travelling along it,
+// stroked twice with radial gradients centred on that point, as the
+// flashlight's are centred on the pointer: a soft wide glow and a bright core.
+// The point starts inside the source node and ends inside the target, so the
+// light comes out of one and goes into the other. Each frame reads the wire's
+// path as drawn, so the light follows a wire that bends with its floating
+// cards (float.ts). A wire faded by a selection, a file scope, or a hovered
+// node carries a fainter light (`WaveStage.wire`), and one faded out of sight
+// or folded into its hub none.
+//
+// The lights are drawn on a canvas the size of the viewport, not as SVG. A
+// change to an SVG path or gradient makes the browser paint the scene again
+// and hand all its layers to the compositor, and in Space mode every node is
+// a layer of its own: at rest in Space with the bonus ruleset, headless
+// Chromium on a GPU, gradients moving on copies of the wires cost about 26
+// points of a core over a whole cycle, and the canvas about 12. A canvas
+// changes only its own pixels, so its frames skip paint. It sits in the scene
+// under a transform that undoes the scene's, so it covers the viewport and
+// redraws in the same frame as a pan or zoom, and it is hidden between waves.
 //
 // What it costs. The lights move `waveLook.rate` times a second, and only
 // while a wave is in flight: between waves no timer runs but the one that
-// ends the rest. A moving light needs a new frame each time it moves, and
-// the compositor draws all of a frame, every node layer included, so the
-// rate, not the drawing, is most of the price. Measured at rest in Space
-// with the bonus ruleset, headless Chromium on a GPU: see the pull request
-// that added this, and DESIGN.md.
+// ends the rest. Each move still needs a frame, which the compositor draws
+// whole, every node layer included, so the rate is most of what is left of
+// the price: about 17 points of a core over ten seconds in flight. Its
+// busiest seconds cost about 21 points at 30 moves a second and 15 at 20, and
+// the SVG version cost 9 points more at 60 than at 30.
 import type { Point } from '../protocol';
 import { flattenPath } from './flashlight';
-import { round, setAttributes, svg } from './paint';
+import { round } from './paint';
+import type { Transform } from './view';
 
 /** How the wave looks and moves. Lengths are canvas units; times are seconds. */
 export const waveLook = {
@@ -63,6 +75,10 @@ export const waveLook = {
   first: 1.5,
   /** The radius of the light around its centre. */
   radius: 44,
+  /** The light's strength next to the flashlight's, whose gradients it shares: the glow's and the core's opacity from its centre out. */
+  strength: 0.65,
+  glow: [0.55, 0.2, 0] as readonly number[],
+  core: [1, 0.75, 0.3, 0] as readonly number[],
   /** Times a second the lights move while a wave is in flight. */
   rate: 30,
 };
@@ -168,7 +184,7 @@ export function waveSchedule(wires: readonly WaveWire[]): WaveSchedule {
 }
 
 /** A wire's path as points along it, with the distance from its start to each. */
-type Measured = { points: Point[]; along: number[]; length: number };
+export type Measured = { points: Point[]; along: number[]; length: number };
 
 function measure(d: string): Measured {
   const points = flattenPath(d);
@@ -196,6 +212,16 @@ export function pointAlong({ points, along, length }: Measured, distance: number
   return { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share };
 }
 
+/** The stretch of a measured path between distances `from` and `to` along it, or undefined if none of it lies between them. */
+export function stretchOf(path: Measured, from: number, to: number): Point[] | undefined {
+  const start = Math.max(0, from), end = Math.min(path.length, to);
+  if (end <= start) return undefined;
+  const points = [pointAlong(path, start)];
+  path.along.forEach((distance, index) => { if (distance > start && distance < end) points.push(path.points[index]!); });
+  points.push(pointAlong(path, end));
+  return points;
+}
+
 /** The wires lit `time` seconds into `wave`, each with how far along it its light is, from 0 at its source to 1 at its target. */
 export function litAt(wave: WaveSchedule, time: number): { key: string; share: number }[] {
   const lit: { key: string; share: number }[] = [];
@@ -215,11 +241,15 @@ export interface WaveStage {
   busy(): boolean;
 }
 
-/** The light on one wire: a copy of its path, a soft wide glow and a bright core, each stroked with a gradient of its own. */
-type Light = { element: SVGGElement; gradients: SVGRadialGradientElement[]; paths: SVGPathElement[]; d?: string; path?: Measured };
+/** A box in CSS pixels of the canvas. */
+type Box = { x: number; y: number; width: number; height: number };
+
+/** The colours of the light, as [red, green, blue] from 0 to 255: the glow's and the core's. */
+type Colours = { glow: readonly number[]; core: readonly number[] };
 
 export class Wave {
-  readonly element = svg('g', { class: 'wire-wave', 'aria-hidden': 'true' });
+  /** The canvas the lights are drawn on, over the view (index.ts places it in the scene, under the nodes). */
+  readonly element = document.createElement('canvas');
   readonly #stage: WaveStage;
   /** Whether the sky is alive: the wave runs only then. */
   #alive = false;
@@ -233,12 +263,49 @@ export class Wave {
   #since: number | undefined;
   /** The timer of the next frame of the wave, or of the end of the rest. */
   #timer: number | undefined;
-  readonly #lights = new Map<string, Light>();
-  readonly #spare: Light[] = [];
-  #made = 0;
+  /** The view, and the size of the canvas in CSS pixels. */
+  #transform: Transform = { x: 0, y: 0, k: 1 };
+  #size = { width: 0, height: 0 };
+  #ratio = 1;
+  /** Each wire's path, measured, kept while the path stays the same. */
+  #paths = new Map<string, { d: string; path: Measured }>();
+  /** The wires lit on the last frame, and the boxes they were drawn in, which the next frame clears. */
+  #lit: { key: string; share: number }[] = [];
+  #drawn: Box[] = [];
+  #colours: Colours | undefined;
 
   constructor(stage: WaveStage) {
     this.#stage = stage;
+    this.element.className = 'wire-wave';
+    this.element.hidden = true;
+    this.element.setAttribute('aria-hidden', 'true');
+    document.addEventListener('infergo:theme', () => { this.#colours = undefined; });
+  }
+
+  /** The wires lit now: the test hook `window.infergoCanvas.wave()`. */
+  lit(): string[] { return this.#lit.map(({ key }) => key); }
+
+  /**
+   * The view changed to `transform` on a viewport of `size` CSS pixels. The
+   * canvas covers the viewport: it sits in the scene under a transform that
+   * undoes the scene's, so the lights are drawn in the same frame as the move.
+   */
+  view(transform: Transform, size: { width: number; height: number }) {
+    // Rounded as the scene's own transform is (index.ts, #applyTransform), so the two cancel exactly.
+    const x = round(transform.x), y = round(transform.y), k = round(transform.k * 1000) / 1000;
+    this.#transform = { x, y, k };
+    this.element.style.transform = `scale(${1 / k}) translate(${-x}px, ${-y}px)`;
+    const ratio = devicePixelRatio || 1;
+    if (size.width !== this.#size.width || size.height !== this.#size.height || ratio !== this.#ratio) {
+      this.#size = { ...size };
+      this.#ratio = ratio;
+      this.element.width = Math.round(size.width * ratio);
+      this.element.height = Math.round(size.height * ratio);
+      this.element.style.width = `${size.width}px`;
+      this.element.style.height = `${size.height}px`;
+      this.#drawn = [];
+    }
+    if (this.#lit.length) this.#draw(this.#lit);
   }
 
   /**
@@ -299,52 +366,73 @@ export class Wave {
     this.#after(1 / waveLook.rate);
   }
 
-  /** Lights `lit` where their wires are drawn now, and puts out every other light. */
+  /** Lights `lit` where their wires are drawn now, and clears what the last frame drew. */
   #show(lit: readonly { key: string; share: number }[]) {
-    const shown = new Set<string>();
-    for (const { key, share } of lit) {
-      const wire = this.#stage.wire(key);
-      if (!wire || wire.strength <= 0) continue;
-      const light = this.#lights.get(key) ?? this.#light(key);
-      if (light.d !== wire.d) {
-        light.d = wire.d;
-        light.path = measure(wire.d);
-        for (const path of light.paths) setAttributes(path, { d: wire.d });
-      }
-      const path = light.path!;
-      const at = pointAlong(path, -waveLook.radius + share * (path.length + 2 * waveLook.radius));
-      for (const gradient of light.gradients) setAttributes(gradient, { cx: round(at.x), cy: round(at.y) });
-      setAttributes(light.element, { opacity: wire.strength < 1 ? round(wire.strength) : undefined });
-      shown.add(key);
-    }
-    for (const [key, light] of this.#lights) {
-      if (shown.has(key)) continue;
-      light.element.remove();
-      this.#lights.delete(key);
-      this.#spare.push(light);
-    }
+    if (!lit.length && !this.#lit.length) return;
+    this.#draw(lit);
   }
 
-  /** A light for wire `key`: a spare one, or a new one with gradients of its own. Its stops are styled in space.css. */
-  #light(key: string): Light {
-    let light = this.#spare.pop();
-    if (!light) {
-      const id = `graph-wave-${this.#made++}`;
-      const gradient = (name: string, stops: number) => {
-        const element = svg('radialGradient', { id: `${id}-${name}`, class: `light-${name}`, gradientUnits: 'userSpaceOnUse', r: waveLook.radius });
-        for (let index = 0; index < stops; index++) element.append(svg('stop', { offset: round(index / (stops - 1)), class: `stop-${index}` }));
-        return element;
-      };
-      const gradients = [gradient('glow', 3), gradient('core', 4)];
-      const paths = [svg('path', { class: 'wave-glow', stroke: `url(#${id}-glow)` }), svg('path', { class: 'wave-core', stroke: `url(#${id}-core)` })];
-      const element = svg('g', {});
-      element.append(svg('defs', {}), ...paths);
-      element.firstElementChild!.append(...gradients);
-      light = { element, gradients, paths };
+  /** Clears the boxes the last frame drew in and draws `lit`: the stretch of each wire near its light, twice, glow and core. */
+  #draw(lit: readonly { key: string; share: number }[]) {
+    const context = this.element.getContext('2d');
+    if (!context) throw new Error('The wave needs a 2D canvas');
+    context.setTransform(this.#ratio, 0, 0, this.#ratio, 0, 0);
+    for (const box of this.#drawn) context.clearRect(box.x, box.y, box.width, box.height);
+    this.#drawn = [];
+    this.#lit = [];
+    const { x, y, k } = this.#transform;
+    const radius = waveLook.radius * k;
+    const paths = new Map<string, { d: string; path: Measured }>();
+    for (const light of lit) {
+      const wire = this.#stage.wire(light.key);
+      if (!wire || wire.strength <= 0) continue;
+      const kept = this.#paths.get(light.key);
+      const { path } = kept?.d === wire.d ? kept : { path: measure(wire.d) };
+      paths.set(light.key, { d: wire.d, path });
+      const centre = -waveLook.radius + light.share * (path.length + 2 * waveLook.radius);
+      const stretch = stretchOf(path, centre - waveLook.radius, centre + waveLook.radius);
+      if (!stretch) continue;
+      this.#lit.push(light);
+      // Read only when there is a light to draw: Light mode has no such tokens, and clearing needs none.
+      const colours = this.#colours ??= readColours();
+      // On the canvas, in CSS pixels.
+      const at = pointAlong(path, centre);
+      const cx = at.x * k + x, cy = at.y * k + y;
+      const points = stretch.map(point => ({ x: point.x * k + x, y: point.y * k + y }));
+      context.globalAlpha = waveLook.strength * wire.strength;
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+      for (const [colour, width, stops] of [[colours.glow, 8, waveLook.glow], [colours.core, 2, waveLook.core]] as const) {
+        const gradient = context.createRadialGradient(cx, cy, 0, cx, cy, radius);
+        stops.forEach((opacity, index) => gradient.addColorStop(index / (stops.length - 1), `rgb(${colour.join(' ')} / ${opacity})`));
+        context.strokeStyle = gradient;
+        context.lineWidth = width;
+        context.beginPath();
+        points.forEach((point, index) => (index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)));
+        context.stroke();
+      }
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (const point of points) { left = Math.min(left, point.x); right = Math.max(right, point.x); top = Math.min(top, point.y); bottom = Math.max(bottom, point.y); }
+      this.#drawn.push({ x: Math.floor(left - 6), y: Math.floor(top - 6), width: Math.ceil(right - left + 12), height: Math.ceil(bottom - top + 12) });
     }
-    setAttributes(light.element, { 'data-wave': key });
-    this.#lights.set(key, light);
-    this.element.append(light.element);
-    return light;
+    this.#paths = paths;
+    // With no light on it the canvas is hidden, so between waves it adds no layer to the frames of the sky.
+    this.element.hidden = !this.#lit.length;
   }
+}
+
+/** The light's colours, from the --primary and --wire-light tokens (ui/tokens.css), read again after each change of mode. */
+function readColours(): Colours {
+  const style = getComputedStyle(document.documentElement);
+  const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  if (!probe) throw new Error('The wave needs a 2D canvas');
+  const read = (token: string) => {
+    const value = style.getPropertyValue(token).trim();
+    if (!value) throw new Error(`The wave needs the ${token} token`);
+    probe.clearRect(0, 0, 1, 1);
+    probe.fillStyle = value;
+    probe.fillRect(0, 0, 1, 1);
+    return [...probe.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  };
+  return { glow: read('--primary'), core: read('--wire-light') };
 }

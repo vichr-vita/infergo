@@ -533,7 +533,7 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   starts 1.5 s after the sky comes alive. There is one wave at a time. A
   wire takes about 0.65 s to carry it, from 0.4 s for the shortest to 1.6 s
   for the longest (the square root of its length, 0.65 s at 100 units), so
-  the bonus ruleset's twelve layers of rules take about 11 s. Wires on one
+  a wave crosses the bonus ruleset in about 16 s. Wires on one
   bus trunk travel at one speed and leave or arrive together, so their
   lights run along the trunk as one. The light is the flashlight's, a 2 px
   `--wire-light` core in an 8 px `--primary` glow, 44 units around a point
@@ -545,7 +545,9 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   a collapsed file, so it never waits for what is not drawn. The cards do not
   light up. The light follows the wires as they bend with the float. It
   moves 30 times a second, only while a wave is in flight, and holds with its
-  lights out while the canvas moves nodes. It stands still where the sky
+  lights out while the canvas moves nodes. That costs about a tenth of a core
+  at rest, over waves and rests together (`graph/wave.ts` has the
+  measurements). It stands still where the sky
   does, and Light mode and `prefers-reduced-motion: reduce` have none of it.
   Since the wave shows the direction, a wire's arrowhead in Space mode is
   only a hint, at 40%.
