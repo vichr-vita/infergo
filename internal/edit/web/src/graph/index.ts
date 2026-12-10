@@ -119,8 +119,6 @@ const formProblemRoom = 32;
 /** Where the last pan and zoom of a ruleset are remembered in localStorage. */
 const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${state.model.files.map(file => file.path).join(',')}`;
 
-/** A node set down on top of another slides at most this far to a free spot: about a rule with its result, and a gap. */
-const slideMost = 96;
 /** Offsets are drawn to this many screen pixels: see #shown. */
 const drawnStep = 1;
 
@@ -1807,11 +1805,11 @@ class Canvas {
   }
 
   /**
-   * A node set down on top of another takes the nearest free spot, with the
-   * results it carries, when one lies within `slideMost` of where it was let
-   * go, whichever way that is. The same in both modes, so the mode never
-   * decides what is saved. Returns the node and how far its anchor moved, or
-   * undefined when it stays where it was let go.
+   * A node set down on top of another takes the nearest free spot in its own
+   * column, with the results it carries, however far up or down that is: it
+   * covers no name and keeps its place in the flow. The same in both modes,
+   * so the mode never decides what is saved. Returns the node and how far its
+   * anchor moved, or undefined when it stays where it was let go.
    */
   #clearDrop(press: { key: string; carried: readonly { key: string }[] }): { key: string; by: Point } | undefined {
     const keys = new Set([press.key, ...press.carried.map(result => result.key)]);
@@ -1821,8 +1819,6 @@ class Canvas {
     if (!own || !others.some(rect => overlaps(own, rect))) return undefined;
     const free = nearestFree(own, others);
     const by = { x: free.x - own.x, y: free.y - own.y };
-    // A nudge, not a move: with no room nearby the node stays where its author put it, on the other one.
-    if (Math.hypot(by.x, by.y) > slideMost) return undefined;
     for (const key of keys) {
       const at = this.#positions.get(key);
       if (at) this.#positions.set(key, { x: at.x + by.x, y: at.y + by.y });

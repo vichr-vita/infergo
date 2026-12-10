@@ -386,26 +386,24 @@ export function freeSpot(want: Point, size: Size, others: readonly Rect[], down 
 }
 
 /**
- * The free spot nearest to `want` for a box of its size, in any direction:
- * where it clears every rect in `others` by the clearance. A box moved the
- * least way out of the others' way ends beside one of them along x or keeps
- * its own x, and the same along y, so those pairings are the candidates.
- * Whole units when `want` and `others` are.
+ * The free spot nearest to `want` in its own column: straight up or down to
+ * where a box of its size clears every rect in `others` by the clearance.
+ * A node set down on another goes there, so it covers no name and keeps its
+ * place in the left-to-right order. A box moved the least way out ends just
+ * above or just below one of the others, so those are the candidates; above
+ * them all there is always room. Whole units when `want` and `others` are.
  */
 export function nearestFree(want: Rect, others: readonly Rect[]): Point {
   const gap = spacing.clearance;
-  const xs = [want.x, ...others.flatMap(rect => [Math.floor(rect.x - want.width - gap), Math.ceil(rect.x + rect.width + gap)])];
   const ys = [want.y, ...others.flatMap(rect => [Math.floor(rect.y - want.height - gap), Math.ceil(rect.y + rect.height + gap)])];
-  let best: Point = { x: want.x, y: want.y }, least = Infinity;
-  for (const x of xs) {
-    for (const y of ys) {
-      const distance = Math.hypot(x - want.x, y - want.y);
-      if (distance >= least || others.some(rect => overlaps({ ...want, x, y }, rect, gap))) continue;
-      best = { x, y };
-      least = distance;
-    }
+  let best = want.y, least = Infinity;
+  for (const y of ys) {
+    const distance = Math.abs(y - want.y);
+    if (distance >= least || others.some(rect => overlaps({ ...want, y }, rect, gap))) continue;
+    best = y;
+    least = distance;
   }
-  return best;
+  return { x: want.x, y: best };
 }
 
 /** Nodes left and right of a node along its wires: what flows into it, and what it flows into. */

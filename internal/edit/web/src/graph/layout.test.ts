@@ -419,15 +419,15 @@ test('a loose wire is one curve whichever way it runs; a held one turns round ab
   assert.ok(!wireRoute(level, left, false, [between]).d.includes(heldRoute(level, left).d));
 });
 
-test('the nearest free spot is the least move out of the way, sideways when the column is full', () => {
+test('the nearest free spot is the least move up or down out of the way, in its own column however full', () => {
   const box = (x: number, y: number): Rect => ({ x, y, width: 200, height: 36 });
   const gap = spacing.clearance;
   // On one node, a little below its middle: straight down.
   assert.deepEqual(nearestFree(box(0, 10), [box(0, 0)]), { x: 0, y: 36 + gap });
   assert.deepEqual(nearestFree(box(300, 300), [box(0, 0)]), { x: 300, y: 300 }, 'a free spot is kept');
-  // In a full column, with a node above and below as far as it goes: out to the side, not past the whole column.
+  // In a full column it goes past the end of the column, never out to the side.
   const column = Array.from({ length: 9 }, (_, index) => box(0, (index - 4) * 48));
-  const beside = nearestFree(box(150, 0), column);
-  assert.deepEqual(beside, { x: 200 + gap, y: 0 });
-  assert.ok(!column.some(rect => overlaps({ ...box(0, 0), ...beside }, rect, gap)));
+  const clear = nearestFree(box(150, 10), column);
+  assert.deepEqual(clear, { x: 150, y: 4 * 48 + 36 + gap });
+  assert.ok(!column.some(rect => overlaps({ ...box(0, 0), ...clear }, rect, gap)));
 });
