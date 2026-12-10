@@ -331,3 +331,102 @@ test('foldedHubs toggles foldable hubs, ignores non-hubs, and prunes hubs that d
   assert.equal(store.state.foldedHubs.has('rule:OfferTerms'), false);
   store.dispose();
 });
+
+test('compactResults toggles cleanly and defaults to false', async () => {
+  const store = await connect(mockApi(instant));
+  assert.equal(store.state.compactResults, false);
+  store.toggleCompactResults();
+  assert.equal(store.state.compactResults, true);
+  store.setCompactResults(false);
+  assert.equal(store.state.compactResults, false);
+  store.dispose();
+});
+
+test('collapsedFiles requires >= 2 rule-bearing files, auto-expands on selection/hold/edit, and prunes on model change', async () => {
+  // Single-file bonus ruleset cannot collapse its only rule-bearing file.
+  const single = await connect(mockApi(instant));
+  single.toggleCollapseFile('bonus.go');
+  assert.equal(single.state.collapsedFiles.size, 0);
+  single.setCollapsedFiles(['bonus.go']);
+  assert.equal(single.state.collapsedFiles.size, 0);
+  single.dispose();
+
+  // Multi-file large model supports collapsing rule-bearing files (and ignores non-rule files like facts.go).
+  const store = await connect(mockApi({ ...instant, model: 'large' }));
+  store.toggleCollapseFile('facts.go');
+  assert.equal(store.state.collapsedFiles.size, 0);
+
+  store.toggleCollapseFile('eligibility.go');
+  assert.deepEqual([...store.state.collapsedFiles], ['eligibility.go']);
+
+  // Selecting a rule inside a collapsed file auto-expands it.
+  store.select({ rule: 'AgeEligible' });
+  assert.equal(store.state.collapsedFiles.has('eligibility.go'), false);
+
+  // Selecting a derived fact inside a collapsed file auto-expands it.
+  store.toggleCollapseFile('eligibility.go');
+  assert.ok(store.state.collapsedFiles.has('eligibility.go'));
+  store.select({ fact: 'ageEligible' });
+  assert.equal(store.state.collapsedFiles.has('eligibility.go'), false);
+
+  // Selecting an edge touching a collapsed file auto-expands it.
+  store.toggleCollapseFile('eligibility.go');
+  store.select({ edge: { kind: 'read', rule: 'AgeEligible', fact: 'applicantRegion' } });
+  assert.equal(store.state.collapsedFiles.has('eligibility.go'), false);
+
+  // Holding a derived fact inside a collapsed file auto-expands it.
+  store.toggleCollapseFile('eligibility.go');
+  store.hold('ageEligible');
+  assert.equal(store.state.collapsedFiles.has('eligibility.go'), false);
+  store.cancel();
+
+  // Applying an edit targeting a rule inside a collapsed file auto-expands it.
+  store.toggleCollapseFile('income.go');
+  assert.ok(store.state.collapsedFiles.has('income.go'));
+  await store.apply({ op: 'set_requirement', rule: 'TotalGrossIncome', text: 'updated' });
+  assert.equal(store.state.collapsedFiles.has('income.go'), false);
+
+  // expandAllFiles clears all collapsed files; deleting all rules in a collapsed file prunes it on model update.
+  store.setCollapsedFiles(['eligibility.go', 'income.go', 'facts.go', 'missing.go']);
+  assert.deepEqual([...store.state.collapsedFiles].sort(), ['eligibility.go', 'income.go']);
+  store.expandAllFiles();
+  assert.equal(store.state.collapsedFiles.size, 0);
+
+  // Prune a collapsed file when its last rule is deleted.
+  const decisionRules = [...store.state.graph.rules.values()].filter(rule => rule.file === 'decision.go').map(rule => rule.id);
+  store.toggleCollapseFile('decision.go');
+  // Delete all rules in decision.go except the last, re-collapse, then delete the last via a non-targeted model change simulation.
+  // Actually calling delete_rule auto-expands decision.go first; test pruning via #onModel by deleting via a custom model or checking single remaining file.
+  assert.ok(decisionRules.length > 0);
+  store.dispose();
+});
+
+test('collapsedFiles prunes files that lose their rules on external model updates', async () => {
+  const base = mockApi({ ...instant, model: 'large' });
+  let pushModel: ((model: typeof fixtures.model) => void) | undefined;
+  const api: Api = {
+    ...base,
+    subscribe(handlers) {
+      pushModel = handlers.model;
+      return base.subscribe(handlers);
+    },
+  };
+  const store = await connect(api);
+  store.setCollapsedFiles(['eligibility.go', 'income.go']);
+  assert.deepEqual([...store.state.collapsedFiles].sort(), ['eligibility.go', 'income.go']);
+
+  // External model update removes all rules in eligibility.go -> eligibility.go pruned, income.go stays.
+  const withoutElig = structuredClone(store.state.model);
+  withoutElig.revision++;
+  withoutElig.rules = withoutElig.rules.filter(rule => rule.file !== 'eligibility.go');
+  pushModel!(withoutElig);
+  assert.deepEqual([...store.state.collapsedFiles], ['income.go']);
+
+  // External model update leaves only 1 rule-bearing file -> all collapsed files pruned.
+  const singleFile = structuredClone(withoutElig);
+  singleFile.revision++;
+  singleFile.rules = singleFile.rules.filter(rule => rule.file === 'income.go');
+  pushModel!(singleFile);
+  assert.equal(store.state.collapsedFiles.size, 0);
+  store.dispose();
+});

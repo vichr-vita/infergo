@@ -47,6 +47,86 @@ export function factKind(info: FactInfo): FactKind {
 /** Canvas node keys, the same keys the saved layout uses. */
 export const ruleKey = (id: string) => `rule:${id}`;
 export const factKey = (name: string) => `fact:${name}`;
+export const clusterKey = (file: string) => `cluster:${file}`;
+
+/**
+ * Derived facts owned 1:1 by a single producer rule (not an input, not a
+ * requested output, and produced by exactly one rule). `byRule` maps each
+ * producer rule ID to its compactable result names in declaration order;
+ * `ownerOf` maps each compactable fact name to its owning producer rule ID.
+ */
+export type CompactMap = {
+  byRule: ReadonlyMap<string, readonly string[]>;
+  ownerOf: ReadonlyMap<string, string>;
+};
+
+/** Identifies derived facts owned 1:1 by a single rule (`!input && !requested && producers.length === 1`). */
+export function compactableFacts(graph: Graph): CompactMap {
+  const byRule = new Map<string, string[]>();
+  const ownerOf = new Map<string, string>();
+  for (const rule of graph.rules.values()) {
+    const owned: string[] = [];
+    for (const produce of rule.produces) {
+      const info = graph.facts.get(produce.name);
+      if (!info || info.input || info.requested || info.producers.length !== 1 || info.producers[0] !== rule.id) continue;
+      if (!owned.includes(info.name)) owned.push(info.name);
+      ownerOf.set(info.name, rule.id);
+    }
+    if (owned.length) byRule.set(rule.id, owned);
+  }
+  return { byRule, ownerOf };
+}
+
+/** Owning producer rule ID when `factName` is a 1:1 compactable derived fact, else undefined. */
+export function compactOwnerOf(graph: Graph, factName: string): string | undefined {
+  const info = graph.facts.get(factName);
+  if (!info || info.input || info.requested || info.producers.length !== 1) return undefined;
+  return info.producers[0];
+}
+
+/** Distinct Go source files that declare at least one rule in `graph`. */
+export function ruleFiles(graph: Graph): Set<string> {
+  const files = new Set<string>();
+  for (const rule of graph.rules.values()) files.add(rule.file);
+  return files;
+}
+
+/**
+ * Canvas node keys belonging to a Go file's cluster: every rule in `file` plus
+ * every non-input derived fact produced exclusively by rules in `file`. Shared
+ * inputs (`info.input`) and multi-file facts stay outside clusters.
+ */
+export function fileClusterMembers(graph: Graph, file: string): Set<string> {
+  const members = new Set<string>();
+  for (const rule of graph.rules.values()) {
+    if (rule.file === file) members.add(ruleKey(rule.id));
+  }
+  if (!members.size) return members;
+  for (const info of graph.facts.values()) {
+    if (info.input || !info.producers.length) continue;
+    if (info.producers.every(id => graph.rules.get(id)?.file === file)) {
+      members.add(factKey(info.name));
+    }
+  }
+  return members;
+}
+
+/** Returns the collapsed file path if canvas node `key` belongs to a collapsed file cluster, else undefined. */
+export function clusterForNode(graph: Graph, key: string, collapsedFiles: ReadonlySet<string>): string | undefined {
+  if (!collapsedFiles.size) return undefined;
+  if (key.startsWith('rule:')) {
+    const file = graph.rules.get(key.slice('rule:'.length))?.file;
+    return file && collapsedFiles.has(file) ? file : undefined;
+  }
+  if (key.startsWith('fact:')) {
+    const info = graph.facts.get(key.slice('fact:'.length));
+    if (!info || info.input || !info.producers.length) return undefined;
+    const file = graph.rules.get(info.producers[0]!)?.file;
+    if (!file || !collapsedFiles.has(file)) return undefined;
+    return info.producers.every(id => graph.rules.get(id)?.file === file) ? file : undefined;
+  }
+  return undefined;
+}
 
 /** Minimum fan-out (fact readers) or fan-in (rule reads) for a node to be a foldable hub. */
 export const hubFoldThreshold = 6;

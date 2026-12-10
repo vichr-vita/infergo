@@ -548,6 +548,11 @@ function bindKeys(store: Store, find: Find, keys: HTMLDialogElement) {
       store.toggleIsolate();
       return;
     }
+    if ((key === 'c') && !document.querySelector('dialog[open], [aria-expanded="true"]')) {
+      event.preventDefault();
+      store.toggleCompactResults();
+      return;
+    }
     if (canvasKeys.has(event.key) && unfocused(event.target)) {
       // Nothing has focus, as on a fresh load: the canvas takes focus and the key.
       const canvas = required('#graph-root', HTMLElement);

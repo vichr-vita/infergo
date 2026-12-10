@@ -55,7 +55,8 @@ export function ruleSize(size: Size, text: number, lines: 1 | 2, k: number, tile
   const lead = Math.max(8, pad / k) + (tile ? 28 : 0);
   const trail = Math.max(12, pad / k);
   const width = 2 * border + lead + text * ruleTextScale(k) + trail + metrics.slack;
-  const height = (2 + 2 * pad) / k + lines * Math.max(16, ruleLine / k);
+  const extraHeight = Math.max(0, size.height - metrics.rule.height);
+  const height = (2 + 2 * pad) / k + lines * Math.max(16, ruleLine / k) + extraHeight;
   return { width: Math.max(size.width, width), height: Math.max(size.height, height) };
 }
 

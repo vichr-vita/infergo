@@ -50,27 +50,51 @@
 .graph-group.active { border-color: var(--primary-border); }
 .graph-group.dim { opacity: 0.28; }
 .graph-group.isolated-out { opacity: 0.04; }
-.graph-group.isolated-out .graph-group-label { pointer-events: none; }
-.graph-group-label {
-  appearance: none;
+.graph-group.isolated-out .graph-group-head { pointer-events: none; }
+.graph-group-head {
   position: absolute;
   left: 10px;
   top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+.graph-group-label {
+  appearance: none;
   margin: 0;
   padding: 1px 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted-foreground);
-  font: 500 10px/14px var(--font-mono);
+  font: 500 var(--text-3xs)/14px var(--font-mono);
   white-space: nowrap;
-  pointer-events: auto;
   cursor: pointer;
   transition: color 120ms, background-color 120ms;
 }
 .graph-group-label:hover { background: var(--accent); color: var(--foreground); }
 .graph-group-label[aria-pressed="true"] { background: var(--primary-surface); color: var(--primary); }
 .graph-group-label:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.graph-group-collapse {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: color 120ms, background-color 120ms, opacity 120ms;
+}
+.graph-group-collapse:hover { background: var(--accent); color: var(--foreground); opacity: 1; }
+.graph-group-collapse:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; opacity: 1; }
 
 /* Wires: thin, secondary to the nodes. Strokes keep their screen width at any zoom. */
 .graph-wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -114,6 +138,19 @@
 .graph-wires-top { z-index: 5; }
 .graph-wires-top .wire { opacity: 0.6; }
 .graph-wires .wire-pending { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 2; vector-effect: non-scaling-stroke; }
+.graph-wires .wire-count { pointer-events: none; transition: opacity 120ms; }
+.graph-wires .wire-count-bg { fill: var(--card); stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; transition: stroke 120ms; }
+.graph-wires .wire-count-text { fill: var(--muted-foreground); font: 600 var(--text-3xs)/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.graph-wires .wire:is(.near, .lit, .open) .wire-count-bg { stroke: var(--primary); }
+.graph-wires .wire:is(.near, .lit, .open) .wire-count-text { fill: var(--primary); }
+.graph-wires .wire.error .wire-count-bg { stroke: var(--error); }
+.graph-wires .wire.error .wire-count-text { fill: var(--error-foreground); }
+.graph-wires .wire.cycle .wire-count-bg { stroke: var(--warning); }
+.graph-wires .wire.cycle .wire-count-text { fill: var(--warning-foreground); }
+.graph-wires .wire.hover-dim .wire-count { opacity: 0.35; }
+.graph-wires .wire.dim .wire-count { opacity: 0.25; }
+.graph-wires .wire.dim-strong .wire-count { opacity: 0.12; }
+.graph-wires .wire.isolated-out .wire-count { opacity: 0.04; }
 
 /* Nodes. */
 .node {
@@ -141,13 +178,95 @@
 .node .badge { flex: none; }
 
 .node-rule {
-  height: 36px;
-  gap: 8px;
+  --base-h: 36px;
+  height: var(--base-h);
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
   padding: 0 12px 0 8px;
   border-radius: var(--radius);
   background: var(--card);
   box-shadow: var(--shadow-xs);
 }
+.node-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.node-rule.has-compact-results {
+  --base-h: 54px;
+  --strip-h: 18px;
+  gap: 3px;
+  padding: 5px 12px 5px 8px;
+}
+.node-compact-results {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 18px;
+}
+.node-compact-results[hidden] { display: none; }
+.node-compact-result {
+  appearance: none;
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  margin: 0;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: linear-gradient(var(--muted) 0 0), var(--card);
+  color: var(--muted-foreground);
+  font: 400 var(--text-3xs)/16px var(--font-mono);
+  cursor: pointer;
+  transition: border-color 120ms, background-color 120ms, color 120ms;
+}
+.node-compact-result:hover, .node-compact-result.lit { border-color: var(--primary-border); color: var(--foreground); }
+.node-compact-result.selected, .node-compact-result[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: linear-gradient(var(--primary-surface) 0 0), var(--card);
+  color: var(--primary);
+}
+.node-compact-result.has-error { border-color: var(--error); color: var(--error-foreground); }
+.node-compact-result.has-warning { border-color: var(--warning); color: var(--warning-foreground); }
+.node-compact-result:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.node-compact-result-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-compact-result-dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--warning); }
+.node-compact-result.has-error .node-compact-result-dot { background: var(--error); }
+
+.node-cluster {
+  height: 44px;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-xs);
+}
+.node-cluster .node-name { font-family: var(--font-mono); font-weight: 500; }
+.node-cluster.active { border-color: var(--primary-border); }
+.cluster-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font: 500 var(--text-2xs)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cluster-expand { flex: none; }
 /* Rule names are set in the interface font, fact names and types in mono: one more difference between the two. */
 .node-rule .node-name { font-family: var(--font-sans); font-weight: 600; }
 .node-tile {
@@ -289,12 +408,16 @@
 .graph-viewport.overview .graph-nodes .node-rule {
   --scale: max(1, calc(11 / (12 * var(--zoom, 1))));
   --line: max(16px, calc(13px / var(--zoom, 1)));
-  --tall: max(36px, calc((2px + 2 * var(--pad, 6px)) / var(--zoom, 1) + var(--lines, 1) * var(--line)));
+  --tall: max(var(--base-h, 36px), calc((2px + 2 * var(--pad, 6px)) / var(--zoom, 1) + var(--lines, 1) * var(--line) + var(--strip-h, 0px)));
   --text: var(--t1);
   width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--tile-room, 28px) + var(--text) * var(--scale) + var(--pad-right) + var(--slack)));
   height: var(--tall);
   /* A card that grows reaches up by --lift of its growth, so the results docked under it can stay where they are. */
-  translate: 0 calc(-1 * var(--lift, 0) * (var(--tall) - 36px));
+  translate: 0 calc(-1 * var(--lift, 0) * (var(--tall) - var(--base-h, 36px)));
+  border-radius: max(var(--radius), calc(6px / var(--zoom, 1)));
+}
+.graph-viewport.overview .graph-nodes .node-cluster {
+  padding: 0 8px 0 10px;
   border-radius: max(var(--radius), calc(6px / var(--zoom, 1)));
 }
 .graph-viewport.overview .graph-nodes .node-rule .node-name { font-size: calc(12px * var(--scale)); line-height: var(--line); }
@@ -354,7 +477,7 @@
 /* A fact's badge would change its pill's width, and a rule's count would be unreadably small below zoom 0.8
    (`.no-controls`, partsAt in overview.ts): such a node with findings keeps an 8 px dot on its top-right corner, in the
    badge's colour, and errors keep the red border. */
-.graph-viewport.overview .graph-nodes .node-badge, .graph-viewport.no-controls .graph-nodes .node-count { display: none; }
+.graph-viewport.overview .graph-nodes .node-fact .node-badge, .graph-viewport.no-controls .graph-nodes .node-count { display: none; }
 .graph-viewport.overview .graph-nodes .node-fact:is(.has-error, .has-warning)::after,
 .graph-viewport.overview.no-controls .graph-nodes .node-rule:is(.has-error, .has-warning)::after {
   content: "";
@@ -375,7 +498,7 @@
 .graph-viewport.no-icons .graph-nodes .node-icon { display: none; }
 .graph-viewport.no-controls .graph-nodes .node-edit { display: none; }
 .graph-viewport.no-tiles { --tile-room: 0px; }
-.graph-viewport.no-tiles .graph-nodes .node-tile { display: none; }
+.graph-viewport.no-tiles .graph-nodes .node-rule .node-tile { display: none; }
 
 .graph-viewport:is(.overview, .far) .graph-group {
   border-width: calc(1px / var(--zoom, 1));
@@ -385,7 +508,7 @@
   font-size: min(16px, calc(10px / var(--zoom, 1)));
   line-height: 1.3;
 }
-.graph-viewport.far .graph-group-label { visibility: hidden; pointer-events: none; }
+.graph-viewport.far .graph-group-head { visibility: hidden; pointer-events: none; }
 .graph-viewport.overview .graph-nodes .node-hub {
   min-width: calc(18px / max(var(--zoom, 1), 0.55));
   height: calc(16px / max(var(--zoom, 1), 0.55));
@@ -398,9 +521,9 @@
    1 px on screen, --muted-foreground for a rule, --edge for a fact, --primary for a requested output, so it still
    reads as a card or a pill and rules stand out. Nothing moves; text, icons, badges, and Edit hide, and the tooltip
    names the node. */
-.graph-viewport.far .graph-nodes :is(.node-name, .node-icon, .node-tile, .node-badge, .node-count, .node-edit, .node-hub) { visibility: hidden; }
+.graph-viewport.far .graph-nodes :is(.node-name, .node-icon, .node-tile, .node-badge, .node-count, .node-edit, .node-hub, .node-compact-results, .cluster-count, .cluster-expand) { visibility: hidden; }
 .graph-viewport.far .graph-nodes .node { border-width: calc(1px / var(--zoom, 1)); box-shadow: none; }
-.graph-viewport.far .graph-nodes .node-rule { border-color: var(--muted-foreground); }
+.graph-viewport.far .graph-nodes .node-rule, .graph-viewport.far .graph-nodes .node-cluster { border-color: var(--muted-foreground); }
 .graph-viewport.far .graph-nodes .node-fact { border-color: var(--edge); }
 .graph-viewport.far .graph-nodes .node-fact.kind-output { border-color: var(--primary); }
 .graph-viewport.far .graph-nodes .node:is(.selected, .lit, .source, .aimed, .valid) { border-color: var(--primary); }
@@ -521,12 +644,12 @@
 }
 .graph-toolbar { left: 12px; top: 50%; flex-direction: column; translate: 0 -50%; }
 .graph-zoom { left: 12px; bottom: 12px; }
-/* A short free part: the toolbar (155 px tall) moves to the top when centring it would meet the zoom group (38 px),
+/* A short free part: the toolbar (185 px tall) moves to the top when centring it would meet the zoom group (38 px),
    the zoom group hides when the two no longer fit one above the other, and the toolbar hides when it alone does not
    fit. Nothing shows half covered. */
-@container graph-chrome (height < 272px) { .graph-toolbar { top: 12px; translate: none; } }
-@container graph-chrome (height < 225px) { .graph-zoom { visibility: hidden; } }
-@container graph-chrome (height < 180px) { .graph-toolbar { visibility: hidden; } }
+@container graph-chrome (height < 302px) { .graph-toolbar { top: 12px; translate: none; } }
+@container graph-chrome (height < 255px) { .graph-zoom { visibility: hidden; } }
+@container graph-chrome (height < 210px) { .graph-toolbar { visibility: hidden; } }
 .graph-divider { width: 24px; height: 1px; margin: 3px 0; background: var(--border); }
 
 .palette-tile {

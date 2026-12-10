@@ -25,13 +25,16 @@
 // Motion. `#positions` are the anchors, and a node is drawn at its anchor plus
 // the offset Motion gives it (#shown): motion.ts has the springs, the frame
 // loop, the glide, and the one-shot effects.
-import { deleteNote, edgeKey, factKey, factKind, fileScope, hubDegree, isFoldableHub, lineageOf, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
+import {
+  clusterForNode, clusterKey, compactableFacts, compactOwnerOf, deleteNote, edgeKey, factKey, factKind, fileClusterMembers, fileScope, hubDegree, isFoldableHub, lineageOf, nodeKeys, ruleFiles, ruleKey, verdictMessage,
+  type CompactMap, type Edge, type FactInfo, type Graph, type Removal, type Verdict,
+} from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
 import { icon, type IconName } from '../icons';
 import type { Diagnostic, Fact, Layout, Op, OpenRequest, Point } from '../protocol';
 import type { Region, Shell } from '../region';
-import { hasSelection, matchesFact, matchesNode, matchesRule, validTargets, type Selection, type State, type Store } from '../store';
+import { hasSelection, matchesFact, matchesNode, matchesQuery, matchesRule, validTargets, type Selection, type State, type Store } from '../store';
 import { applyAndSettle, copyText } from '../widgets/actions';
 import { provideMenu, type Menu, type MenuRequest } from '../widgets/menu';
 import { matchCount, orderMatches, stepMatch } from './find';
@@ -40,7 +43,7 @@ import { canvasItems, edgeItems, factGlyph, factItems, ruleItems, type CanvasCom
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, bentPath, boundsOf, busTrunks, busWireRoute, dockedResults, fileFrames, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
+  arrowPath, bentPath, boundsOf, busTrunks, busWireRoute, dockedResults, fileFrames, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, routeMidpoint, spacing, trunks, tuning, wireRoute,
   type Measure, type NodeContent, type Rect, type Route, type Size,
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
@@ -98,7 +101,7 @@ function canvasMeasure(): Measure {
   const style = getComputedStyle(document.documentElement);
   const mono = style.getPropertyValue('--font-mono').trim() || 'monospace';
   const sans = style.getPropertyValue('--font-sans').trim() || 'sans-serif';
-  const fonts = { rule: `600 12px ${sans}`, fact: `400 12px ${mono}`, badge: `500 11px ${sans}` };
+  const fonts = { rule: `600 12px ${sans}`, fact: `400 12px ${mono}`, badge: `500 11px ${sans}`, chip: `400 10px ${mono}` };
   const cache = new Map<string, number>();
   return (text, font) => {
     const key = `${font}\u0000${text}`;
@@ -255,7 +258,13 @@ class Canvas implements CanvasCommands {
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
   /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
-  #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; held?: { produce: boolean } }>();
+  #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; count?: number; held?: { produce: boolean } }>();
+  /** Top-left corner of each currently collapsed file cluster card (`cluster:<file>`), derived from its member anchors. */
+  #clusterPositions = new Map<string, Point>();
+  /** Aggregated external wires touching collapsed file clusters, keyed by `cluster-wire:<from>><to>`. */
+  #clusterWires = new Map<string, { id: string; from: string; to: string; edges: Edge[] }>();
+  /** Fact name currently hovered on an inline compact result chip, so leaving clears only our highlight. */
+  #compactHover?: string;
   #minimap = new Minimap(centre => this.#centreOn(centre));
   #sky = new Starfield(() => this.#motion.running || !!this.#press || !!this.#pull || !!this.#tile);
 
@@ -363,9 +372,9 @@ class Canvas implements CanvasCommands {
     this.#view.setGrownBounds(k => this.#grownBounds(k));
     this.#listen();
     this.#hydratePrefs();
-    store.watch(s => s.foldedHubs, () => this.#persistPrefs(), { immediate: false });
-    store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight, s.isolated, s.fileFilter, s.foldedHubs], () => this.#render());
-    store.watch(s => [s.query, s.graph], () => this.#syncFind(), { immediate: false });
+    store.watch(s => [s.foldedHubs, s.compactResults, s.collapsedFiles], () => this.#persistPrefs(), { immediate: false });
+    store.watch(s => [s.graph, s.check, s.selection, s.held, s.query, s.highlight, s.isolated, s.fileFilter, s.foldedHubs, s.compactResults, s.collapsedFiles], () => this.#render());
+    store.watch(s => [s.query, s.graph, s.collapsedFiles, s.compactResults], () => this.#syncFind(), { immediate: false });
     store.watch(s => s.selection, () => this.#revealSelected(), { immediate: false });
     store.watch(s => s.isolated, isolated => {
       if (isolated) requestAnimationFrame(() => this.#fitLineage());
@@ -390,9 +399,20 @@ class Canvas implements CanvasCommands {
     });
     document.addEventListener('infergo:find-step', event => this.#syncFind((event as CustomEvent<{ delta: 1 | -1 }>).detail.delta));
     document.addEventListener('infergo:find-close', event => {
-      if (!this.#findCurrent || !this.#nodes.get(this.#findCurrent)) return;
+      if (!this.#findCurrent) return;
+      const collapsed = clusterForNode(store.state.graph, this.#findCurrent, this.#activeCollapsed(store.state));
+      if (collapsed) store.expandFile(collapsed);
+      let target = this.#findCurrent;
+      if (!this.#nodes.get(target) && store.state.compactResults && target.startsWith('fact:')) {
+        const owner = compactOwnerOf(store.state.graph, keyName(target));
+        if (owner) {
+          store.select({ fact: keyName(target) });
+          target = ruleKey(owner);
+        }
+      }
+      if (!this.#nodes.get(target)) return;
       event.preventDefault();
-      this.#moveTo(this.#findCurrent);
+      this.#moveTo(target);
     });
     new ResizeObserver(() => {
       this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size); this.#sky.view(this.#view.transform, this.#view.size);
@@ -418,9 +438,18 @@ class Canvas implements CanvasCommands {
     const cut: string[] = [];
     for (const [key, item] of this.#nodes.entries()) {
       const name = item.element.querySelector<HTMLElement>('.node-name');
-      const max = key.startsWith('rule:') ? metrics.rule.maxWidth : metrics.fact.maxWidth;
+      const max = key.startsWith('cluster:') ? metrics.cluster.maxWidth
+        : key.startsWith('rule:') ? metrics.rule.maxWidth : metrics.fact.maxWidth;
       // A name shortened on purpose below the detail floor (`.shortened`) is not cut off.
-      if (name && !item.element.classList.contains('shortened') && name.scrollWidth > name.clientWidth && (this.#sizes.get(key)?.width ?? 0) < max) cut.push(key);
+      if (name && !item.element.classList.contains('shortened') && name.scrollWidth > name.clientWidth && (this.#sizes.get(key)?.width ?? 0) < max) {
+        cut.push(key);
+        continue;
+      }
+      if (key.startsWith('rule:') && (this.#sizes.get(key)?.width ?? 0) < max) {
+        for (const chip of item.element.querySelectorAll<HTMLElement>('.node-compact-result-name')) {
+          if (chip.scrollWidth > chip.clientWidth) { cut.push(key); break; }
+        }
+      }
     }
     return cut;
   }
@@ -438,7 +467,11 @@ class Canvas implements CanvasCommands {
       return button;
     };
     const organize = h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'data-action': 'organize', 'aria-label': 'Organize', 'data-tip': 'Organize' }, icon('workflow'));
-    this.#toolbar.append(tile('rule', 'Rule', 'New rule', 'N'), tile('input', 'Input', 'New input', 'I'), h('span', { class: 'graph-divider', role: 'separator' }), organize);
+    const compact = h('button', {
+      type: 'button', class: 'btn btn-ghost btn-icon', 'data-action': 'compact',
+      'aria-label': 'Compact results', 'aria-pressed': 'false', 'data-tip': 'Compact results', 'data-tip-kbd': 'C', 'aria-keyshortcuts': 'C',
+    }, icon('fold-vertical'));
+    this.#toolbar.append(tile('rule', 'Rule', 'New rule', 'N'), tile('input', 'Input', 'New input', 'I'), h('span', { class: 'graph-divider', role: 'separator' }), organize, compact);
     const zoomButton = (action: string, name: 'minus' | 'plus' | 'maximize', label: string, kbd: string) =>
       h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'data-action': action, 'aria-label': label, 'data-tip': label, 'data-tip-kbd': kbd }, icon(name));
     this.#zoom.append(zoomButton('zoom-out', 'minus', 'Zoom out', '-'), zoomButton('zoom-in', 'plus', 'Zoom in', '+'), zoomButton('fit', 'maximize', 'Fit', '0'));
@@ -531,26 +564,103 @@ class Canvas implements CanvasCommands {
     return showsAny(transform, this.#view.size, this.#rects().values()) ? transform : undefined;
   }
 
-  /** Restores view-only preferences (such as folded hubs) for this ruleset from localStorage. */
+  /** Restores view-only preferences (folded hubs, compact results, collapsed files) for this ruleset from localStorage. */
   #hydratePrefs() {
     try {
       const raw = localStorage.getItem(prefsStorageKey(this.#store.state));
       if (!raw) return;
-      const saved = JSON.parse(raw) as { foldedHubs?: unknown };
+      const saved = JSON.parse(raw) as { foldedHubs?: unknown; compactResults?: unknown; collapsedFiles?: unknown };
       if (Array.isArray(saved?.foldedHubs)) {
         this.#store.setFoldedHubs(saved.foldedHubs.filter((item): item is string => typeof item === 'string'));
+      }
+      if (typeof saved?.compactResults === 'boolean') {
+        this.#store.setCompactResults(saved.compactResults);
+      }
+      if (Array.isArray(saved?.collapsedFiles)) {
+        this.#store.setCollapsedFiles(saved.collapsedFiles.filter((item): item is string => typeof item === 'string'));
       }
     } catch { /* Storage unavailable or malformed: defaults apply. */ }
   }
 
-  /** Persists view-only preferences (such as folded hubs) for this ruleset to localStorage. */
+  /** Persists view-only preferences (folded hubs, compact results, collapsed files) for this ruleset to localStorage. */
   #persistPrefs() {
     try {
-      const foldedHubs = [...this.#store.state.foldedHubs].sort();
+      const { foldedHubs: hubs, compactResults, collapsedFiles: collapsed } = this.#store.state;
+      const foldedHubs = [...hubs].sort();
+      const collapsedFiles = [...collapsed].sort();
+      const payload: { foldedHubs?: string[]; compactResults?: boolean; collapsedFiles?: string[] } = {};
+      if (foldedHubs.length) payload.foldedHubs = foldedHubs;
+      if (compactResults) payload.compactResults = true;
+      if (collapsedFiles.length) payload.collapsedFiles = collapsedFiles;
       const key = prefsStorageKey(this.#store.state);
-      if (foldedHubs.length) localStorage.setItem(key, JSON.stringify({ foldedHubs }));
+      if (Object.keys(payload).length) localStorage.setItem(key, JSON.stringify(payload));
       else localStorage.removeItem(key);
     } catch { /* Storage unavailable or full: preferences last for the session. */ }
+  }
+
+  /** Collapsed files currently active (empty when the ruleset has fewer than 2 rule-bearing files). */
+  #activeCollapsed(state: State): ReadonlySet<string> {
+    return state.collapsedFiles.size && ruleFiles(state.graph).size >= 2 ? state.collapsedFiles : emptySet;
+  }
+
+  /** Compactable 1:1 result map when Compact Results mode is ON, else undefined. */
+  #compactMap(state: State): CompactMap | undefined {
+    return state.compactResults ? compactableFacts(state.graph) : undefined;
+  }
+
+  /** Every canvas node key currently hidden (compact-folded facts and members of collapsed file clusters). */
+  #hiddenNodes(state: State): Set<string> {
+    const hidden = new Set<string>();
+    const compact = this.#compactMap(state);
+    if (compact) for (const name of compact.ownerOf.keys()) hidden.add(factKey(name));
+    for (const file of this.#activeCollapsed(state)) {
+      for (const member of fileClusterMembers(state.graph, file)) hidden.add(member);
+    }
+    return hidden;
+  }
+
+  /** Diagnostic counts summed across every member rule and fact of `file`'s cluster. */
+  #clusterFindings(graph: Graph, file: string): { errors: number; warnings: number } {
+    let errors = 0, warnings = 0;
+    for (const member of fileClusterMembers(graph, file)) {
+      const counts = this.#findings.counts.get(member);
+      if (counts) { errors += counts.errors; warnings += counts.warnings; }
+    }
+    return { errors, warnings };
+  }
+
+  /** Number of rules declared in `file`. */
+  #clusterRuleCount(graph: Graph, file: string): number {
+    let count = 0;
+    for (const rule of graph.rules.values()) if (rule.file === file) count++;
+    return count;
+  }
+
+  /** Recomputes each collapsed file cluster card's centre-based top-left from its members' v1 positions. */
+  #recomputeClusterPositions(state: State, skipKey?: string) {
+    const collapsed = this.#activeCollapsed(state);
+    const activeKeys = new Set<string>();
+    const all = this.#allRects();
+    for (const file of collapsed) {
+      const key = clusterKey(file);
+      activeKeys.add(key);
+      if (key === skipKey && this.#clusterPositions.has(key)) continue;
+      const memberRects: Rect[] = [];
+      for (const member of fileClusterMembers(state.graph, file)) {
+        const rect = all.get(member);
+        if (rect) memberRects.push(rect);
+      }
+      const memberBounds = boundsOf(memberRects);
+      const size = this.#sizes.get(key);
+      if (!memberBounds || !size) continue;
+      this.#clusterPositions.set(key, {
+        x: Math.round(memberBounds.x + memberBounds.width / 2 - size.width / 2),
+        y: Math.round(memberBounds.y + memberBounds.height / 2 - size.height / 2),
+      });
+    }
+    for (const key of [...this.#clusterPositions.keys()]) {
+      if (!activeKeys.has(key)) this.#clusterPositions.delete(key);
+    }
   }
 
   /** Pans, keeping the zoom, so `centre` (canvas units) is at the middle of the canvas. The minimap's press. */
@@ -560,12 +670,24 @@ class Canvas implements CanvasCommands {
     this.#view.set({ x: width / 2 - centre.x * k, y: height / 2 - centre.y * k, k });
   }
 
-  /** Redraws the minimap's nodes (with state tints and focus dimming), then its outline of the view. */
+  /** Redraws the minimap's visible nodes (including collapsed clusters, omitting hidden members), then its outline of the view. */
   #drawMinimap(state: State) {
     const rules: Rect[] = [], facts: Rect[] = [], outputs: Rect[] = [], errors: Rect[] = [], dimRules: Rect[] = [], dimFacts: Rect[] = [];
     const lineage = hasSelection(state.selection) ? lineageOf(state.graph, state.selection) : undefined;
     const scope = state.fileFilter.size ? fileScope(state.model, state.graph, state.fileFilter) : undefined;
     for (const [key, rect] of this.#rects()) {
+      if (key.startsWith('cluster:')) {
+        const file = keyName(key);
+        const members = fileClusterMembers(state.graph, file);
+        const inLineage = !lineage || [...members].some(m => lineage.lineageNodes.has(m));
+        const matches = !state.query || matchesQuery(state, file) || [...members].some(m => matchesNode(state, m));
+        const inScope = !scope || state.fileFilter.has(file) || [...members].some(m => scope.primaryNodes.has(m) || scope.boundaryNodes.has(m));
+        const dimmed = (!!lineage && !inLineage) || !matches || (!lineage && !inScope);
+        if (dimmed) { dimRules.push(rect); continue; }
+        if (this.#clusterFindings(state.graph, file).errors > 0) errors.push(rect);
+        else rules.push(rect);
+        continue;
+      }
       const isRule = key.startsWith('rule:');
       const dimmed = (!!lineage && !lineage.lineageNodes.has(key))
         || (!!state.query && !matchesNode(state, key))
@@ -579,7 +701,11 @@ class Canvas implements CanvasCommands {
       else (isRule ? rules : facts).push(rect);
     }
     const { rule, fact } = state.selection;
-    const selected = rule ? this.#rect(ruleKey(rule)) : fact ? this.#rect(factKey(fact)) : undefined;
+    let selected = rule ? this.#rect(ruleKey(rule)) : fact ? this.#rect(factKey(fact)) : undefined;
+    if (!selected && fact && state.compactResults) {
+      const owner = compactOwnerOf(state.graph, fact);
+      if (owner) selected = this.#rect(ruleKey(owner));
+    }
     this.#minimap.nodes({ rules, facts, outputs, errors, dimRules, dimFacts, selected }, this.#bounds());
     this.#minimap.view(this.#view.transform, this.#view.size);
   }
@@ -608,6 +734,10 @@ class Canvas implements CanvasCommands {
 
   #fitFile(file: string) {
     const state = this.#store.state;
+    if (this.#activeCollapsed(state).has(file)) {
+      this.#fitKeys([clusterKey(file)]);
+      return;
+    }
     const { primaryNodes } = fileScope(state.model, state.graph, new Set([file]));
     if (primaryNodes.size) this.#fitKeys(primaryNodes);
   }
@@ -618,14 +748,33 @@ class Canvas implements CanvasCommands {
   }
 
   #rect(key: string): Rect | undefined {
-    const at = this.#positions.get(key);
+    const at = key.startsWith('cluster:') ? this.#clusterPositions.get(key) : this.#positions.get(key);
     const size = this.#sizes.get(key);
     return at && size ? rectAt(at, size) : undefined;
   }
 
+  /** Rects for every v1 node in `#positions` (regardless of view-only folding or cluster collapse). */
+  #allRects(): Map<string, Rect> {
+    const rects = new Map<string, Rect>();
+    for (const [key, at] of this.#positions) {
+      const size = this.#sizes.get(key);
+      if (size) rects.set(key, rectAt(at, size));
+    }
+    return rects;
+  }
+
+  /** Rects for every currently visible canvas node (excluding compact-folded facts and collapsed cluster members, including cluster cards). */
   #rects(): Map<string, Rect> {
+    const state = this.#store.state;
+    const hidden = this.#hiddenNodes(state);
     const rects = new Map<string, Rect>();
     for (const key of this.#positions.keys()) {
+      if (hidden.has(key)) continue;
+      const rect = this.#rect(key);
+      if (rect) rects.set(key, rect);
+    }
+    for (const file of this.#activeCollapsed(state)) {
+      const key = clusterKey(file);
       const rect = this.#rect(key);
       if (rect) rects.set(key, rect);
     }
@@ -643,7 +792,8 @@ class Canvas implements CanvasCommands {
    * its text is never drawn between two pixels.
    */
   #shown(key: string): Point | undefined {
-    const at = this.#positions.get(key), drift = this.#drift(key);
+    const at = key.startsWith('cluster:') ? this.#clusterPositions.get(key) : this.#positions.get(key);
+    const drift = this.#drift(key);
     return !at || drift === onAnchor ? at : { x: at.x + drift.x, y: at.y + drift.y };
   }
 
@@ -700,7 +850,7 @@ class Canvas implements CanvasCommands {
    */
   #organized(graph: Graph): Map<string, Point> {
     try {
-      return organize(graph, this.#sizes);
+      return organize(graph, this.#sizes, tuning, { compact: this.#store.state.compactResults });
     } catch (error) {
       console.error('Organize failed', error);
       return placeAll(graph, nodeKeys(graph), new Map(), this.#sizes);
@@ -756,11 +906,20 @@ class Canvas implements CanvasCommands {
     const press = this.#press?.moved ? this.#press : undefined;
     if (!press) return undefined;
     const picked = new Map<string, Rect>();
-    const sized = (key: string, at: Point) => { const size = this.#sizes.get(key); if (size) picked.set(key, rectAt(at, size)); };
+    const keys: string[] = [];
+    const sized = (key: string, at: Point) => {
+      const size = this.#sizes.get(key);
+      if (size) { picked.set(key, rectAt(at, size)); keys.push(key); }
+    };
     sized(press.key, press.origin);
-    for (const result of press.carried) sized(result.key, result.origin);
-    const at = this.#positions.get(press.key) ?? press.origin;
-    return { keys: [press.key, ...press.carried.map(result => result.key)], picked, offset: { x: at.x - press.origin.x, y: at.y - press.origin.y } };
+    if (!press.key.startsWith('cluster:')) {
+      const hidden = this.#hiddenNodes(this.#store.state);
+      for (const result of press.carried) {
+        if (!hidden.has(result.key)) sized(result.key, result.origin);
+      }
+    }
+    const at = (press.key.startsWith('cluster:') ? this.#clusterPositions.get(press.key) : this.#positions.get(press.key)) ?? press.origin;
+    return { keys, picked, offset: { x: at.x - press.origin.x, y: at.y - press.origin.y } };
   }
 
   /**
@@ -774,6 +933,7 @@ class Canvas implements CanvasCommands {
     const from = new Map<string, Point>();
     for (const key of this.#positions.keys()) from.set(key, this.#shown(key)!);
     for (const [key, at] of target) if (this.#positions.has(key)) this.#positions.set(key, at);
+    this.#recomputeClusterPositions(this.#store.state);
     this.#view.setBounds(this.#bounds());
     this.#motion.glide(from, frame);
   }
@@ -790,7 +950,7 @@ class Canvas implements CanvasCommands {
     const viewBefore = this.#view.transform;
     let after: Map<string, Point>;
     try {
-      after = organize(state.graph, this.#sizes);
+      after = organize(state.graph, this.#sizes, tuning, { compact: state.compactResults });
     } catch (error) {
       // Nothing moved, and the toast says so: a fallback layout under an "Organized" toast would hide the failure.
       console.error('Organize failed', error);
@@ -827,8 +987,14 @@ class Canvas implements CanvasCommands {
       return counts ? counts.errors + counts.warnings : 0;
     };
     const texts = new Map<string, { one: number; two?: number }>();
+    const compact = this.#compactMap(state);
     for (const id of state.graph.rules.keys()) {
-      const content: NodeContent = { kind: 'rule', name: id, problems: problems(ruleKey(id)) };
+      const folded = compact?.byRule.get(id);
+      const compactResults = folded?.map(name => ({ name, problem: problems(factKey(name)) > 0 }));
+      const content: NodeContent = {
+        kind: 'rule', name: id, problems: problems(ruleKey(id)),
+        ...(compactResults?.length ? { compactResults } : {}),
+      };
       sizes.set(ruleKey(id), nodeSize(content, this.#measure));
       const lines = nameLines(id);
       texts.set(ruleKey(id), { one: this.#measure(id, 'rule'), ...(lines[1] ? { two: Math.max(...lines.map(line => this.#measure(line, 'rule'))) } : {}) });
@@ -837,6 +1003,15 @@ class Canvas implements CanvasCommands {
       const content: NodeContent = { kind: 'fact', name: info.name, problems: problems(factKey(info.name)) };
       sizes.set(factKey(info.name), nodeSize(content, this.#measure));
       texts.set(factKey(info.name), { one: this.#measure(info.name, 'fact') });
+    }
+    for (const file of this.#activeCollapsed(state)) {
+      const key = clusterKey(file);
+      const counts = this.#clusterFindings(state.graph, file);
+      const content: NodeContent = {
+        kind: 'cluster', file, ruleCount: this.#clusterRuleCount(state.graph, file), problems: counts.errors + counts.warnings,
+      };
+      sizes.set(key, nodeSize(content, this.#measure));
+      texts.set(key, { one: this.#measure(file, 'fact') });
     }
     this.#sizes = sizes;
     this.#texts = texts;
@@ -852,8 +1027,9 @@ class Canvas implements CanvasCommands {
     }
     this.#measureAll(state);
     if (state.graph !== this.#graph) this.#settle(state.graph);
+    this.#recomputeClusterPositions(state, this.#press?.moved && this.#press.key.startsWith('cluster:') ? this.#press.key : undefined);
     // Sizes follow the findings, and bodies follow sizes. A glide keeps its own bodies until it ends.
-    else if (!this.#motion.gliding) this.#motion.syncWorld();
+    if (state.graph === this.#graph && !this.#motion.gliding) this.#motion.syncWorld();
     const focusedInside = this.#nodeLayer.contains(document.activeElement);
     this.#settleCurrent(state);
     this.#drawGroups(state);
@@ -893,13 +1069,15 @@ class Canvas implements CanvasCommands {
   // named was deleted: the selected node, else its nearest neighbour along a
   // wire that is left, else the nearest node.
   #settleCurrent(state: State) {
-    if (this.#current && this.#positions.has(this.#current)) return;
+    const rects = this.#rects();
+    if (this.#current && rects.has(this.#current)) return;
     const { rule, fact } = state.selection;
     const selected = rule ? ruleKey(rule) : fact ? factKey(fact) : undefined;
     const leaving = this.#leaving?.key === this.#current ? this.#leaving : undefined;
-    this.#current = selected && this.#positions.has(selected) ? selected
-      : leaving ? nearestRemaining(leaving.rect, leaving.wired, this.#rects()) ?? nodeKeys(state.graph)[0]
-      : nodeKeys(state.graph)[0];
+    const first = [...rects.keys()][0];
+    this.#current = selected && rects.has(selected) ? selected
+      : leaving ? nearestRemaining(leaving.rect, leaving.wired, rects) ?? first
+      : first;
   }
 
   /** The node whose wires are lit: hovered, else focused, else the fact lit elsewhere. */
@@ -1099,6 +1277,7 @@ class Canvas implements CanvasCommands {
     }
     for (const [key, item] of this.#nodes.entries()) {
       const element = item.element;
+      if (key.startsWith('cluster:')) continue;
       if (key.startsWith('rule:')) {
         const look = overview?.rules.get(key);
         if (element.classList.contains('two-lines') !== (look?.lines === 2)) { element.classList.toggle('two-lines', look?.lines === 2); changed = true; }
@@ -1144,7 +1323,7 @@ class Canvas implements CanvasCommands {
    */
   #drawnRect(key: string, rect: Rect | undefined = this.#rect(key)): Rect | undefined {
     const overview = this.#overview;
-    if (!rect || !overview) return rect;
+    if (!rect || !overview || key.startsWith('cluster:')) return rect;
     const { k } = overview;
     const text = this.#texts.get(key);
     if (key.startsWith('rule:')) {
@@ -1188,7 +1367,10 @@ class Canvas implements CanvasCommands {
    */
   #drawGroups(state: State) {
     const { graph, held, selection, isolated, fileFilter } = state;
-    const frames = fileFrames(graph, this.#positions, this.#sizes);
+    const collapsed = this.#activeCollapsed(state);
+    const compact = this.#compactMap(state);
+    const compactFacts = compact ? new Set([...compact.ownerOf.keys()].map(factKey)) : undefined;
+    const frames = fileFrames(graph, this.#positions, this.#sizes, { collapsedFiles: collapsed, compactFacts });
     const lineage = !held && hasSelection(selection) ? lineageOf(graph, selection) : undefined;
     const lineageFiles = new Set<string>();
     if (lineage) {
@@ -1199,7 +1381,12 @@ class Canvas implements CanvasCommands {
     this.#groups.begin();
     for (const { file, rect } of frames) {
       const element = this.#groups.part(file, 'group', group => {
-        group.replaceChildren(h('button', { type: 'button', class: 'graph-group-label', 'data-no-pan': true }));
+        group.replaceChildren(
+          h('div', { class: 'graph-group-head' },
+            h('button', { type: 'button', class: 'graph-group-label', 'data-no-pan': true }),
+            h('button', { type: 'button', class: 'graph-group-collapse', 'data-no-pan': true }, icon('minimize-2', 11)),
+          ),
+        );
       });
       const active = fileFilter.has(file);
       const isolatedOut = !held && !!lineage && isolated && !lineageFiles.has(file);
@@ -1217,13 +1404,23 @@ class Canvas implements CanvasCommands {
         'aria-label': `Scope to ${file}`,
         'data-tip': `Scope to ${file} (Shift-click to combine)`,
       });
+      const collapse = element.querySelector<HTMLButtonElement>('.graph-group-collapse')!;
+      setAttributes(collapse, {
+        'data-collapse-file': file,
+        'aria-label': `Collapse ${file}`,
+        'data-tip': 'Collapse file',
+      });
     }
     this.#groups.end();
   }
 
   #drawNodes(state: State) {
     const { graph, held, selection, isolated } = state;
+    this.#toolbar.querySelector('[data-action="compact"]')?.setAttribute('aria-pressed', String(state.compactResults));
     const findings = this.#findings;
+    const collapsed = this.#activeCollapsed(state);
+    const compact = this.#compactMap(state);
+    const hidden = this.#hiddenNodes(state);
     const heldSource = held ? factKey(held.fact.name) : undefined;
     const lineage = !held && hasSelection(selection) ? lineageOf(graph, selection) : undefined;
     const scope = !held && state.fileFilter.size ? fileScope(state.model, graph, state.fileFilter) : undefined;
@@ -1246,13 +1443,20 @@ class Canvas implements CanvasCommands {
     this.#nodes.begin();
     for (const rule of graph.rules.values()) {
       const key = ruleKey(rule.id);
+      if (hidden.has(key)) continue;
       const element = this.#nodes.part(key, 'rule', node => this.#buildRule(node));
       const counts = findings.counts.get(key);
       const verdict = held?.verdicts.get(rule.id);
       const aimed = held?.over === rule.id ? held.verdict : undefined;
       const selected = selection.rule === rule.id;
-      const matches = matchesRule(state, rule);
+      const foldedResults = compact?.byRule.get(rule.id);
+      const matches = matchesRule(state, rule)
+        || (!!foldedResults?.length && foldedResults.some(name => {
+          const info = graph.facts.get(name);
+          return !!info && matchesFact(state, info);
+        }));
       element.className = ['node', 'node-rule',
+        foldedResults?.length && 'has-compact-results',
         selected && 'selected',
         held && verdict?.ok && !aimed && 'valid',
         aimed && (aimed.ok ? 'aimed' : 'refused'),
@@ -1276,6 +1480,7 @@ class Canvas implements CanvasCommands {
         'aria-keyshortcuts': 'Enter W A F F2 Delete', 'aria-current': selected ? 'true' : undefined,
       });
       this.#drawName(element.querySelector<HTMLElement>('.node-name')!, rule.id);
+      this.#drawCompactResults(element, state, foldedResults);
       this.#drawCount(element, counts);
       this.#drawHubBadge(element, state, key);
       const edit = element.querySelector('[data-action="edit"]')!;
@@ -1284,6 +1489,7 @@ class Canvas implements CanvasCommands {
     }
     for (const info of graph.facts.values()) {
       const key = factKey(info.name);
+      if (hidden.has(key)) continue;
       const kind = factKind(info);
       const missing = !info.input && !info.producers.length;
       const element = this.#nodes.part(key, `fact:${kind}:${missing}`, node => this.#buildFact(node, kind, factGlyph(info)));
@@ -1318,24 +1524,115 @@ class Canvas implements CanvasCommands {
       this.#drawHubBadge(element, state, key);
       this.#place(element, key);
     }
+    for (const file of collapsed) {
+      const key = clusterKey(file);
+      const element = this.#nodes.part(key, 'cluster', node => this.#buildCluster(node));
+      const members = fileClusterMembers(graph, file);
+      const ruleCount = this.#clusterRuleCount(graph, file);
+      const counts = this.#clusterFindings(graph, file);
+      const inLineage = !lineage || [...members].some(member => lineage.lineageNodes.has(member));
+      const inDirect = !!lineage && [...members].some(member => lineage.directNodes.has(member));
+      const matches = matchesQuery(state, file) || [...members].some(member => matchesNode(state, member));
+      const activeScope = state.fileFilter.has(file);
+      const scopeBoundary = !!scope && !activeScope && [...members].some(member => scope.boundaryNodes.has(member) || scope.primaryNodes.has(member));
+      const clusterFocus: string[] = [];
+      if (held) {
+        clusterFocus.push('dim');
+      } else if (lineage && isolated && !inLineage) {
+        clusterFocus.push('dim', 'isolated-out');
+      } else if (lineage) {
+        if (!inLineage || !matches) clusterFocus.push('dim');
+        else clusterFocus.push(inDirect ? 'near' : 'lineage');
+      } else if (!matches) {
+        clusterFocus.push('dim');
+      } else if (scope && !activeScope) {
+        clusterFocus.push(scopeBoundary ? 'scope-boundary' : 'dim');
+      }
+      element.className = ['node', 'node-cluster',
+        activeScope && 'active',
+        ...clusterFocus,
+        counts.errors ? 'has-error' : counts.warnings ? 'has-warning' : '',
+        this.#isMoving(key) && 'moving',
+      ].filter(Boolean).join(' ');
+      const countText = plural(ruleCount, 'rule');
+      const problems = problemsText(counts.errors || counts.warnings ? counts : undefined);
+      setAttributes(element, {
+        'data-node': key, 'data-cluster': file, role: 'group', 'aria-roledescription': 'file cluster',
+        'aria-label': `${file}, ${countText}.${problems ? ` ${problems}.` : ''}`,
+        'data-tip': `${file} · ${countText}${problems ? ` · ${problems}` : ''} · Double-click to expand`,
+        'aria-keyshortcuts': 'Enter Space',
+      });
+      setText(element.querySelector('.node-name')!, file);
+      setText(element.querySelector('.cluster-count')!, countText);
+      this.#drawBadge(element, counts.errors || counts.warnings ? counts : undefined);
+      const expand = element.querySelector<HTMLButtonElement>('.cluster-expand')!;
+      setAttributes(expand, { 'data-expand-file': file, 'aria-label': `Expand ${file}`, 'data-tip': 'Expand file' });
+      this.#place(element, key);
+    }
     this.#nodes.end();
     this.#drawNames(state);
   }
 
-  // A rule card: the icon tile, the name, the overview label, the problem
-  // count as a badge on the top-left corner, the Edit button on the top edge
-  // near the right end, and the ports.
+  // A rule card: the icon tile, the name, optional inline compact result chips,
+  // the problem count badge on the top-left corner, the Edit button on the top
+  // edge near the right end, and the ports.
   #buildRule(node: HTMLDivElement) {
     const edit = h('button', { type: 'button', class: 'btn btn-outline btn-icon btn-sm node-edit', 'data-action': 'edit', 'data-tip': 'Edit', 'data-tip-side': 'above', tabindex: -1 }, icon('square-pen'));
     const hub = h('button', { type: 'button', class: 'node-hub', 'data-hub-fold': true, tabindex: -1, hidden: true });
     node.replaceChildren(
-      h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14)),
-      h('span', { class: 'node-name' }),
+      h('div', { class: 'node-head' },
+        h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('square-function', 14)),
+        h('span', { class: 'node-name' }),
+      ),
+      h('div', { class: 'node-compact-results', hidden: true }),
       h('span', { class: 'badge node-count', hidden: true, 'aria-hidden': 'true' }),
       hub,
       edit,
       h('span', { class: 'port port-in', 'data-port': 'in', 'aria-hidden': 'true' }),
       h('span', { class: 'port port-out', 'data-port': 'out', 'aria-hidden': 'true' }),
+    );
+  }
+
+  /** Renders inline compact result chips inside a rule card when Compact Results mode is ON. */
+  #drawCompactResults(element: HTMLElement, state: State, facts: readonly string[] | undefined) {
+    const strip = element.querySelector<HTMLElement>('.node-compact-results')!;
+    if (!facts?.length) {
+      strip.hidden = true;
+      if (strip.childElementCount) strip.replaceChildren();
+      return;
+    }
+    strip.hidden = false;
+    const chips = facts.map(name => {
+      const info = state.graph.facts.get(name);
+      const counts = this.#findings.counts.get(factKey(name));
+      const selected = state.selection.fact === name;
+      const lit = state.highlight === name;
+      const problem = counts ? (counts.errors ? 'error' : counts.warnings ? 'warning' : undefined) : undefined;
+      const chip = h('button', {
+        type: 'button',
+        class: ['node-compact-result', selected && 'selected', lit && 'lit', problem && `has-${problem}`].filter(Boolean).join(' '),
+        'data-compact-fact': name,
+        'aria-pressed': String(selected),
+        'aria-label': info ? factLabel(info, counts) : name,
+        'data-tip': info ? factTip(info, false, false) : name,
+        tabindex: -1,
+      },
+      h('span', { class: 'node-compact-result-name mono' }, name),
+      ...(problem ? [h('span', { class: 'node-compact-result-dot', 'aria-hidden': 'true' })] : []));
+      return chip;
+    });
+    strip.replaceChildren(...chips);
+  }
+
+  /** A collapsed file cluster meta-node: file icon, filename, rule count pill, optional problem badge, and Expand button. */
+  #buildCluster(node: HTMLDivElement) {
+    const expand = h('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm cluster-expand', tabindex: -1 }, icon('maximize-2', 14));
+    node.replaceChildren(
+      h('span', { class: 'node-tile', 'aria-hidden': 'true' }, icon('file-code-2', 14)),
+      h('span', { class: 'node-name mono' }),
+      h('span', { class: 'cluster-count' }),
+      h('span', { class: 'badge node-badge', hidden: true, 'aria-hidden': 'true' }),
+      expand,
     );
   }
 
@@ -1470,6 +1767,8 @@ class Canvas implements CanvasCommands {
    */
   #drawWires(state: State, only?: ReadonlySet<string>) {
     const { graph } = state;
+    const collapsed = this.#activeCollapsed(state);
+    const compact = this.#compactMap(state);
     const places = this.#rects();
     const rects = new Map<string, Rect>();
     for (const [key, rect] of places) rects.set(key, this.#drawnRect(key, rect)!);
@@ -1483,12 +1782,28 @@ class Canvas implements CanvasCommands {
     const press = this.#press?.moved ? this.#press : undefined;
     const held = new Set(press ? [press.key, ...press.carried.map(result => result.key)] : []);
     const gliding = this.#motion.gliding;
-    const buses = gliding ? undefined : busTrunks(graph, rects);
+    const buses = gliding ? undefined : busTrunks(graph, rects, compact?.ownerOf);
+    const clusterGroups = new Map<string, { id: string; from: string; to: string; edges: Edge[] }>();
     for (const edge of graph.edges) {
+      if (edge.kind === 'produce' && compact?.ownerOf.has(edge.fact)) continue;
       const key = edgeKey(edge);
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
-      if (only && !only.has(rule) && !only.has(fact)) continue;
-      const [from, to] = edge.kind === 'produce' ? [rule, fact] : [fact, rule];
+      const owner = edge.kind === 'read' ? compact?.ownerOf.get(edge.fact) : undefined;
+      const rawFrom = edge.kind === 'produce' ? rule : owner ? ruleKey(owner) : fact;
+      const rawTo = edge.kind === 'produce' ? fact : rule;
+      const fromCluster = clusterForNode(graph, rawFrom, collapsed);
+      const toCluster = clusterForNode(graph, rawTo, collapsed);
+      const from = fromCluster ? clusterKey(fromCluster) : rawFrom;
+      const to = toCluster ? clusterKey(toCluster) : rawTo;
+      if (fromCluster || toCluster) {
+        if (from === to) continue;
+        const id = `${from}>${to}`;
+        let bucket = clusterGroups.get(id);
+        if (!bucket) clusterGroups.set(id, bucket = { id, from, to, edges: [] });
+        bucket.edges.push(edge);
+        continue;
+      }
+      if (only && !only.has(from) && !only.has(to) && !only.has(rule) && !only.has(fact)) continue;
       const source = rects.get(from), target = rects.get(to);
       if (!source || !target) continue;
       const group = only ? this.#wires.get(key) : this.#wires.part(key, '', g => {
@@ -1519,7 +1834,48 @@ class Canvas implements CanvasCommands {
       this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
-      setAttributes(group, { 'data-edge': key, 'data-route': isBus ? 'bus' : undefined });
+      setAttributes(group, { 'data-edge': key, 'data-route': isBus ? 'bus' : undefined, 'data-cluster-wire': undefined, 'data-cluster-count': undefined });
+    }
+    if (!only) this.#clusterWires = new Map([...clusterGroups.values()].map(bucket => [`cluster-wire:${bucket.id}`, bucket]));
+    for (const bucket of clusterGroups.values()) {
+      const wireKey = `cluster-wire:${bucket.id}`;
+      if (only && !only.has(bucket.from) && !only.has(bucket.to)) continue;
+      const source = rects.get(bucket.from), target = rects.get(bucket.to);
+      if (!source || !target) continue;
+      const count = bucket.edges.length;
+      const group = only ? this.#wires.get(wireKey) : this.#wires.part(wireKey, count > 1 ? 'cluster:badge' : 'cluster:plain', g => {
+        const children: SVGElement[] = [
+          svg('path', { class: 'wire-hit' }),
+          svg('path', { class: 'wire-line' }),
+          svg('path', { class: 'wire-arrow' }),
+        ];
+        if (count > 1) {
+          const badge = svg('g', { class: 'wire-count' });
+          badge.append(svg('rect', { class: 'wire-count-bg', height: 16, rx: 8, ry: 8 }), svg('text', { class: 'wire-count-text', 'text-anchor': 'middle', 'dominant-baseline': 'central' }));
+          children.push(badge);
+        }
+        g.replaceChildren(...children);
+      });
+      if (!group) continue;
+      const own = new Set([bucket.from, bucket.to, unitOf.get(bucket.from), unitOf.get(bucket.to)]);
+      const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
+      const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
+      const ofHeld = !gliding && (held.has(bucket.from) || held.has(bucket.to));
+      const route = gliding ? looseRoute(source, target, false)
+        : ofHeld ? heldRoute(source, target, false)
+        : wireRoute(source, target, false, nodes, others);
+      this.#routes.set(wireKey, { route, source, target, from: bucket.from, to: bucket.to, count, held: ofHeld ? { produce: false } : undefined });
+      this.#bend(wireKey, group);
+      group.classList.toggle('crosses', route.crosses);
+      const factNames = [...new Set(bucket.edges.map(edge => edge.fact))];
+      const tip = `${plural(count, 'wire')}: ${factNames.slice(0, 5).join(', ')}${factNames.length > 5 ? ', …' : ''}`;
+      setAttributes(group, {
+        'data-edge': undefined,
+        'data-route': undefined,
+        'data-cluster-wire': bucket.id,
+        'data-cluster-count': String(count),
+        'data-tip': tip,
+      });
     }
     if (!only) this.#wires.end();
     this.#drawWireStates(state);
@@ -1537,13 +1893,27 @@ class Canvas implements CanvasCommands {
     const from = this.#drift(wire.from), to = this.#drift(wire.to);
     const still = from === onAnchor && to === onAnchor;
     const target = still ? wire.target : { ...wire.target, x: wire.target.x + to.x, y: wire.target.y + to.y };
-    const d = still ? wire.route.d
-      : wire.held ? heldRoute({ ...wire.source, x: wire.source.x + from.x, y: wire.source.y + from.y }, target, wire.held.produce).d
-        : bentPath(wire.route.shape, from, to);
+    const heldShape = !still && wire.held
+      ? heldRoute({ ...wire.source, x: wire.source.x + from.x, y: wire.source.y + from.y }, target, wire.held.produce)
+      : undefined;
+    const d = still ? wire.route.d : heldShape ? heldShape.d : bentPath(wire.route.shape, from, to);
     const [hit, line, head] = group.children;
     setAttributes(hit!, { d });
     setAttributes(line!, { d });
     setAttributes(head!, { d: arrowPath(target) });
+    if (wire.count && wire.count > 1) {
+      const badge = group.querySelector<SVGGElement>('.wire-count');
+      if (badge) {
+        const mid = heldShape ? routeMidpoint(heldShape.shape) : routeMidpoint(wire.route.shape, from, to);
+        const text = String(wire.count);
+        const w = Math.max(18, text.length * 6.5 + 10);
+        const bg = badge.children[0]!;
+        const label = badge.children[1]!;
+        setAttributes(bg, { x: round(mid.x - w / 2), y: round(mid.y - 8), width: round(w) });
+        setAttributes(label, { x: round(mid.x), y: round(mid.y) });
+        label.textContent = text;
+      }
+    }
   }
 
   /**
@@ -1554,6 +1924,7 @@ class Canvas implements CanvasCommands {
    */
   #drawWireStates(state: State) {
     const { selection, held, isolated } = state;
+    const compact = this.#compactMap(state);
     const lit = this.#litKey(state);
     const selectedKey = selection.rule ? ruleKey(selection.rule) : selection.fact ? factKey(selection.fact) : undefined;
     const selectedEdge = selection.edge ? edgeKey(selection.edge) : undefined;
@@ -1574,20 +1945,22 @@ class Canvas implements CanvasCommands {
       const group = this.#wires.get(key);
       if (!group) continue;
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
-      const touches = (node?: string) => !!node && (node === rule || node === fact);
+      const owner = edge.kind === 'read' ? compact?.ownerOf.get(edge.fact) : undefined;
+      const ownerKey = owner ? ruleKey(owner) : undefined;
+      const touches = (node?: string) => !!node && (node === rule || node === fact || node === ownerKey);
       const isSelected = selectedEdge === key;
       const isDirect = (!!lineage && lineage.directEdges.has(key)) || touches(selectedKey);
       const isLineage = !!lineage && !isSelected && !isDirect && lineage.lineageEdges.has(key);
       const isolatedOut = !held && !!lineage && isolated && !lineage.lineageEdges.has(key);
       const selectionOut = !held && !!lineage && !lineage.lineageEdges.has(key);
-      const queryMiss = !!state.query && !matchesNode(state, rule) && !matchesNode(state, fact);
+      const queryMiss = !!state.query && !matchesNode(state, rule) && !matchesNode(state, fact) && (!ownerKey || !matchesNode(state, ownerKey));
       const scopeBoundary = !held && !lineage && !!scope && scope.boundaryEdges.has(key);
       const scopeOut = !held && !lineage && !!scope && !scope.primaryEdges.has(key) && !scopeBoundary;
       const dim = held
         ? !cycle.has(key) && heldKey(state) !== (edge.kind === 'produce' ? rule : fact)
         : (isolatedOut || selectionOut || queryMiss || scopeOut);
       const dimStrong = !held && (selectionOut || scopeOut);
-      const hubFolded = edge.kind === 'read' && (state.foldedHubs.has(fact) || state.foldedHubs.has(rule));
+      const hubFolded = edge.kind === 'read' && ((!owner && state.foldedHubs.has(fact)) || state.foldedHubs.has(rule));
       const states = [
         this.#findings.errorEdges.has(key) && 'error',
         cycle.has(key) && 'cycle',
@@ -1624,6 +1997,55 @@ class Canvas implements CanvasCommands {
       const copyClass = ['wire', ...states].join(' ');
       if (copy.getAttribute('class') !== copyClass) copy.setAttribute('class', copyClass);
     }
+    for (const [wireKey, bucket] of this.#clusterWires) {
+      const group = this.#wires.get(wireKey);
+      if (!group) continue;
+      const edgeKeys = bucket.edges.map(edgeKey);
+      const touchesLit = !!lit && (lit === bucket.from || lit === bucket.to
+        || bucket.edges.some(edge => lit === ruleKey(edge.rule) || lit === factKey(edge.fact)));
+      const hasError = edgeKeys.some(key => this.#findings.errorEdges.has(key));
+      const hasCycle = edgeKeys.some(key => cycle.has(key));
+      const isDirect = (!!lineage && edgeKeys.some(key => lineage.directEdges.has(key)))
+        || (!!selectedKey && (selectedKey === bucket.from || selectedKey === bucket.to));
+      const isLineage = !!lineage && !isDirect && edgeKeys.some(key => lineage.lineageEdges.has(key));
+      const isolatedOut = !held && !!lineage && isolated && !edgeKeys.some(key => lineage.lineageEdges.has(key));
+      const selectionOut = !held && !!lineage && !edgeKeys.some(key => lineage.lineageEdges.has(key));
+      const queryMiss = !!state.query && !bucket.edges.some(edge => matchesNode(state, ruleKey(edge.rule)) || matchesNode(state, factKey(edge.fact)));
+      const scopePrimary = !held && !lineage && !!scope && edgeKeys.some(key => scope.primaryEdges.has(key));
+      const scopeBoundary = !held && !lineage && !!scope && !scopePrimary && edgeKeys.some(key => scope.boundaryEdges.has(key));
+      const scopeOut = !held && !lineage && !!scope && !scopePrimary && !scopeBoundary;
+      const dim = held ? !hasCycle : (isolatedOut || selectionOut || queryMiss || scopeOut);
+      const dimStrong = !held && (selectionOut || scopeOut);
+      const states = [
+        hasError && 'error',
+        hasCycle && 'cycle',
+        this.#openWire === wireKey && 'open',
+        isDirect && 'near',
+        isLineage && 'lineage',
+        touchesLit && 'lit',
+      ].filter(Boolean);
+      const hoverDim = hoverFocus && !touchesLit && this.#openWire !== wireKey && !states.length;
+      const crosses = group.classList.contains('crosses');
+      const className = [
+        'wire', 'wire-cluster', crosses && 'crosses', ...states,
+        scopeBoundary && 'scope-boundary',
+        hoverDim && 'hover-dim',
+        dim && 'dim',
+        dimStrong && 'dim-strong',
+        isolatedOut && 'isolated-out',
+      ].filter(Boolean).join(' ');
+      if (group.getAttribute('class') !== className) group.setAttribute('class', className);
+      if (dim || !states.length) continue;
+      const line = group.querySelector('.wire-line')!.getAttribute('d') ?? '';
+      const head = group.querySelector('.wire-arrow')!.getAttribute('d') ?? '';
+      const copy = this.#topWires.part(wireKey, `${line}|${head}`, g => {
+        if (g.childElementCount !== 2) g.replaceChildren(svg('path', { class: 'wire-line' }), svg('path', { class: 'wire-arrow' }));
+        setAttributes(g.children[0]!, { d: line });
+        setAttributes(g.children[1]!, { d: head });
+      });
+      const copyClass = ['wire', 'wire-cluster', ...states].join(' ');
+      if (copy.getAttribute('class') !== copyClass) copy.setAttribute('class', copyClass);
+    }
     this.#topWires.end();
   }
 
@@ -1635,7 +2057,9 @@ class Canvas implements CanvasCommands {
       const from = this.#shownRect(ruleKey(this.#pull.rule));
       if (from) d = pullPath({ x: from.x + from.width, y: from.y + from.height / 2 }, this.#pull.point, false);
     } else if (state.held) {
-      const from = this.#shownRect(factKey(state.held.fact.name));
+      const heldFact = state.held.fact.name;
+      const owner = state.compactResults ? compactOwnerOf(state.graph, heldFact) : undefined;
+      const from = this.#shownRect(owner ? ruleKey(owner) : factKey(heldFact));
       const target = state.held.over && state.held.verdict?.ok ? this.#shownRect(ruleKey(state.held.over)) : undefined;
       const point = dragPoint();
       const end = target ? { x: target.x, y: target.y + target.height / 2 } : point ? this.#view.toGraph(point) : undefined;
@@ -1721,11 +2145,13 @@ class Canvas implements CanvasCommands {
    */
   #yieldMinimap() {
     const minimap = this.#minimapBox();
-    const { rule, fact } = this.#store.state.selection;
-    const key = rule ? ruleKey(rule) : fact ? factKey(fact) : this.#focusWhenDrawn;
+    const state = this.#store.state;
+    const { rule, fact } = state.selection;
+    const compactOwner = fact && state.compactResults ? compactOwnerOf(state.graph, fact) : undefined;
+    const key = rule ? ruleKey(rule) : compactOwner ? ruleKey(compactOwner) : fact ? factKey(fact) : this.#focusWhenDrawn;
     // A rule comes with the results docked under it.
     const id = key?.startsWith('rule:') ? keyName(key) : undefined;
-    const keys = key ? [key, ...(id ? dockedResults(this.#store.state.graph, id, this.#rects()) : [])] : [];
+    const keys = key ? [key, ...(id ? dockedResults(state.graph, id, this.#rects()) : [])] : [];
     const { x, y, k } = this.#view.transform;
     const under = !!minimap && keys.some(each => {
       const rect = this.#drawnRect(each);
@@ -1744,8 +2170,10 @@ class Canvas implements CanvasCommands {
 
   /** A newly selected node is revealed once the inspector has shown and its cover is measured. */
   #revealSelected() {
-    const { rule, fact } = this.#store.state.selection;
-    const key = rule ? ruleKey(rule) : fact ? factKey(fact) : undefined;
+    const state = this.#store.state;
+    const { rule, fact } = state.selection;
+    const compactOwner = fact && state.compactResults ? compactOwnerOf(state.graph, fact) : undefined;
+    const key = rule ? ruleKey(rule) : compactOwner ? ruleKey(compactOwner) : fact ? factKey(fact) : undefined;
     if (key) requestAnimationFrame(() => { const rect = this.#drawnRect(key); if (rect) this.#reveal(rect); });
   }
 
@@ -1753,24 +2181,33 @@ class Canvas implements CanvasCommands {
    * Keeps the current Find match and its mark in step with the query, and
    * reports the count to the Find field. `delta` steps to the next or previous
    * match and reveals it. Otherwise the current match stays while it still
-   * matches, else becomes the first match in view, else the first match, revealed.
+   * matches, else becomes the first visible match in view, else the first match,
+   * auto-expanding a collapsed cluster if the match sits inside one.
    */
   #syncFind(delta?: 1 | -1) {
     const state = this.#store.state;
-    const rects = this.#rects();
-    const matches = state.query ? orderMatches(rects, nodeKeys(state.graph).filter(key => matchesNode(state, key))) : [];
+    const allRects = this.#allRects();
+    const visibleRects = this.#rects();
+    const matches = state.query ? orderMatches(allRects, nodeKeys(state.graph).filter(key => matchesNode(state, key))) : [];
     let current = this.#findCurrent && matches.includes(this.#findCurrent) ? this.#findCurrent : undefined;
     let reveal = false;
     if (delta) {
       current = stepMatch(matches, current, delta);
       reveal = true;
     } else if (!current && matches.length) {
-      current = matches.find(key => this.#inView(rects.get(key)));
-      if (!current) { current = matches[0]; reveal = true; }
+      current = matches.find(key => this.#inView(visibleRects.get(key)));
+      if (!current) { current = matches.find(key => visibleRects.has(key)) ?? matches[0]; reveal = true; }
     }
     this.#findCurrent = current;
-    for (const [key, item] of this.#nodes.entries()) item.element.toggleAttribute('data-find-current', key === current);
-    const rect = current ? rects.get(current) : undefined;
+    if (current) {
+      const collapsed = clusterForNode(state.graph, current, this.#activeCollapsed(state));
+      if (collapsed) this.#store.expandFile(collapsed);
+    }
+    const visualKey = current && this.#store.state.compactResults && current.startsWith('fact:')
+      ? (() => { const owner = compactOwnerOf(this.#store.state.graph, keyName(current)); return owner ? ruleKey(owner) : current; })()
+      : current;
+    for (const [key, item] of this.#nodes.entries()) item.element.toggleAttribute('data-find-current', key === visualKey);
+    const rect = visualKey ? (this.#rects().get(visualKey) ?? allRects.get(visualKey)) : undefined;
     if (reveal && rect) this.#reveal(rect, 48);
     if (delta && current) this.#shell.announce(`${keyName(current)}, ${matches.indexOf(current) + 1} of ${matches.length}`);
     document.dispatchEvent(new CustomEvent('infergo:find-count', { detail: { count: matchCount(state.query, matches, current) } }));
@@ -1804,11 +2241,28 @@ class Canvas implements CanvasCommands {
     window.addEventListener('blur', () => this.#cancelGestures());
 
     nodes.addEventListener('dblclick', event => {
-      const rule = (event.target as Element).closest<HTMLElement>('.node-rule')?.dataset.rule;
-      if (rule && !(event.target as Element).closest('button')) void store.openInEditor({ rule });
+      const target = event.target as Element;
+      if (target.closest('button')) return;
+      const cluster = target.closest<HTMLElement>('.node-cluster')?.dataset.cluster;
+      if (cluster) { store.expandFile(cluster); return; }
+      const rule = target.closest<HTMLElement>('.node-rule')?.dataset.rule;
+      if (rule) void store.openInEditor({ rule });
     });
     nodes.addEventListener('click', event => {
-      const hub = (event.target as Element).closest<HTMLElement>('[data-hub-fold]');
+      const target = event.target as Element;
+      const expand = target.closest<HTMLElement>('[data-expand-file]');
+      if (expand?.dataset.expandFile) {
+        event.stopPropagation();
+        store.expandFile(expand.dataset.expandFile);
+        return;
+      }
+      const chip = target.closest<HTMLElement>('[data-compact-fact]');
+      if (chip?.dataset.compactFact) {
+        event.stopPropagation();
+        store.select({ fact: chip.dataset.compactFact });
+        return;
+      }
+      const hub = target.closest<HTMLElement>('[data-hub-fold]');
       if (hub) {
         const key = hub.closest<HTMLElement>('[data-node]')?.dataset.node;
         if (key) {
@@ -1817,7 +2271,7 @@ class Canvas implements CanvasCommands {
         }
         return;
       }
-      const edit = (event.target as Element).closest<HTMLElement>('[data-action="edit"]');
+      const edit = target.closest<HTMLElement>('[data-action="edit"]');
       const rule = edit?.closest<HTMLElement>('.node-rule')?.dataset.rule;
       if (!rule) return;
       event.stopPropagation();
@@ -1826,7 +2280,14 @@ class Canvas implements CanvasCommands {
     });
 
     this.#groupLayer.addEventListener('click', event => {
-      const label = (event.target as Element).closest<HTMLElement>('[data-group-file]');
+      const target = event.target as Element;
+      const collapse = target.closest<HTMLElement>('[data-collapse-file]');
+      if (collapse?.dataset.collapseFile) {
+        event.stopPropagation();
+        store.toggleCollapseFile(collapse.dataset.collapseFile);
+        return;
+      }
+      const label = target.closest<HTMLElement>('[data-group-file]');
       const file = label?.dataset.groupFile;
       if (!file) return;
       event.stopPropagation();
@@ -1836,29 +2297,47 @@ class Canvas implements CanvasCommands {
     // Clicks on the canvas: a wire selects its edge, empty canvas clears the selection.
     this.#viewport.addEventListener('click', event => {
       const target = event.target instanceof Element ? event.target : undefined;
-      if (!target || target.closest('[data-node], .graph-group-label, .graph-overlay > *, .graph-toolbar, .graph-zoom, .graph-minimap')) return;
+      if (!target || target.closest('[data-node], .graph-group-head, .graph-overlay > *, .graph-toolbar, .graph-zoom, .graph-minimap')) return;
       const wire = target.closest<SVGGElement>('[data-edge]');
       const edge = wire && store.state.graph.edges.find(candidate => edgeKey(candidate) === wire.dataset.edge);
       store.select(edge ? { edge } : {});
     });
 
     // The pointer on a wire lights it while it stays there.
+    const wireKeyOf = (element: Element | null) => {
+      const group = element?.closest<SVGGElement>('[data-edge], [data-cluster-wire]');
+      if (!group) return undefined;
+      return group.dataset.edge ?? (group.dataset.clusterWire ? `cluster-wire:${group.dataset.clusterWire}` : undefined);
+    };
     this.#wireLayer.addEventListener('pointerover', event => {
-      const key = (event.target as Element).closest<SVGGElement>('[data-edge]')?.dataset.edge;
+      const key = wireKeyOf(event.target as Element);
       if (key === this.#openWire) return;
       this.#openWire = key;
       this.#drawWireStates(store.state);
     });
     this.#wireLayer.addEventListener('pointerout', event => {
-      const next = event.relatedTarget instanceof Element ? event.relatedTarget.closest<SVGGElement>('[data-edge]')?.dataset.edge : undefined;
+      const next = event.relatedTarget instanceof Element ? wireKeyOf(event.relatedTarget) : undefined;
       if (next === this.#openWire) return;
       this.#openWire = next;
       this.#drawWireStates(store.state);
     });
 
-    // Wires of the hovered or focused node light up, and in the overview tier the facts it is wired to show their names.
-    nodes.addEventListener('pointerover', event => this.#hover((event.target as Element).closest<HTMLElement>('[data-node]')?.dataset.node));
-    nodes.addEventListener('pointerleave', () => this.#hover(undefined));
+    // Wires of the hovered or focused node light up, and hovering an inline compact result chip highlights that fact.
+    nodes.addEventListener('pointerover', event => {
+      const target = event.target as Element;
+      const chip = target.closest<HTMLElement>('[data-compact-fact]')?.dataset.compactFact;
+      if (chip !== this.#compactHover) {
+        if (this.#compactHover && store.state.highlight === this.#compactHover) store.highlight(undefined);
+        this.#compactHover = chip;
+        if (chip) store.highlight(chip);
+      }
+      this.#hover(target.closest<HTMLElement>('[data-node]')?.dataset.node);
+    });
+    nodes.addEventListener('pointerleave', () => {
+      if (this.#compactHover && store.state.highlight === this.#compactHover) store.highlight(undefined);
+      this.#compactHover = undefined;
+      this.#hover(undefined);
+    });
     nodes.addEventListener('focusin', event => {
       const key = (event.target as HTMLElement).dataset?.node;
       if (!key) return;
@@ -1896,6 +2375,7 @@ class Canvas implements CanvasCommands {
     // Toolbar and zoom.
     this.#toolbar.addEventListener('pointerdown', event => this.#onTilePress(event));
     this.#toolbar.querySelector('[data-action="organize"]')!.addEventListener('click', () => this.#organize());
+    this.#toolbar.querySelector('[data-action="compact"]')!.addEventListener('click', () => store.toggleCompactResults());
     this.#zoom.addEventListener('click', event => {
       const action = (event.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
       if (action === 'zoom-in') this.#view.zoomBy(1.25);
@@ -1919,10 +2399,10 @@ class Canvas implements CanvasCommands {
     const element = target.closest<HTMLElement>('[data-node]');
     const key = element?.dataset.node;
     if (!element || !key || target.closest('button')) return;
-    const at = this.#positions.get(key);
+    const at = key.startsWith('cluster:') ? this.#clusterPositions.get(key) : this.#positions.get(key);
     if (!at) return;
     const port = target.closest('[data-port="out"]');
-    if (port) {
+    if (port && !key.startsWith('cluster:')) {
       // The out port pulls a wire. It never moves the node.
       event.preventDefault();
       if (key.startsWith('fact:')) {
@@ -1944,11 +2424,34 @@ class Canvas implements CanvasCommands {
     };
   }
 
-  /** The results that move with node `key`: those docked under it when it is a rule, with their offsets from it. */
+  /**
+   * The nodes that move with `key`: for a rule, its docked results plus any
+   * compact-folded 1:1 results; for a collapsed file cluster, every member node
+   * of that file so v1 layout positions translate in lockstep.
+   */
   #carriedBy(key: string): { key: string; offset: Point; origin: Point }[] {
+    if (key.startsWith('cluster:')) {
+      const at = this.#clusterPositions.get(key);
+      if (!at) return [];
+      const file = keyName(key);
+      const carried: { key: string; offset: Point; origin: Point }[] = [];
+      for (const member of fileClusterMembers(this.#store.state.graph, file)) {
+        const origin = this.#positions.get(member);
+        if (origin) carried.push({ key: member, offset: { x: origin.x - at.x, y: origin.y - at.y }, origin });
+      }
+      return carried;
+    }
     const at = this.#positions.get(key);
     if (!at || !key.startsWith('rule:')) return [];
-    return dockedResults(this.#store.state.graph, keyName(key), this.#rects()).map(result => {
+    const id = keyName(key);
+    const carriedKeys = new Set(dockedResults(this.#store.state.graph, id, this.#allRects()));
+    if (this.#store.state.compactResults) {
+      for (const fact of compactableFacts(this.#store.state.graph).byRule.get(id) ?? []) {
+        const fk = factKey(fact);
+        if (this.#positions.has(fk)) carriedKeys.add(fk);
+      }
+    }
+    return [...carriedKeys].map(result => {
       const origin = this.#positions.get(result)!;
       return { key: result, offset: { x: origin.x - at.x, y: origin.y - at.y }, origin };
     });
@@ -1960,9 +2463,10 @@ class Canvas implements CanvasCommands {
     return !!press?.moved && (press.key === key || press.carried.some(result => result.key === key));
   }
 
-  /** Puts node `key` at `at`, and the results it carries at their offsets from it. */
+  /** Puts node `key` at `at`, and the nodes it carries at their offsets from it. */
   #moveNode(key: string, at: Point, carried: readonly { key: string; offset: Point }[]) {
-    this.#positions.set(key, at);
+    if (key.startsWith('cluster:')) this.#clusterPositions.set(key, at);
+    else this.#positions.set(key, at);
     for (const result of carried) this.#positions.set(result.key, { x: at.x + result.offset.x, y: at.y + result.offset.y });
   }
 
@@ -2047,8 +2551,13 @@ class Canvas implements CanvasCommands {
     const free = nearestFree(own, others);
     const by = { x: free.x - own.x, y: free.y - own.y };
     for (const key of keys) {
-      const at = this.#positions.get(key);
-      if (at) this.#positions.set(key, { x: at.x + by.x, y: at.y + by.y });
+      if (key.startsWith('cluster:')) {
+        const at = this.#clusterPositions.get(key);
+        if (at) this.#clusterPositions.set(key, { x: at.x + by.x, y: at.y + by.y });
+      } else {
+        const at = this.#positions.get(key);
+        if (at) this.#positions.set(key, { x: at.x + by.x, y: at.y + by.y });
+      }
     }
     return { key: press.key, by };
   }
@@ -2068,7 +2577,9 @@ class Canvas implements CanvasCommands {
         if (rect) this.#reveal(rect);
       } else {
         const key = press.key;
-        this.#store.select(key.startsWith('rule:') ? { rule: keyName(key) } : { fact: keyName(key) });
+        if (!key.startsWith('cluster:')) {
+          this.#store.select(key.startsWith('rule:') ? { rule: keyName(key) } : { fact: keyName(key) });
+        }
       }
       return;
     }
@@ -2137,7 +2648,8 @@ class Canvas implements CanvasCommands {
     if (press) {
       this.#press = undefined;
       if (press.moved) {
-        this.#positions.set(press.key, press.origin);
+        if (press.key.startsWith('cluster:')) this.#clusterPositions.set(press.key, press.origin);
+        else this.#positions.set(press.key, press.origin);
         for (const result of press.carried) this.#positions.set(result.key, result.origin);
         this.#endMove(press);
         this.#motion.letGo(true);
@@ -2424,6 +2936,7 @@ class Canvas implements CanvasCommands {
     const key = node ?? this.#current;
     const rule = key?.startsWith('rule:') ? keyName(key) : undefined;
     const fact = key?.startsWith('fact:') ? keyName(key) : undefined;
+    const cluster = key?.startsWith('cluster:') ? keyName(key) : undefined;
     const direction = directions[event.key];
 
     if (event.key === 'Escape' && this.#press?.moved) { handled(); this.#cancelGestures(); return; }
@@ -2431,7 +2944,7 @@ class Canvas implements CanvasCommands {
     if (event.altKey) {
       if (!direction || !node) return;
       handled();
-      const at = this.#positions.get(node);
+      const at = node.startsWith('cluster:') ? this.#clusterPositions.get(node) : this.#positions.get(node);
       if (!at) return;
       const dx = direction === 'left' ? -nudge : direction === 'right' ? nudge : 0;
       const dy = direction === 'up' ? -nudge : direction === 'down' ? nudge : 0;
@@ -2495,23 +3008,31 @@ class Canvas implements CanvasCommands {
       case 'Enter':
         if (!key) return;
         handled();
-        if (rule) { store.select({ rule }); void store.openInEditor({ rule }); }
+        if (cluster) store.expandFile(cluster);
+        else if (rule) { store.select({ rule }); void store.openInEditor({ rule }); }
         else if (fact) store.select({ fact });
         return;
       case ' ':
         if (!key) return;
         handled();
-        store.select(rule ? { rule } : { fact });
+        if (cluster) store.expandFile(cluster);
+        else store.select(rule ? { rule } : { fact });
+        return;
+      case 'c':
+      case 'C':
+        handled();
+        store.toggleCompactResults();
         return;
       case 'w':
       case 'W': {
-        if (!key) return;
+        if (!key || cluster) return;
         handled();
         if (fact) { store.hold(fact); return; }
         const produces = rule ? state.graph.rules.get(rule)?.produces ?? [] : [];
         if (!produces.length) { this.#shell.announce(`${rule} produces no fact.`); return; }
         store.hold(produces[0]!.name);
-        this.#moveTo(factKey(produces[0]!.name));
+        const targetKey = factKey(produces[0]!.name);
+        if (this.#nodes.get(targetKey)) this.#moveTo(targetKey);
         return;
       }
       case 'a':
@@ -2535,7 +3056,7 @@ class Canvas implements CanvasCommands {
         if (hasSelection(state.selection)) { handled(); store.toggleIsolate(); }
         return;
       case 'F2': {
-        if (!key) return;
+        if (!key || cluster) return;
         handled();
         this.#rename(key);
         return;
@@ -2548,7 +3069,7 @@ class Canvas implements CanvasCommands {
           this.#removeEdge(state.selection.edge);
           return;
         }
-        if (!key) return;
+        if (!key || cluster) return;
         handled();
         this.#remove(key, state);
         return;
@@ -2634,6 +3155,8 @@ class Canvas implements CanvasCommands {
     });
   }
 }
+
+const emptySet: ReadonlySet<string> = new Set();
 
 /** The node key of the held fact, if any. */
 function heldKey(state: State): string | undefined {

@@ -12,6 +12,7 @@ function stateOf(model: Model): State {
   return {
     model, graph: deriveGraph(model), valuesEnabled: false, history: { entries: [], cursor: 0 },
     selection: {}, connection: 'open', backend: 'mock', writing: 0, query: '', isolated: false, fileFilter: new Set(), foldedHubs: new Set(),
+    compactResults: false, collapsedFiles: new Set(),
   };
 }
 
