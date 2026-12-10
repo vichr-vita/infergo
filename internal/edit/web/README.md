@@ -206,8 +206,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   or a rule with the results docked under it, and the canvas draws every node
   at anchor plus offset (`#shown`). Positions that are
   saved, navigated, fitted, or shown in the minimap are always anchors. A
-  dragged node is pinned to the pointer; bodies up to two wires away follow
-  it part of the way, bodies in its way step aside, no wire pulls one body
+  dragged node is pinned to the pointer; the bodies wired to it follow it
+  part of the way, bodies in its way step aside, no wire pulls one body
   onto another, and a forward wire never folds. A node that was let go stays
   put until the graph rests: no wire pulls it. A node let go on top of
   another takes the nearest free spot on any side and slides there over the
@@ -216,9 +216,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   Organize, Undo, and the first draw set the anchors and glide the offsets to
   zero, all in step. In Space mode a new wire and a placed node give one kick
   each (`#snap`, `#land`), with a spark along the wire and a ripple under the
-  node. In Light mode the simulation is `calm`: a weaker pull that reaches one wire, no overshoot,
-  no kicks, sparks, or ripples, a quicker glide, nothing steps aside, and no
-  glide on the first draw.
+  node. In Light mode the simulation is `calm`: no wire pulls, nothing steps
+  aside or slides off another node, there are no kicks, sparks, or ripples,
+  and the first draw is in place. Only the glide of Organize and its Undo
+  moves there, on a stiffer spring.
 - A wire is routed between its nodes' anchors (`#drawWires`, kept in
   `#routes`) and drawn bent to where they are now (`#bend`, `bentPath` in
   `layout.ts`). A frame of motion only bends; it never routes. A drag
@@ -228,7 +229,7 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   (`looseRoute`), and takes its route when the glide ends (`#tick`). Routing a
   moving wire around the boxes as drawn makes it flip between a curve and a
   detour as a node sways, so do not route from `#shown` positions.
-- Offsets are drawn in steps of half a screen pixel (`#drift`), and a frame
+- Offsets are drawn in steps of one screen pixel (`#drift`), and a frame
   redraws only the nodes that took a step and the wires at their ports. Do not place
   every displaced node on every frame: that cost 30 ms of style a move.
 - The canvas requests frames only while the simulation is awake (`#wake`,

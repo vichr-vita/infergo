@@ -267,18 +267,17 @@ screen size at any zoom. The delete question opens beside its node.
 
 ### Motion
 
-The canvas has weight. A node's saved position is its anchor, and the canvas
-may draw it a little away from that anchor while something is moving. It
-always comes back to exactly the saved position.
+In Space mode the canvas has weight. A node's saved position is its anchor,
+and the canvas may draw it a little away from that anchor while something is
+moving. It always comes back to exactly the saved position.
 
-- A dragged node tugs the nodes wired to it a few dozen units, less with each
-  wire further away, and nothing more than two wires away, while it is held
-  and after it is let go. In Space mode a node in its way steps aside, above
-  or below, and no node is pulled onto another. On release, everything but
-  the dragged node springs back, overshooting once. The dragged node itself
-  stays exactly where it was let go. A node set down on top of another
-  slides to the nearest free spot on any side without passing it, and that
-  is the position saved.
+- In Space mode a dragged node tugs the nodes wired straight to it a few
+  dozen units, and no others, while it is held and after it is let go. A
+  node in its way steps aside, above or below, and no node is pulled onto
+  another. On release, everything but the dragged node springs back,
+  overshooting once. The dragged node itself stays exactly where it was let
+  go. One set down on top of another slides to the nearest free spot on any
+  side without passing it, and that is the position saved.
 - A new wire is `--primary` and 4 px for a moment. In Space mode it also
   pulls its two ends together once and carries one spark from its source to
   its target: a 6 px `--foreground` dot in an 18 px `--primary` halo at 35%,
@@ -300,9 +299,10 @@ always comes back to exactly the saved position.
   from its anchor, and every effect is one-shot.
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
-- Light mode is quieter: only the nodes wired straight to a dragged node
-  lean after it, about a quarter as far, and return without overshooting. Nothing steps aside, nothing sparks, ripples, pops, or is
-  pushed by a new wire or a placed node, and the first draw is in place.
+- Light mode is still. A drag moves only the dragged node, which stays where
+  it is let go, on another node or not. Nothing steps aside, sparks, ripples,
+  pops, or is pushed, and the first draw is in place. Only Organize and its
+  Undo glide.
 
 ### Floating controls
 

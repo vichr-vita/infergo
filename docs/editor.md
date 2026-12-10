@@ -134,18 +134,19 @@ will warn about the file on its next save.
 
 Drag a node to move it, or press Alt with an arrow key. Moving a rule also
 moves the results stacked under it that only it produces. A new node dropped onto
-another lands in the nearest free spot above or below, and a node you move
-onto another slides to the nearest free spot on any side. Organize lays out the
+another lands in the nearest free spot above or below. Organize lays out the
 whole graph left to right, keeps the zoom, and offers Undo. The page remembers
 your last pan and zoom for each ruleset.
 
-The graph has some give. While you drag a node, the nodes wired to it lean
-after it, and in Space mode a node in its way steps aside. When you let go,
-only the node you dragged stays where you put it, and the others spring back
-to their own places. In Space mode a new wire pulls its two ends together
-for a moment and sends a spark along itself, and a new node lands with a
-small ripple. Organize glides the graph into its new layout. Light mode keeps
-the lean small, has no bounce, sparks, or ripples, and glides faster. None of this changes a saved position, and nothing
+In Space mode the graph has some give. While you drag a node, the nodes wired
+to it lean after it and a node in its way steps aside. When you let go, only
+the node you dragged stays where you put it, and the others spring back to
+their own places. If you let it go on top of another node, it slides to the
+nearest free spot. A new wire pulls its two ends together for a moment and
+sends a spark along itself, and a new node lands with a small ripple. In
+both modes Organize glides the graph into its new layout. Light mode has
+none of the rest: a drag moves only the node you hold. None of this changes
+a saved position, and nothing
 moves once the graph has settled. If your system asks for reduced motion, the
 page skips all of it: a drag moves only the node you hold, and Organize jumps.
 

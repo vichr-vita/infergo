@@ -16,11 +16,12 @@ without giving up the promise that a node stays where its author put it.
   nothing repaints at rest. The brightest stars have a halo, and two faint
   clouds of colour sit behind them all as a plain CSS background. Light mode
   keeps its dot grid.
-- **Physics.** Dragging a node tugs the nodes wired to it, pushes aside the
-  ones in its way, and stretches its wires. Everything it disturbed springs
-  back when it is released. A new wire pulls its two ends together for a
-  moment and carries a spark, a new node lands with a small shock and a
-  ripple, and Organize glides the graph into its new layout.
+- **Physics.** In Space mode, dragging a node tugs the nodes wired to it,
+  pushes aside the ones in its way, and stretches its wires. Everything it
+  disturbed springs back when it is released. A new wire pulls its two ends
+  together for a moment and carries a spark, and a new node lands with a
+  small shock and a ripple. In both modes Organize glides the graph into its
+  new layout. Light mode is otherwise as it was.
 
 ## Positions stay the author's
 
@@ -54,7 +55,7 @@ offset and a velocity. Each step applies:
 | Force | What it does | Zero at rest because |
 | --- | --- | --- |
 | Anchor spring | Pulls a body's offset to zero, underdamped so it overshoots once. | The offset is zero. |
-| Wire coupling | For each wire, pulls the two bodies' offsets toward each other. The pull saturates, so a long drag leads its neighbours by a few dozen units and no further. A wire's share of the pull falls with its distance in wires from where the motion started (the held body, or a body that was kicked), 1 then 0.33, and is nothing beyond, so a drag moves a neighbourhood and not the graph. The shares last until the graph is at rest again, so letting go does not wake the rest of it. | Both offsets are zero. |
+| Wire coupling | For each wire, pulls the two bodies' offsets toward each other. The pull saturates, so a long drag leads its neighbours by a few dozen units and no further. Only the wires of the body the motion started from pull (the held body, or one that was kicked), so a drag moves the nodes wired to the dragged one and not the graph. That lasts until the graph is at rest again, so letting go does not wake the rest of it. No wire pulls in Light mode. | Both offsets are zero. |
 | Make room | Only while a body is held: a body whose box, with a small margin, overlaps the held one leaves by the side whose way out ends nearest its own anchor, and pushes the next body the same way. Nodes are wide and low, so that is above or below, whichever side the held one came from. It is a position correction, not a spring, so contacts do not jitter. Space mode only. | Nothing is held. Bodies whose anchors overlap are left alone. |
 | Keep apart | A wire never pulls one free body into another. Of two whose boxes come within the margin, and whose anchors do not, the one further from its anchor backs up along its own offset until they are clear. Backing up only shortens an offset, so it pushes nothing on and contacts do not jitter. | No offset to shorten. |
 | Flow order | A hard limit, not a force: a wire that runs left to right at rest never has its target's left edge pass its source's right edge while both wobble. A push that would break it moves both. | It holds at rest by definition. |
@@ -99,8 +100,9 @@ the glide ends:
 a route with a detour in it, bent across the distance a node travels in a
 glide, drew fences of straight runs across the graph.
 
-**Set down on another node.** A dragged node whose box overlaps another when
-it is let go takes the nearest free spot on any side and slides there, and
+**Set down on another node.** In Space mode a dragged node whose box overlaps
+another when it is let go takes the nearest free spot on any side and slides
+there, and
 the view follows it if that spot is out of sight. That is the one case where
 the saved position is not the exact drop point. The alternative was worse:
 the nodes that had stepped aside for it sprang back to their own anchors,
@@ -112,15 +114,14 @@ the glide's spring and passes over the node it was set down on. Until round 4
 it slid on the anchor spring under the keep-apart rule, which threw it most
 of the way in one frame and let it run 10 units past the spot.
 
-**Light mode.** The same model, calmer: about a quarter of the pull, which
-reaches only the nodes wired straight to the dragged one, a critically
-damped spring, no kicks, nothing steps aside for the held node, and the
-first draw is in place. Those neighbours lean after it by at most 35 units
-and return without a bounce. Everything else is as it
-was before the springs: the dragged node passes over the others, and a new
-wire or node only lights up for a moment. Organize still glides, because the
-glide shows where each node went, on a stiffer spring that rests in 0.3 s
-where Space mode takes 0.4 s.
+**Light mode.** Still. No wire pulls, nothing steps aside, nothing is kicked,
+a node set down on another stays there, and the first draw is in place: a
+drag moves the dragged node and nothing else, as on `main`. Organize and its
+Undo glide, because the glide shows where each node went, on a stiffer
+spring that rests in 0.3 s. Light mode began with the same springs as Space
+mode, then a quarter of the pull, then one wire's reach. Three reviewers in a
+row still counted nodes moving in Light mode against "Light mode stays calm",
+so it has none.
 
 ## Wires
 
@@ -175,20 +176,20 @@ new node, and the glide of Organize are all the same few springs. The spark
 along a new wire and the ripple under a placed node are one-shot CSS
 animations on elements that remove themselves, in Space mode. The canvas
 stays readable: text never moves relative to its node, nothing blurs, and
-every effect ends within about a second. Light mode keeps a lean and a
-return of the neighbours, because that is how the canvas responds to a hand,
-and none of the stepping aside, the arrival, the sparks and ripples, or the sky. In Space mode each node carries a star at its out port and the
+every effect ends within about a second. Light mode has the glide of
+Organize and none of the rest. In Space mode each node carries a star at its out port and the
 outlines glow at the far zoom, so the graph reads as the constellation.
 
 ## Measurements
 
-Measured on 2026-12-10 in headless Chromium at 1440 by 900 on a scratch copy
-of the bonus ruleset, zoomed to Fit: one rule dragged through 120 pointer
-moves, out along a slant and back, then 120 wheel pans. The figures are
-Chromium's `Performance.getMetrics` (script, style recalculation, layout, and
-all task time) per pointer move or pan, and the page's own frame intervals.
-Each is the median of five runs. "Before" is `main` at `b663a03`. The script
-that measures is kept with the evidence, as `perf.cjs`.
+Measured on 2026-12-10 in headless Chromium at 1440 by 900, with no GPU, on a
+scratch copy of the bonus ruleset zoomed to Fit: one rule dragged through 120
+pointer moves, out along a slant and back, then 120 wheel pans. The figures
+are Chromium's `Performance.getMetrics` (script, style recalculation, layout,
+and all task time) per pointer move or pan, and the page's own frame
+intervals. Each is the median of five runs. "Before" is `main` at `b663a03`,
+measured in the same sitting as "after". The script that measures is kept
+with the evidence, as `perf.cjs`.
 
 The script waits for the page's next frame after every move, so one move
 spans two or three frames, and the row "Frames per move" says how many. That
@@ -197,78 +198,87 @@ more than one frame.
 
 | Per pointer move | Before, Light | After, Light | Before, Space | After, Space |
 | --- | --- | --- | --- | --- |
-| Script | 12.6 ms | 3.3 ms | 12.5 ms | 4.2 ms |
-| Style | 2.0 ms | 2.3 ms | 2.0 ms | 5.3 ms |
+| Script | 10.3 ms | 2.4 ms | 10.1 ms | 3.2 ms |
+| Style | 1.7 ms | 1.7 ms | 1.6 ms | 3.3 ms |
 | Layout | 0.1 ms | 0.1 ms | 0.1 ms | 0.2 ms |
-| All tasks | 18.5 ms | 9.3 ms | 18.4 ms | 16.2 ms |
-| Frames per move | 2.9 | 2.0 | 2.9 | 2.0 |
+| All tasks | 15.0 ms | 7.2 ms | 14.8 ms | 12.2 ms |
+| Frames per move | 2.4 | 2.0 | 2.4 | 2.0 |
 | Frame interval, median | 16.7 ms | 16.7 ms | 16.7 ms | 16.7 ms |
-| Frame interval, 95th percentile | 16.8 ms | 16.8 ms | 16.8 ms | 16.7 ms |
+| Frame interval, 95th percentile | 16.8 ms | 16.7 ms | 16.7 ms | 16.7 ms |
 
-| Elsewhere | Before | After |
-| --- | --- | --- |
-| Settling after release, all tasks | 77 to 79 ms | 86 ms Light, 123 ms Space |
-| One pan step in Space mode, script | 0.4 ms | 1.3 ms |
-| One pan step in Space mode, all tasks | 11.3 ms | 11.7 ms |
-| One pan step in Light mode, all tasks | 11.7 ms | 9.0 ms |
-| Two idle seconds, script | 0 ms | 0 ms |
-| Two idle seconds, all tasks | 0.3 ms | 0.4 ms |
-
-The budget was script plus layout per move at or under the figure before.
-Both modes meet it, at a third of the script time or less. Before the springs,
-every pointer move routed all 71 wires around all 66 nodes. Now a move routes
-only the dragged node's own wires, as plain curves, and bends the rest. Style
-costs 0.3 ms more per move in Light mode and 3.3 ms more in Space mode,
-because several nodes move in a frame where one did. All task time per move
-is down by half in Light mode and by 2.2 ms in Space mode. The
-drag holds 60 frames per second in both. The settle costs more because it is about a second of drawn
-frames where there was one redraw. A pan in Space mode redraws the sky, about
-1 ms of script. Idle is unchanged: nothing runs.
-
-On a slow machine Space mode costs more than it did. The same drag with
-Chromium's CPU throttled four times, the median of three runs before and of
-five after:
+The same drag with Chromium's CPU throttled four times:
 
 | Per pointer move, CPU four times slower | Before, Light | After, Light | Before, Space | After, Space |
 | --- | --- | --- | --- | --- |
-| Script | 25.3 ms | 9.8 ms | 25.3 ms | 16.9 ms |
-| Style | 4.6 ms | 6.6 ms | 4.6 ms | 17.6 ms |
-| All tasks | 38.1 ms | 26.1 ms | 38.1 ms | 61.9 ms |
-| Frames per move | 3.3 | 3.0 | 3.3 | 3.6 |
+| Script | 25.6 ms | 6.4 ms | 25.8 ms | 11.8 ms |
+| Style | 4.6 ms | 4.9 ms | 4.7 ms | 10.9 ms |
+| All tasks | 38.4 ms | 19.4 ms | 38.9 ms | 42.8 ms |
+| Frames per move | 3.2 | 2.9 | 3.2 | 3.6 |
 | Frame interval, median | 16.7 ms | 16.7 ms | 16.7 ms | 16.7 ms |
-| Frame interval, 95th percentile | 33.4 ms | 16.7 ms | 33.4 ms | 33.3 ms |
+| Frame interval, 95th percentile | 33.4 ms | 16.7 ms | 33.4 ms | 16.8 ms |
 
-Light mode is a third cheaper than before. Space mode does about one and
-two thirds times the work per move, with the same frame intervals as before.
-What is left over Light mode is more nodes moving: stepping aside and the
-stronger pull give about three times as many nodes a new place in a frame
-(17 against 7 in a quick drag), and each costs style and script.
+| Elsewhere | Before | After |
+| --- | --- | --- |
+| Settling after release, all tasks | 46 to 56 ms | 68 ms Light, 105 ms Space |
+| The same, CPU four times slower | 149 to 152 ms | 178 ms Light, 286 ms Space |
+| One pan step in Light mode, all tasks | 8.6 ms | 8.1 ms |
+| One pan step in Space mode, all tasks | 8.5 ms | 10.7 ms |
+| One pan step in Space mode, CPU four times slower | 21.0 ms | 31.8 ms |
+| Two idle seconds, script | 0 ms | 0 ms |
+| Two idle seconds, all tasks | 0.4 ms | 0.3 to 0.4 ms |
 
-Until round 4 the Space figure was 86.7 ms, and a trace of the main thread
-said why. A canvas is a compositor layer of its own, and Chromium must put
-whatever paints over a layer into layers too. It grouped the wires and nodes
-over the sky into 11 of them by how near they lay, and those groups changed
-with every node that moved, so every frame laid the layers out again,
-committed them, and drew two of them at the full size of the graph. Light
-mode has no canvas and no such layers. An unseen sheet over the sky
-(`.graph-veil`, black at one part in 255) now paints the whole window first,
-and everything over the sky merges into its one layer: 16 layers during a
-drag became 7, and the traced main-thread time per move fell from 128 to
-71 ms, against 40 ms in Light mode and 42 ms on `main` under the same trace.
-A test in `tests/ui/editor-theme.spec.cjs` counts the layers during a drag
-at Fit, so a browser that stops merging them shows up there. The sky also
-draws at most once a frame now, however many pointer moves a pan delivers
-in it.
+What this says:
 
-The first build did not meet the budget at all: script was 32 ms and style
-31 ms per move, and the 95th percentile frame was 33 ms. A pull faded along
-the wires but reached most of the graph, so every frame gave most nodes a new
-transform a fraction of a pixel from the last, and a layout read in the same
-frame recalculated their styles. Offsets are now drawn in steps of half a
-screen pixel, and a pull stops two wires from where the motion started (three
-until round 5). The
-second build met the budget in Space mode and missed it by 2.7 ms in Light
-mode, with every moving wire routed anew on every frame.
+- **Light mode costs half of what it did**, at either speed. Before the
+  springs, every pointer move routed all 71 wires around all 66 nodes. Now a
+  move routes only the dragged node's own wires and the frame loop draws once
+  per frame.
+- **Space mode costs less than `main` at full speed and a tenth more on a CPU
+  four times slower** (42.8 against 38.9 ms per move). Its script is under
+  half of `main`'s. It pays in style, 10.9 against 4.7 ms: about nine nodes
+  and their wires take a new place in a frame where `main` moves one. Its
+  95th percentile frame at that speed is 16.8 ms, against 33.4 ms on `main`.
+- **The settle after a release costs about twice `main`'s in Space mode.** It
+  is a second of drawn frames where `main` redraws once. That is the price of
+  the bounce.
+- **A pan in Space mode costs 2 ms more than on `main`, and half as much
+  again on the slow CPU.** It redraws the sky, at most once a frame.
+- **Idle is unchanged.** Nothing runs.
+
+The budget set at the start was script plus layout per move at or under the
+figure before. Both modes meet it. It was the wrong budget for Space mode,
+where the cost is style and compositing, and the rounds below found that
+before the plan did.
+
+How Space mode got here from 87 ms per move on the slow CPU:
+
+- **The veil, 87 to 67 ms.** A trace of the main thread showed that the sky
+  canvas is a compositor layer of its own, and that Chromium must put
+  whatever paints over a layer into layers too. It grouped the wires and
+  nodes over the sky into 11 of them by how near they lay, and those groups
+  changed with every node that moved, so every frame laid the layers out
+  again, committed them, and drew two of them at the full size of the graph.
+  An unseen sheet over the sky (`.graph-veil`, black at one part in 255) now
+  paints the whole window first, and everything over the sky merges into its
+  one layer: 16 layers during a drag became 7. A test in
+  `tests/ui/editor-theme.spec.cjs` counts the layers during a drag at Fit, so
+  a browser that stops merging them shows up there. Drawing the sky as tiled
+  CSS background images instead, with no canvas and no veil, was tried: it
+  took 15% off the main thread and doubled the work of the raster threads,
+  so the canvas stays.
+- **A shorter reach, 67 to 53 ms.** The pull went from three wires deep to
+  two and then to one.
+- **Whole pixels, 53 to 43 ms.** A node off its anchor is drawn in steps of
+  one screen pixel, not half of one, so a node that creeps the last few
+  units home takes a new transform on fewer frames, and text is never drawn
+  between two pixels.
+
+The first build did not meet even the script budget: script was 32 ms and
+style 31 ms per move at full speed, and the 95th percentile frame was 33 ms.
+A pull faded along the wires but reached most of the graph, so every frame
+gave most nodes a new transform a fraction of a pixel from the last, and a
+layout read in the same frame recalculated their styles. The second build
+routed every moving wire anew on every frame.
 
 ## Review rounds
 
@@ -283,6 +293,7 @@ evidence of each round is kept outside the repository.
 | 3 | 7 | 7 | 8 | 6 | 7 | 8 | 8 | 8 |
 | 4 | 7 | 7 | 8 | 6 | 7 | 6 | 7 | 7 |
 | 5 | 7.5 | 7 | 8.5 | 6.5 | 7.5 | 7 | 7.5 | 7.5 |
+| 6 | 7 | 7 | 8 | 7 | 8 | 7 | 6 | 6 |
 
 Round 1 found that wires pulled free nodes onto each other during a drag,
 that the nodes which stepped aside sprang back under the node just dropped,
@@ -355,3 +366,26 @@ throttled cost from 66.5 to 61.9 ms per move. Measured after: a hold moves
 19 nodes in Space mode and 5 in Light mode, and a quick drag 17 and 7. The
 reviewer also asked for a guard on the veil, which is the layer test named
 under Measurements.
+
+Round 6 measured `main` again and found the plan's "before" figures stale:
+they came from an earlier sitting on a busier machine, and against a fresh
+`main` a drag in Space mode cost 0.7 ms more per move, not less, and 1.6
+times as much with the CPU throttled. It also counted 21 nodes moved by one
+held node in Space mode and three in Light mode, and called the veil and the
+layers of rules in `physics.ts` hard to maintain. What changed: the pull
+reaches only the nodes wired straight to the dragged one, which also removed
+the search over wires that shared it out; Light mode has no pull and no
+slide off another node, so a drag there moves one node, as on `main`;
+offsets are drawn in whole pixels; a wire's copy above the nodes is updated
+in place and not rebuilt each frame; and Measurements is rewritten from one
+sitting, with the budget's blind spot named. Measured after: a held node
+moves 12 others in Space mode, 8 of them by more than two units, and none in
+Light mode, and the throttled drag in Space mode costs 42.8 ms per move
+against `main`'s 38.9.
+
+Left as it is, with the reason: the veil (the alternative was measured and
+is worse), and the slide of a node set down on another in Space mode. The
+slide moves the author's own node off the spot it was let go on, by 74 to
+166 units in the drops measured, which nobody asked for. Without it the
+nodes that stepped aside spring back underneath the dropped node. That is
+the product owner's call and is flagged for them.
