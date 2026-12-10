@@ -385,6 +385,29 @@ export function freeSpot(want: Point, size: Size, others: readonly Rect[], down 
   return { x: Math.round(want.x), y: Math.round(want.y) };
 }
 
+/**
+ * The free spot nearest to `want` for a box of its size, in any direction:
+ * where it clears every rect in `others` by the clearance. A box moved the
+ * least way out of the others' way ends beside one of them along x or keeps
+ * its own x, and the same along y, so those pairings are the candidates.
+ * Whole units when `want` and `others` are.
+ */
+export function nearestFree(want: Rect, others: readonly Rect[]): Point {
+  const gap = spacing.clearance;
+  const xs = [want.x, ...others.flatMap(rect => [Math.floor(rect.x - want.width - gap), Math.ceil(rect.x + rect.width + gap)])];
+  const ys = [want.y, ...others.flatMap(rect => [Math.floor(rect.y - want.height - gap), Math.ceil(rect.y + rect.height + gap)])];
+  let best: Point = { x: want.x, y: want.y }, least = Infinity;
+  for (const x of xs) {
+    for (const y of ys) {
+      const distance = Math.hypot(x - want.x, y - want.y);
+      if (distance >= least || others.some(rect => overlaps({ ...want, x, y }, rect, gap))) continue;
+      best = { x, y };
+      least = distance;
+    }
+  }
+  return best;
+}
+
 /** Nodes left and right of a node along its wires: what flows into it, and what it flows into. */
 function neighbours(graph: Graph, key: string): { before: string[]; after: string[] } {
   const [kind, name] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];

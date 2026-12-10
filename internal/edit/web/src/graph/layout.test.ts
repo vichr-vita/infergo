@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, bentPath, besideNeighbours, detourAround, heldRoute, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, bentPath, besideNeighbours, detourAround, heldRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -402,4 +402,17 @@ test('a held wire is one curve whichever way it runs, and the routed curve when 
   const back = heldRoute(right, left).d;
   assert.match(back, /^M400,98 C[^CLQ]+$/, 'a backward one loops round in a single curve');
   assert.ok(wireRoute(right, left).d.includes('L'), 'where the route takes a detour of straight runs');
+});
+
+test('the nearest free spot is the least move out of the way, sideways when the column is full', () => {
+  const box = (x: number, y: number): Rect => ({ x, y, width: 200, height: 36 });
+  const gap = spacing.clearance;
+  // On one node, a little below its middle: straight down.
+  assert.deepEqual(nearestFree(box(0, 10), [box(0, 0)]), { x: 0, y: 36 + gap });
+  assert.deepEqual(nearestFree(box(300, 300), [box(0, 0)]), { x: 300, y: 300 }, 'a free spot is kept');
+  // In a full column, with a node above and below as far as it goes: out to the side, not past the whole column.
+  const column = Array.from({ length: 9 }, (_, index) => box(0, (index - 4) * 48));
+  const beside = nearestFree(box(150, 0), column);
+  assert.deepEqual(beside, { x: 200 + gap, y: 0 });
+  assert.ok(!column.some(rect => overlaps({ ...box(0, 0), ...beside }, rect, gap)));
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { motion, Simulation, type Body, type Link } from './physics';
+import { springs, Simulation, type Body, type Link } from './physics';
 
 const frame = 1 / 60;
 
@@ -35,7 +35,7 @@ test('a dragged body leads its wired neighbours a little way, each hop less, and
   settle(simulation);
   assert.equal(simulation.awake, false, 'asleep while held still');
   const [first, second, third] = ['n1', 'n2', 'n3'].map(key => simulation.offset(key)!.y);
-  assert.ok(first! > 20 && first! < motion.reach / 2, `the neighbour follows part of the way: ${first}`);
+  assert.ok(first! > 20 && first! < springs.reach / 2, `the neighbour follows part of the way: ${first}`);
   assert.ok(second! > 1 && second! < first! / 2 && third! < second!, `each hop follows less: ${first}, ${second}, ${third}`);
   assert.equal(simulation.offset('n0'), undefined, 'the held body is on its anchor, which the pointer moves');
   assert.equal(simulation.offset('apart'), undefined, 'a body with no wire to it does not move');
@@ -97,7 +97,7 @@ test('a wire that runs left to right at rest never folds, however its ends are t
   settle(simulation, 6, () => {
     narrowest = Math.min(narrowest, x('n1', 1) - (x('n0', 0) + 200), x('n2', 2) - (x('n1', 1) + 200));
   });
-  assert.ok(narrowest >= motion.flowGap - 1e-6, `the narrowest gap between a source and its target: ${narrowest}`);
+  assert.ok(narrowest >= springs.flowGap - 1e-6, `the narrowest gap between a source and its target: ${narrowest}`);
   assert.deepEqual(simulation.displaced(), []);
 });
 
@@ -201,7 +201,7 @@ test('a wire never pulls a body into another: it stops a margin short and hangs 
   assert.equal(simulation.awake, false, 'asleep while held still');
   assert.equal(simulation.offset('bystander'), undefined, 'nothing pushes the bystander');
   const pulled = simulation.offset('pulled')!.y;
-  assert.ok(Math.abs(pulled - (30 - motion.margin)) < 0.5, `the pulled body stops a margin short of the bystander: ${pulled}`);
+  assert.ok(Math.abs(pulled - (30 - springs.margin)) < 0.5, `the pulled body stops a margin short of the bystander: ${pulled}`);
 });
 
 test('the calm springs follow less far and return without overshooting', () => {
@@ -274,4 +274,22 @@ test('let go, the pull stays in the neighbourhood of what was held, and so does 
   settle(simulation, 6, () => { near = Math.max(near, Math.abs(simulation.offset('n4')?.y ?? 0)); stirred ||= !!simulation.offset('n1'); });
   assert.ok(near > 1, `the kicked body's neighbour follows: ${near}`);
   assert.equal(stirred, false, 'a body four wires from the kick does not');
+});
+
+test('a body pulled against one that made room stops a margin from it and hangs still', () => {
+  const simulation = new Simulation();
+  // The held body is dragged down onto `aside`, which steps down. `pulled` is wired to the held body, lies beside
+  // it and above `aside`, and follows it down until `aside` is in its way.
+  const bodies: Body[] = [
+    { keys: ['held'], rect: { x: 0, y: 0, width: 200, height: 36 } },
+    { keys: ['aside'], rect: { x: 150, y: 150, width: 200, height: 36 } },
+    { keys: ['pulled'], rect: { x: 260, y: 100, width: 200, height: 36 } },
+  ];
+  simulation.setWorld(bodies, [{ from: 0, to: 2 }], 0);
+  simulation.drag({ x: 0, y: 130 });
+  const frames = settle(simulation);
+  assert.equal(simulation.awake, false, `asleep while held still, after ${frames} frames`);
+  const aside = 150 + simulation.offset('aside')!.y, pulled = 100 + simulation.offset('pulled')!.y;
+  assert.ok(aside >= 130 + 36, `aside has stepped down from under the held body: ${aside}`);
+  assert.ok(Math.abs(aside - (pulled + 36) - springs.margin) < 1, `pulled hangs a margin above it: ${pulled + 36} against ${aside}`);
 });

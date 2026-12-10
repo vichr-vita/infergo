@@ -21,7 +21,7 @@ export type Layer = { tile: number; count: number; pan: number; zoom: number; ra
 export const layers: readonly Layer[] = [
   { tile: 2048, count: 620, pan: 0.03, zoom: 0.02, radius: [0.45, 0.8], alpha: [0.25, 0.55] },
   { tile: 2304, count: 240, pan: 0.08, zoom: 0.05, radius: [0.6, 1.05], alpha: [0.4, 0.75] },
-  { tile: 2560, count: 96, pan: 0.16, zoom: 0.1, radius: [0.8, 1.7], alpha: [0.55, 0.95] },
+  { tile: 2560, count: 140, pan: 0.16, zoom: 0.1, radius: [0.8, 1.7], alpha: [0.55, 0.95] },
 ];
 
 /** A star at least this large, in CSS pixels, is one of the bright ones and has a halo `haloReach` times its radius. */

@@ -41,7 +41,7 @@ import { Forms, type Place, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
+  arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
@@ -133,7 +133,7 @@ const impulse = { snap: 340, shock: 380, shockReach: 340 };
 const drawnStep = 0.5;
 
 /** The first draw in Space: every node starts this share of its distance from the middle further out, at most `spreadMost` units. */
-const arrival = { spread: 0.16, spreadMost: 90 };
+const arrival = { spread: 0.3, spreadMost: 160 };
 
 const onAnchor: Point = { x: 0, y: 0 };
 
@@ -756,8 +756,8 @@ class Canvas {
     if (awake) { this.#frame = requestAnimationFrame(next => this.#tick(next)); return; }
     this.#frame = undefined;
     this.#onFrame = undefined;
-    // A glide moved every node on its own; at rest they are bodies again.
-    if (gliding) this.#syncWorld();
+    // A glide moved every node on its own; at rest they are bodies again, and the wires take their routes.
+    if (gliding) { this.#syncWorld(); this.#drawWires(this.#store.state); }
   }
 
   /** Redraws the nodes the simulation has moved since they were last drawn, and the wires at their ports. */
@@ -812,9 +812,11 @@ class Canvas {
     this.#drawPositions();
   }
 
-  /** The first draw in Space: the graph settles in from a spread about its middle. Light draws it in place. */
+  /** The first draw in Space: the graph fades in as it gathers from a spread about its middle. Light draws it in place. */
   #arrive() {
     if (!this.#lively() || this.#sim.calm || !this.#positions.size) return;
+    this.#scene.classList.add('arriving');
+    setTimeout(() => this.#scene.classList.remove('arriving'), freshFor);
     const bounds = this.#bounds();
     const middle = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
     const from = new Map<string, Point>();
@@ -1480,7 +1482,9 @@ class Canvas {
    * and then bent to where they are drawn now (#bend), so its shape holds
    * while the simulation moves them: only a move of an anchor routes it anew.
    * The wires of a node under the pointer are plain curves until it is let go
-   * (`heldRoute`), so none of them changes route in the middle of a drag.
+   * (`heldRoute`), so none of them changes route in the middle of a drag, and
+   * so is every wire during a glide, where a route bent across the distance
+   * the nodes travel would not be one.
    */
   #drawWires(state: State, only?: ReadonlySet<string>) {
     const { graph } = state;
@@ -1496,6 +1500,7 @@ class Canvas {
     if (!only) this.#routes.clear();
     const press = this.#press?.moved ? this.#press : undefined;
     const held = new Set(press ? [press.key, ...press.carried.map(result => result.key)] : []);
+    const gliding = this.#sim.gliding;
     for (const edge of graph.edges) {
       const key = edgeKey(edge);
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
@@ -1510,7 +1515,7 @@ class Canvas {
       const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
       const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
       const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
-      const route = held.has(from) || held.has(to) ? heldRoute(source, target, edge.kind === 'produce') : wireRoute(source, target, edge.kind === 'produce', nodes, others);
+      const route = gliding || held.has(from) || held.has(to) ? heldRoute(source, target, edge.kind === 'produce') : wireRoute(source, target, edge.kind === 'produce', nodes, others);
       this.#routes.set(key, { d: route.d, head: arrowPath(target), from, to });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
@@ -1989,7 +1994,7 @@ class Canvas {
 
   /**
    * A node set down on top of another does not stay there: it and the results
-   * it carries take the nearest free spot above or below, as a new node does.
+   * it carries take the nearest free spot, whichever way that lies.
    * Returns the node and how far its anchor moved, or undefined when the spot
    * was free.
    */
@@ -1999,7 +2004,7 @@ class Canvas {
     const own = boundsOf([...keys].flatMap(key => rects.get(key) ?? []));
     const others = [...rects].flatMap(([key, rect]) => keys.has(key) ? [] : [rect]);
     if (!own || !others.some(rect => overlaps(own, rect))) return undefined;
-    const free = freeSpot(own, own, others);
+    const free = nearestFree(own, others);
     const by = { x: free.x - own.x, y: free.y - own.y };
     for (const key of keys) {
       const at = this.#positions.get(key);
@@ -2014,9 +2019,13 @@ class Canvas {
       this.#press = undefined;
       if (press.moved) {
         this.#endMove(press);
-        this.#letGo(false, this.#clearDrop(press));
+        const slid = this.#clearDrop(press);
+        this.#letGo(false, slid);
         this.#view.setBounds(this.#bounds());
         this.#save();
+        // The free spot may lie outside the window: the view follows the node there.
+        const rect = slid && this.#drawnRect(press.key);
+        if (rect) this.#reveal(rect);
       } else {
         const key = press.key;
         this.#store.select(key.startsWith('rule:') ? { rule: keyName(key) } : { fact: keyName(key) });

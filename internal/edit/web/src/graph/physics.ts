@@ -15,7 +15,7 @@ export type Body = { keys: readonly string[]; rect: Rect };
 export type Link = { from: number; to: number };
 
 /** Distances are canvas units, times seconds. */
-export const motion = {
+export const springs = {
   /**
    * The step is fixed, so the graph hangs still where pulls and pushes balance, whatever the frame rate; it is short
    * enough that every frame of a 240 Hz display has one. A frame takes at most `maxSteps`, so a stalled one cannot
@@ -59,7 +59,10 @@ export const motion = {
   restSpeed: 2,
   /** While a body is held, the rest hang where the pulls balance: at rest once a frame moves none of them this far. */
   restShift: 0.02,
-  /** With nothing held, the simulation rests after this long whatever its state: a net under the tests of convergence. */
+  /**
+   * The simulation rests this long after it was last disturbed, whatever its state: a net under the tests of
+   * convergence. With a body held, the rest stay where they hang.
+   */
   timeout: 4,
 };
 
@@ -67,9 +70,9 @@ type State = { x: number; y: number; vx: number; vy: number };
 
 const still = (): State => ({ x: 0, y: 0, vx: 0, vy: 0 });
 
-/** The saturating pull of a wire: the difference itself while small, never longer than `motion.reach`. */
+/** The saturating pull of a wire: the difference itself while small, never longer than `springs.reach`. */
 function pull(dx: number, dy: number): Point {
-  const scale = motion.reach / (motion.reach + Math.hypot(dx, dy));
+  const scale = springs.reach / (springs.reach + Math.hypot(dx, dy));
   return { x: dx * scale, y: dy * scale };
 }
 
@@ -78,7 +81,7 @@ export class Simulation {
   #links: Link[] = [];
   /** For each link, how far its source may gain on its target along x; undefined for a wire that runs backwards at rest. */
   #room: (number | undefined)[] = [];
-  /** For each link, its share of the pull: see `motion.hops`. */
+  /** For each link, its share of the pull: see `springs.hops`. */
   #shares: number[] = [];
   /** The nodes the motion under way started from: the held body's, and those kicked or displaced since the last rest. */
   #sources = new Set<string>();
@@ -91,7 +94,7 @@ export class Simulation {
   /** True while every node moves on its own, back to its anchor: see glide. */
   #gliding = false;
   #awake = false;
-  /** Seconds awake with nothing held. */
+  /** Seconds awake since the last disturbance. */
   #elapsed = 0;
   /** Time handed to advance and not yet stepped through. */
   #owed = 0;
@@ -136,12 +139,12 @@ export class Simulation {
     this.#together = new Set();
     for (let low = 0; low < bodies.length; low++) {
       for (let high = low + 1; high < bodies.length; high++) {
-        if (overlaps(bodies[low]!.rect, bodies[high]!.rect, motion.margin)) this.#together.add(low * bodies.length + high);
+        if (overlaps(bodies[low]!.rect, bodies[high]!.rect, springs.margin)) this.#together.add(low * bodies.length + high);
       }
     }
     this.#room = this.#links.map(({ from, to }) => {
       const gap = bodies[to]!.rect.x - (bodies[from]!.rect.x + bodies[from]!.rect.width);
-      return gap >= 0 ? gap - Math.min(gap, motion.flowGap) : undefined;
+      return gap >= 0 ? gap - Math.min(gap, springs.flowGap) : undefined;
     });
     if (held >= 0) this.#sources = new Set(bodies[held]!.keys);
     this.#share();
@@ -152,7 +155,7 @@ export class Simulation {
   #share() {
     const hops = this.#bodies.map(body => body.keys.some(key => this.#sources.has(key)) ? 0 : Infinity);
     let reached = hops.flatMap((hop, index) => hop ? [] : [index]);
-    for (let hop = 1; reached.length && hop < motion.hops.length; hop++) {
+    for (let hop = 1; reached.length && hop < springs.hops.length; hop++) {
       const next: number[] = [];
       for (const { from, to } of this.#links) {
         for (const [near, far] of [[from, to], [to, from]] as const) {
@@ -161,7 +164,7 @@ export class Simulation {
       }
       reached = next;
     }
-    this.#shares = this.#links.map(({ from, to }) => motion.hops[Math.min(hops[from]!, hops[to]!)] ?? 0);
+    this.#shares = this.#links.map(({ from, to }) => springs.hops[Math.min(hops[from]!, hops[to]!)] ?? 0);
   }
 
   /** Counts the body `index` among those the motion started from, unless a body is held: then the motion is its. */
@@ -220,7 +223,7 @@ export class Simulation {
     const index = this.#index.get(key);
     const state = index === undefined || index === this.#held ? undefined : this.#states[index];
     if (!state) return;
-    const share = this.calm ? motion.calmKick : 1;
+    const share = this.calm ? springs.calmKick : 1;
     state.vx += velocity.x * share;
     state.vy += velocity.y * share;
     this.#startFrom(index!);
@@ -264,13 +267,13 @@ export class Simulation {
   /** Advances by one frame of `seconds`. Returns whether the simulation is still awake. */
   advance(seconds: number): boolean {
     if (!this.#awake) return false;
-    this.#owed = Math.min(this.#owed + Math.max(seconds, 0), motion.step * motion.maxSteps);
+    this.#owed = Math.min(this.#owed + Math.max(seconds, 0), springs.step * springs.maxSteps);
     const before = this.#states.map(state => ({ x: state.x, y: state.y }));
     // The small slack keeps a frame of exactly n steps from taking n - 1 to rounding.
-    if (this.#owed < motion.step * 0.999) return true;
-    for (; this.#owed >= motion.step * 0.999; this.#owed -= motion.step) {
-      this.#step(motion.step);
-      if (this.#held < 0) this.#elapsed += motion.step;
+    if (this.#owed < springs.step * 0.999) return true;
+    for (; this.#owed >= springs.step * 0.999; this.#owed -= springs.step) {
+      this.#step(springs.step);
+      this.#elapsed += springs.step;
     }
     let speed = 0, offset = 0, shift = 0;
     for (const [index, state] of this.#states.entries()) {
@@ -281,8 +284,8 @@ export class Simulation {
     }
     if (this.#held >= 0) {
       // Held still, nothing more needs drawing until the pointer moves again (drag wakes the simulation).
-      if (shift < motion.restShift) this.#awake = false;
-    } else if ((speed < motion.restSpeed && offset < motion.restOffset) || this.#elapsed > motion.timeout) {
+      if (shift < springs.restShift || this.#elapsed > springs.timeout) this.#awake = false;
+    } else if ((speed < springs.restSpeed && offset < springs.restOffset) || this.#elapsed > springs.timeout) {
       this.rest();
     }
     return this.#awake;
@@ -298,9 +301,9 @@ export class Simulation {
   #step(h: number) {
     const states = this.#states, held = this.#held;
     const ax = new Float64Array(states.length), ay = new Float64Array(states.length);
-    const stiffness = this.#gliding ? motion.glideStiffness : motion.stiffness;
-    const damping = this.#gliding ? motion.glideDamping : this.calm ? motion.calmDamping : motion.damping;
-    const coupling = this.calm ? motion.calmCoupling : motion.coupling;
+    const stiffness = this.#gliding ? springs.glideStiffness : springs.stiffness;
+    const damping = this.#gliding ? springs.glideDamping : this.calm ? springs.calmDamping : springs.damping;
+    const coupling = this.calm ? springs.calmCoupling : springs.coupling;
     for (const [index, state] of states.entries()) {
       ax[index] = -stiffness * state.x - damping * state.vx;
       ay[index] = -stiffness * state.y - damping * state.vy;
@@ -352,26 +355,29 @@ export class Simulation {
         for (let index = 0; index < count; index++) {
           if (settled.has(index) || this.#together.has(Math.min(wall, index) * count + Math.max(wall, index))) continue;
           const b = this.#box(index);
-          const overX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + motion.margin;
-          const overY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + motion.margin;
+          const overX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + springs.margin;
+          const overY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + springs.margin;
           if (overX <= 0 || overY <= 0) continue;
           const state = states[index]!, rect = this.#bodies[index]!.rect;
-          // The four ways out, each as the offset along its axis at which the body is clear of the wall on that side:
-          // left, right, up, down. Zero where its anchor is clear already.
+          // The four ways out, each as the offset along its axis at which the body just clears the wall on that
+          // side: left, right, up, down.
           const ways = [
-            Math.min(0, a.x - motion.margin - rect.width - rect.x), Math.max(0, a.x + a.width + motion.margin - rect.x),
-            Math.min(0, a.y - motion.margin - rect.height - rect.y), Math.max(0, a.y + a.height + motion.margin - rect.y),
+            a.x - springs.margin - rect.width - rect.x, a.x + a.width + springs.margin - rect.x,
+            a.y - springs.margin - rect.height - rect.y, a.y + a.height + springs.margin - rect.y,
           ];
+          // How far from its anchor each leaves it: no way at all where the anchor is clear on that side already.
+          const far = (side: number) => side % 2 ? Math.max(0, ways[side]!) : Math.max(0, -ways[side]!);
           // The one it is already leaving by is the side its centre lies on, along the axis of least overlap.
           const current = overX < overY ? (b.x + b.width / 2 < a.x + a.width / 2 ? 0 : 1) : (b.y + b.height / 2 < a.y + a.height / 2 ? 2 : 3);
           let best = current;
-          for (const [other, way] of ways.entries()) if (Math.abs(way) < Math.abs(ways[best]!) - (best === current ? motion.sideHold : 0)) best = other;
+          for (let side = 0; side < 4; side++) if (far(side) < far(best) - (best === current ? springs.sideHold : 0)) best = side;
+          // It moves toward where it just clears the wall and no further: the way home from there is its spring's.
           if (best < 2) {
-            const shift = (ways[best]! - state.x) * motion.giveWay;
+            const shift = (ways[best]! - state.x) * springs.giveWay;
             state.x += shift;
             if (state.vx * shift < 0) state.vx = 0;
           } else {
-            const shift = (ways[best]! - state.y) * motion.giveWay;
+            const shift = (ways[best]! - state.y) * springs.giveWay;
             state.y += shift;
             if (state.vy * shift < 0) state.vy = 0;
           }
@@ -395,7 +401,7 @@ export class Simulation {
   // shortcut: every pair is looked at on every step, here and in #makeRoom and setWorld, which is a few thousand
   // box tests for the tens of nodes a ruleset has; bucket the bodies in a grid when rulesets reach a thousand nodes.
   #keepApart(parted?: ReadonlySet<number>) {
-    const bodies = this.#bodies, states = this.#states, count = bodies.length, margin = motion.margin;
+    const bodies = this.#bodies, states = this.#states, count = bodies.length, margin = springs.margin;
     for (let low = 0; low < count; low++) {
       for (let high = low + 1; high < count; high++) {
         const a = states[low]!, b = states[high]!;
