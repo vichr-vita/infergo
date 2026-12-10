@@ -49,14 +49,14 @@ test('in Space a dragged rule tugs the nodes wired to it and nudges aside the on
   const before = await positions(page);
   const idle = (await motion(page)).frames;
 
-  await pickUp(page, 'BaseBonus', { x: 30, y: -180 });
+  await pickUp(page, 'BaseBonus', { x: 30, y: -120 });
   // Held still, the graph hangs where the pulls balance, and then nothing more is drawn.
   await atRest(page);
   const held = await motion(page);
   expect(held.frames).toBeGreaterThan(idle);
   // The rule that reads its result has followed it part of the way up.
   expect(held.offsets['rule:PerformanceBonus'].y).toBeLessThan(-5);
-  expect(held.offsets['rule:PerformanceBonus'].y).toBeGreaterThan(-50);
+  expect(held.offsets['rule:PerformanceBonus'].y).toBeGreaterThan(-70);
   // The rule it now hangs over has stepped out of its way, up or down, by the side that has room.
   expect(Math.abs(held.offsets['rule:ExceptionalPerformance'].y)).toBeGreaterThan(5);
   // The dragged rule and the result stacked under it are where the pointer put them, with no offset of their own.

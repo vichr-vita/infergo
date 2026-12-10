@@ -26,7 +26,7 @@ test('an undisturbed graph is asleep and on its anchors', () => {
   assert.deepEqual(simulation.displaced(), []);
 });
 
-test('a dragged body leads the bodies wired to it a little way and no others, and they hang there while it is held still', () => {
+test('a dragged body leads the whole chain wired to it, each body less than the one before, and they hang there while it is held still', () => {
   const simulation = new Simulation();
   const { bodies, links } = chain(4);
   bodies.push({ keys: ['apart'], rect: { x: 0, y: 400, width: 200, height: 36 } });
@@ -34,9 +34,10 @@ test('a dragged body leads the bodies wired to it a little way and no others, an
   simulation.drag({ x: 0, y: 300 });
   settle(simulation);
   assert.equal(simulation.awake, false, 'asleep while held still');
-  const first = simulation.offset('n1')!.y;
-  assert.ok(first > 20 && first < 45, `the neighbour follows a few dozen units and no more: ${first}`);
-  assert.equal(simulation.offset('n2'), undefined, 'a body two wires away does not move');
+  const [first, second, third] = ['n1', 'n2', 'n3'].map(key => simulation.offset(key)!.y);
+  assert.ok(first! > 40 && first! < 70, `the neighbour follows by about a row and no more: ${first}`);
+  assert.ok(second! > 15 && second! < first! / 2, `the body two wires away follows less than half as far: ${second}`);
+  assert.ok(third! > 5 && third! < second!, `and the last one, which has no wire holding it back, less again: ${third}`);
   assert.equal(simulation.offset('n0'), undefined, 'the held body is on its anchor, which the pointer moves');
   assert.equal(simulation.offset('apart'), undefined, 'a body with no wire to it does not move');
   // The next move of the pointer wakes it.
@@ -139,7 +140,7 @@ test('a body the held one is dragged across steps aside, then slips back behind 
   }
   settle(simulation);
   assert.ok(furthest > 10 && furthest < 60, `it moved aside, never far from its anchor: ${furthest}`);
-  assert.ok(Math.abs(simulation.offset('inTheWay')?.y ?? 0) < 0.01, 'and is back on its anchor once the held body has passed');
+  assert.ok(Math.abs(simulation.offset('inTheWay')?.y ?? 0) < springs.restOffset, 'and is back on its anchor, to less than draws, once the held body has passed');
 });
 
 test('a body in the way of the held one leaves by a side where it has room, stays where it has none, and pushes nothing on', () => {
@@ -172,7 +173,7 @@ test('a body in the way of the held one leaves by a side where it has room, stay
   assert.deepEqual(boxedIn.displaced().filter(key => key !== 'upper'), [], 'and none of its neighbours moved for it');
 });
 
-test('a body that leans after the held one stops at the room its wire has and never moves the body it is wired from', () => {
+test('a body that leans after the held one never gains on the body it is wired from by more than its wire has room', () => {
   const simulation = new Simulation();
   // Twelve units between source and target leave the wire four of room. The target sits a row lower, so only the
   // flow limits it and not the margin between two boxes.
@@ -182,13 +183,13 @@ test('a body that leans after the held one stops at the room its wire has and ne
     { keys: ['held'], rect: { x: 452, y: 60, width: 200, height: 36 } },
   ];
   simulation.setWorld(bodies, [{ from: 0, to: 1 }, { from: 1, to: 2 }], 2);
-  let moved = false;
+  let closest = 0;
   simulation.drag({ x: -500, y: 200 });
-  settle(simulation, 6, () => { moved ||= !!simulation.offset('source'); });
-  const lean = simulation.offset('target')!;
-  assert.ok(lean.y > 10, `the target leans down after the held body: ${lean.y}`);
-  assert.ok(lean.x >= -4.001 && lean.x < 0, `and left only as far as its wire has room: ${lean.x}`);
-  assert.equal(moved, false, 'the source never moves');
+  settle(simulation, 6, () => { closest = Math.min(closest, (simulation.offset('target')?.x ?? 0) - (simulation.offset('source')?.x ?? 0)); });
+  const lean = simulation.offset('target')!, before = simulation.offset('source')!;
+  assert.ok(lean.y > 10 && lean.x < -4, `the target leans down and left after the held body: ${lean.x}, ${lean.y}`);
+  assert.ok(before.x < 0 && before.x > lean.x, `and its source after it, less far: ${before.x}`);
+  assert.ok(closest >= -4.001, `the target never closes on its source by more than the four units of room: ${closest}`);
 });
 
 test('a glide returns every node on its own, all in step, and without overshooting by more than a unit', () => {
@@ -259,7 +260,7 @@ test('in Light nothing follows the held body or steps aside for it', () => {
   assert.deepEqual(simulation.displaced(), []);
 });
 
-test('let go, the pull stays in the neighbourhood of what was held, and a kick moves the kicked body alone', () => {
+test('let go, the wires pull no more: every body swings home in step, and a kick moves the kicked body alone', () => {
   const simulation = new Simulation();
   const { bodies, links } = chain(6);
   simulation.setWorld(bodies, links, 0);
@@ -267,9 +268,17 @@ test('let go, the pull stays in the neighbourhood of what was held, and a kick m
   settle(simulation);
   simulation.release(false);
   simulation.setWorld([{ keys: ['n0'], rect: { ...bodies[0]!.rect, y: 400 } }, ...bodies.slice(1)], links);
-  let stirred = false;
-  settle(simulation, 6, () => { stirred ||= !!simulation.offset('n4') || !!simulation.offset('n5'); });
-  assert.equal(stirred, false, 'bodies four and five wires away never move');
+  // Each body is its own spring with the same period, so the ratio between two of them holds all the way home.
+  const ratio = simulation.offset('n2')!.y / simulation.offset('n1')!.y;
+  let swings = 0, last = 1, stirred = false;
+  const frames = settle(simulation, 6, () => {
+    const near = simulation.offset('n1')?.y ?? 0, far = simulation.offset('n2')?.y ?? 0;
+    if (Math.abs(near) > 2) assert.ok(Math.abs(far / near - ratio) < 0.01, `in step: ${far / near} against ${ratio}`);
+    if (Math.abs(near) > 2 && Math.sign(near) !== last) { swings++; last = Math.sign(near); }
+  });
+  assert.ok(swings >= 3, `the neighbour passes its anchor and comes back, more than once: ${swings}`);
+  assert.ok(frames > 0.8 / frame && frames < 1.6 / frame, `at rest in about a second: ${frames} frames`);
+  assert.deepEqual(simulation.displaced(), []);
   simulation.kick('n5', { x: 0, y: 300 });
   let swung = 0;
   settle(simulation, 6, () => { swung = Math.max(swung, Math.abs(simulation.offset('n5')?.y ?? 0)); stirred ||= !!simulation.offset('n4'); });
