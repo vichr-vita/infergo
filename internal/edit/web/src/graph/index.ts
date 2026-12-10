@@ -275,7 +275,7 @@ class Canvas {
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
   /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
-  #routes = new Map<string, { route: Route; target: Rect; from: string; to: string }>();
+  #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; held?: { produce: boolean } }>();
   #minimap = new Minimap(centre => this.#centreOn(centre));
   #sky = new Starfield();
 
@@ -1536,8 +1536,9 @@ class Canvas {
       const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
       const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
       const produce = edge.kind === 'produce';
-      const route = gliding ? looseRoute(source, target, produce) : held.has(from) || held.has(to) ? heldRoute(source, target, produce) : wireRoute(source, target, produce, nodes, others);
-      this.#routes.set(key, { route, target, from, to });
+      const ofHeld = !gliding && (held.has(from) || held.has(to));
+      const route = gliding ? looseRoute(source, target, produce) : ofHeld ? heldRoute(source, target, produce) : wireRoute(source, target, produce, nodes, others);
+      this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
       setAttributes(group, { 'data-edge': key });
@@ -1546,17 +1547,25 @@ class Canvas {
     this.#drawWireStates(state);
   }
 
-  /** Draws wire `key` along its route, bent so that each end is where its node is drawn now (#shown). */
+  /**
+   * Draws wire `key` along its route, bent so that each end is where its node
+   * is drawn now (#shown). A held node's wire goes around nothing, so it is
+   * simply drawn again between the two nodes as shown: its turns stay round
+   * however its other end leans.
+   */
   #bend(key: string, group = this.#wires.get(key)) {
     const wire = this.#routes.get(key);
     if (!group || !wire) return;
     const from = this.#drift(wire.from), to = this.#drift(wire.to);
     const still = from === onAnchor && to === onAnchor;
-    const d = still ? wire.route.d : bentPath(wire.route.shape, from, to);
+    const target = still ? wire.target : { ...wire.target, x: wire.target.x + to.x, y: wire.target.y + to.y };
+    const d = still ? wire.route.d
+      : wire.held ? heldRoute({ ...wire.source, x: wire.source.x + from.x, y: wire.source.y + from.y }, target, wire.held.produce).d
+        : bentPath(wire.route.shape, from, to);
     const [hit, line, head] = group.children;
     setAttributes(hit!, { d });
     setAttributes(line!, { d });
-    setAttributes(head!, { d: arrowPath(still ? wire.target : { ...wire.target, x: wire.target.x + to.x, y: wire.target.y + to.y }) });
+    setAttributes(head!, { d: arrowPath(target) });
   }
 
   /**
