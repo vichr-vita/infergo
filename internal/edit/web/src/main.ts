@@ -152,7 +152,15 @@ function renderTitle(store: Store) {
     if (!collapse && picker.getAttribute('aria-expanded') === 'true') pop.close(false);
   };
 
-  new ResizeObserver(() => syncCollapse()).observe(title);
+  // Collapsing changes the title's own height, so the observer defers it to the
+  // next frame: a size change made inside its callback is one it cannot report
+  // in the same frame, and the browser raises a ResizeObserver loop error. The
+  // observer is still needed, because WebKit can fire the window's resize event
+  // frames after the layout changed.
+  let collapseFrame = 0;
+  new ResizeObserver(() => {
+    collapseFrame ||= requestAnimationFrame(() => { collapseFrame = 0; syncCollapse(); });
+  }).observe(title);
   addEventListener('resize', syncCollapse);
 
   store.watch(s => [s.model.package, s.model.files, s.backend, s.fileFilter], () => {
