@@ -64,7 +64,7 @@ src/shell.css        base styles and the shell's layout
 src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky)
 src/inspector/       region: the selected rule, fact, or edge
 src/history/         region: the undo journal, inside the History popover
-src/widgets/         shared parts: tooltip, toast, popover, combobox, inline forms
+src/widgets/         shared parts: tooltip, toast, popover, context menu, combobox, inline forms
 ```
 
 ## The page
@@ -333,9 +333,10 @@ Bubbling `CustomEvent`s on `document`:
 | `tooltip.ts` | `installTooltips()`, called once by `main.ts` |
 | `toast.ts` | `mountToast(host, store)`, called once by `main.ts` |
 | `popover.ts` | `popover(button, element, options)`: an anchored popover |
+| `menu.ts` | `provideMenu(root, provide)`, the context menu a region gives its root, and `closeMenu()`; `placeMenu`, `tidy`, and `step` are pure and unit tested |
 | `combobox.ts` | the ARIA combobox picker: the field keeps focus, arrows move `aria-activedescendant`, disabled options stay listed with their reason |
 | `inline.ts` | `inlineName` (rename in place) and `inlineConfirm`, the one delete question the inspector and the canvas share (focus starts on Keep) |
-| `actions.ts` | `applyAndSettle`, `stepAndSettle`, `previewWhileAimed`, `fixButton`, `plainKey`, `typingTarget` |
+| `actions.ts` | `applyAndSettle`, `stepAndSettle`, `previewWhileAimed`, `fixButton`, `copyText`, `plainKey`, `typingTarget` |
 | `names.ts`, `pickers.ts` | pure checks for names and types, and the Add read options with reasons; unit tested |
 
 **Tooltips.** Give any element, HTML or SVG, `data-tip="Text"` and optionally
@@ -348,6 +349,28 @@ nothing until the released pointer enters another element. It stays inside
 the viewport, never takes focus or pointer events, and is `aria-hidden`, so
 the control needs its own `aria-label`. Changing `data-tip` while it shows
 updates it.
+
+**Context menus.** A region calls `provideMenu(root, provide)` once in mount.
+A right-click, a 500 ms touch hold that moves less than 4 px, the ContextMenu
+key, or Shift+F10 inside `root` calls `provide` with the target, and it
+returns a `Menu` (its rows as `MenuItem`s) or undefined to keep the browser's
+menu. The provider focuses its target before it answers, and the canvas
+selects it too except for a long press (`via: 'touch'`), whose rows select
+when they run. A `Menu`'s `mark` carries `.menu-opener` while the menu is
+open, and `closed` runs when it closes, for a region that marks its target
+itself (the canvas draws a long-pressed wire as selected). `side` puts a
+keyboard menu below or beside its `anchor`, measured inside `room` (the canvas
+the inspector leaves free); a touch menu opens above or beside the anchor and
+the finger together. A
+Shift+right-click and any text field keep the browser's menu, and a menu with
+no rows suppresses it and opens nothing. The menu is one `#menu` element on
+`<body>`, placed by `placeMenu` inside the viewport. A row that cannot run
+shows its reason under its label; the row is named by its label alone
+(`aria-labelledby`) and described by the reason (`aria-describedby`). It takes focus and every
+key while open, and returns focus to the opener when a row is chosen (before
+the row runs), on Esc and Tab, and on a wheel, resize, or blur. A press
+outside closes it and leaves focus where the press put it. `main.ts` closes
+it when the model's revision changes or a fact is picked up.
 Never use `title`.
 
 **Toast.** One at a time, bottom centre of the canvas. A receipt shows its
