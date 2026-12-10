@@ -271,18 +271,26 @@ In Space mode the canvas has weight. A node's saved position is its anchor,
 and the canvas may draw it a little away from that anchor while something is
 moving. It always comes back to exactly the saved position.
 
-- In Space mode a dragged node tugs the nodes wired straight to it about 30
-  units, never 50, and no others, while it is held and after it is let go.
-  A node in its way steps aside, above or below and never sideways, where
-  it has room, and stays where it has none. No node is pushed or pulled
-  onto another, and one that lies under the held node is not pulled at all.
-  On release, everything but the dragged node springs back, overshooting
-  once. The dragged node itself stays exactly where it was let
-  go.
+- In Space mode a dragged node tugs the whole chain wired to it: the nodes
+  wired straight to it lean after it by up to about 57 units, theirs by
+  less than half that, and so on down. A node leans less where others hold
+  it by their wires or stand in its way. The left-to-right order of the
+  flow holds throughout. A node in the held one's way steps aside, above or
+  below and never sideways, by 100 units at most, where it has room, and
+  stays where it has none. No node is pushed or pulled onto another, and
+  one that lies under the held node is not pulled at all.
+- On release the wires pull no more. Everything but the dragged node swings
+  home on its own spring, all in step: past its anchor by a little under
+  half of how far it leaned, back, and past again, and it rests exactly on
+  its anchor after about a second. The dragged node itself stays exactly
+  where it was let go.
 - In both modes a node set down on top of another slides to the nearest free
-  spot on any side without passing it, when one lies within 96 units, and
-  that is the position saved. With no room that near it stays where it was
-  let go. The mode never decides where a node ends up.
+  spot in its own column, straight up or down, however far that is, and that
+  is the position saved. It covers no name and keeps its place in the flow.
+  The mode never decides where a node ends up.
+- While a node is in hand its wires show at half the strength of
+  `--primary`, mixed with `--edge`, so the loops a backward wire makes
+  around it are quieter than the node.
 - A new wire is `--primary` and 4 px for a moment. In Space mode it also
   pulls its two ends together once and carries one spark from its source to
   its target: a 6 px `--foreground` dot in an 18 px `--primary` halo at 35%,
@@ -301,8 +309,9 @@ moving. It always comes back to exactly the saved position.
   dragged node go around nothing but their own two nodes until it is let go,
   and then every wire takes its route again. Text never moves
   inside its node, and nothing blurs.
-- Nothing moves at rest. The canvas draws frames only while a node is away
-  from its anchor, and every effect is one-shot.
+- No node or wire moves at rest. The canvas draws frames only while a node
+  is away from its anchor, and every effect on the graph is one-shot. The
+  one thing that moves by itself is the Space sky (see Space mode).
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
 - Light mode is still. A drag moves only the dragged node. Nothing steps
@@ -349,8 +358,20 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   16% for the nearer ones, and spreads slightly with the zoom, so moving the
   view shows parallax. The sky repeats in tiles larger than the screen, so it
   has no edge.
-- The sky draws when the view or the mode changes and at no other time. It
-  never twinkles or drifts at rest.
+- The sky is alive, quietly. About one star in seven twinkles, the bright
+  ones more often: three times a second about a dozen of them take a new
+  brightness, between a quarter and all of their light. A shooting star
+  crosses a quarter of the sky in 0.7 s, the first one 7 s after the sky
+  comes alive and then one every 22 to 48 s: a 1.2 px line of `--star` that
+  fades in and out. Nothing drifts.
+- That is the only motion in the editor that nobody started, and the only
+  exception to the rule against running animation. It is kept cheap: a beat
+  draws only the small boxes around the stars that changed, three times a
+  second (30 for a shooting star, and only the box around its streak), never
+  the whole sky and never at the display's rate. It stands still while the tab is hidden, the
+  window has lost the focus, the author is dragging, or the canvas is moving
+  nodes, and always under `prefers-reduced-motion: reduce` and in Light
+  mode. Otherwise it draws only when the view or the mode changes.
 - Everything above it is opaque: nodes, the toolbar, the zoom group, the
   minimap, the inspector, popovers, and toasts. No star shows through, and
   text contrast is the same as on black.
@@ -387,7 +408,8 @@ weight 500 in `--muted-foreground`.
 ## Do not
 
 - No continuously running animation: no pulse, shimmer, spinner, or marching
-  dashes. The springs of the canvas stop when the graph is at rest.
+  dashes. The springs of the canvas stop when the graph is at rest. The one
+  exception is the Space sky, which twinkles under the limits in Space mode.
 - No gradients, glows, or blur, outside the Space sky and the glow of a
   selected or held node in Space mode.
 - No full sentences as permanent page text. No hint lines.

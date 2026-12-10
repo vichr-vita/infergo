@@ -138,17 +138,21 @@ another lands in the nearest free spot above or below. Organize lays out the
 whole graph left to right, keeps the zoom, and offers Undo. The page remembers
 your last pan and zoom for each ruleset.
 
-In Space mode the graph has some give. While you drag a node, the nodes wired
-to it lean after it and a node in its way steps aside. When you let go, only
-the node you dragged stays where you put it, and the others spring back to
-their own places. A new wire pulls its two ends together for a moment and
+In Space mode the graph has weight. While you drag a node, the whole chain
+wired to it leans after it, the nearest nodes most, and a node in its way
+steps aside. When you let go, only the node you dragged stays where you put
+it. The others swing back to their own places, wobble for about a second, and
+come to rest there. A new wire pulls its two ends together for a moment and
 sends a spark along itself, and a new node lands with a small ripple. Light
 mode has none of that: a drag moves only the node you hold. In both modes
 Organize glides the graph into its new layout, and a node you let go on top
-of another slides to a free spot when there is one close by. None of this changes
-a saved position, and nothing
-moves once the graph has settled. If your system asks for reduced motion, the
-page skips all of it: a drag moves only the node you hold, and Organize jumps.
+of another slides straight up or down to the nearest free spot in its column,
+so it never covers another node. None of this changes a saved position, and no
+node moves once the graph has settled. The sky behind the graph in Space mode
+is the one thing that moves by itself: some of its stars twinkle, and now and
+then a shooting star crosses. It stops while the tab is hidden or the window is
+not in front. If your system asks for reduced motion, the page skips all of it:
+a drag moves only the node you hold, Organize jumps, and the sky is still.
 
 Positions are saved in `infergo.layout.json` in the directory you run the
 command from, one node to a line, so diffs stay small. The page writes nothing

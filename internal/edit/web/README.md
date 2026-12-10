@@ -190,8 +190,16 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   the view that follows a share of the pan (`layers`, `placeLayer`). It draws
   once in the frame after the canvas calls `view` with a new view (a pan, a
   zoom, a resize), when the mode changes to Space, and when the device pixel
-  ratio changes, and at no other time. In Light mode it is hidden and `view`
-  only records the view. The brightest
+  ratio changes. It also draws by itself: `ambient.rate` times a second a
+  few of the stars that twinkle take a new brightness, and a shooting star
+  crosses now and then. Such a beat draws only the boxes that changed
+  (`#draw` clips to them), because a whole-window redraw is what costs.
+  That idle loop is a timer, not a frame loop, and `#breathe` stops it
+  while the tab is hidden, the window is unfocused, the user prefers reduced
+  motion, or the mode is Light; a beat is skipped while the canvas says it
+  is busy (the predicate passed to the constructor: motion running or a
+  drag in progress). In Light mode the sky is hidden and `view` only records
+  the view. The brightest
   stars get a halo, a sprite drawn once per colour and stamped under each.
   Space-only canvas styles live in `src/graph/space.css`: it drops the dot
   grid, gives the sky element two faint clouds as its CSS background, and
@@ -206,14 +214,16 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   or a rule with the results docked under it, and the canvas draws every node
   at anchor plus offset (`#shown`). Positions that are
   saved, navigated, fitted, or shown in the minimap are always anchors. A
-  dragged node is pinned to the pointer; the bodies wired to it follow it
-  part of the way, bodies in its way step up or down where they have room
-  and push nothing on, no wire pulls one body
-  onto another, and a forward wire never folds. A node that was let go stays
-  put until the graph rests: no wire pulls it. A node let go on top of
-  another takes the nearest free spot on any side, when one is within
-  `slideMost`, and slides there over the other (`#clearDrop`,
-  `nearestFree`), and the view follows if that is out of sight.
+  dragged node is pinned to the pointer; while it is held every wire pulls,
+  so the whole chain wired to it follows part of the way, each body less
+  than the one before. Bodies in its way step up or down where they have
+  room and push nothing on, no wire pulls one body onto another, and a
+  forward wire never folds. Let go, the wires pull no more and every body
+  swings home on its own spring. A node that was let go stays put until the
+  graph rests. A node let go on top of another takes the nearest free spot
+  in its own column, however far, and slides there (`#clearDrop`,
+  `nearestFree`); the bodies it passes step aside for it where they have
+  room, and the view follows if the spot is out of sight.
   Organize, Undo, and the first draw set the anchors and glide the offsets to
   zero, all in step. In Space mode a new wire and a placed node give one kick
   each (`Motion.snap`, `Motion.land`), with a spark along the wire and a ripple under the
@@ -392,7 +402,7 @@ Browser tests rely on these. Keep them stable.
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
 | `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, and `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest). `positions()` are the saved positions even while nodes are in motion |
-| `window.infergoSky` | read-only: `draws()`, how many times the sky has been drawn since the page loaded, so a test can tell that it draws on a pan and not at rest |
+| `window.infergoSky` | read-only: `draws()`, how many times the sky has been drawn since the page loaded, and `alive()`, whether its idle loop is running, so a test can tell how often it draws at rest and that it stops when it should |
 
 ## Focus rule
 
