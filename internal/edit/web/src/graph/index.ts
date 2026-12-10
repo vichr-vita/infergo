@@ -250,7 +250,7 @@ class Canvas {
   /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
   #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; held?: { produce: boolean } }>();
   #minimap = new Minimap(centre => this.#centreOn(centre));
-  #sky = new Starfield();
+  #sky = new Starfield(() => this.#motion.running || !!this.#press || !!this.#pull || !!this.#tile);
 
   #view: View;
   #forms: Forms;

@@ -116,6 +116,9 @@ export class Motion {
   /** Whether every node is gliding back to its anchor on its own: the canvas draws plain wires meanwhile. */
   get gliding(): boolean { return this.#sim.gliding; }
 
+  /** Whether the frame loop is running: something is moving by itself. */
+  get running(): boolean { return this.#frame !== undefined; }
+
   /** How far node `key` is from its anchor now; undefined on it. */
   offset(key: string): Point | undefined { return this.#sim.offset(key); }
 

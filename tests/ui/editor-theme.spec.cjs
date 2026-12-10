@@ -1,6 +1,7 @@
 // Light and Space mode: which one a first visit opens in, the top bar toggle
 // and the choice it keeps, and the sky behind the canvas in Space mode, which
-// draws only when the view changes and never shows through what sits above it.
+// twinkles while the window is looked at, otherwise draws only when the view
+// changes, and never shows through what sits above it.
 const { test, expect, ready, select, emptySpot, drag, atRest, centre, fit, ruleNode } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
@@ -57,14 +58,45 @@ test('a first visit follows the system until the toggle picks a mode, which a re
   expect(errors).toEqual([]);
 });
 
-test('the sky shows stars in Space mode, nothing in Light mode, and draws only when the view changes', async ({ page, editor }) => {
+test('the sky twinkles in Space mode a dozen times a second while the window is looked at, and stands still unfocused, hidden, under reduced motion, and in Light', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
   await expect(page.locator('.graph-sky')).toBeVisible();
   await expect.poll(() => litPixels(page)).toBeGreaterThan(100);
+  const alive = () => page.evaluate(() => window.infergoSky.alive());
+  /** How many times the sky is drawn while the page sits untouched for `ms`. */
+  const drawnIn = async ms => {
+    const start = await draws(page);
+    await page.waitForTimeout(ms);
+    return await draws(page) - start;
+  };
 
-  // At rest the sky is not drawn again.
+  // Untouched, the sky is drawn about twelve times a second, never at the display's rate, and its stars change.
+  expect(await alive()).toBe(true);
+  const twinkling = await page.locator('.graph-sky').evaluate(canvas => canvas.toDataURL());
+  const idle = await drawnIn(1000);
+  expect(idle).toBeGreaterThan(5);
+  expect(idle).toBeLessThan(16);
+  expect(await page.locator('.graph-sky').evaluate(canvas => canvas.toDataURL())).not.toBe(twinkling);
+
+  // A hidden tab draws nothing, and neither does a window that has lost the focus.
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(await alive()).toBe(false);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await drawnIn(400)).toBe(0);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(await alive()).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await alive()).toBe(false);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  // The rest of this test runs with the sky still, so each draw it counts is one the view asked for.
   const atRest = await draws(page);
-  await page.waitForTimeout(1000);
+  await page.waitForTimeout(400);
   expect(await draws(page)).toBe(atRest);
 
   // A pan draws it again, and moves the stars.
@@ -96,6 +128,36 @@ test('the sky shows stars in Space mode, nothing in Light mode, and draws only w
   await drag(page, again, { x: again.x + 150, y: again.y - 80 });
   await page.evaluate(() => new Promise(requestAnimationFrame));
   expect(await draws(page)).toBe(inLight);
+
+  // With the focus back, Light stays still, and so does Space for a user who asked for reduced motion.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect(await alive()).toBe(false);
+  await toggle(page).click();
+  await expect.poll(() => theme(page)).toBe('space');
+  expect(await alive()).toBe(false);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await drawnIn(400)).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect.poll(alive).toBe(true);
+  expect(await drawnIn(500)).toBeGreaterThan(2);
+  expect(errors).toEqual([]);
+});
+
+test('the sky stands still while a node is held, and twinkles again when it is let go and the graph has come to rest', async ({ page, editor }) => {
+  const errors = await open(page, editor, 'dark');
+  await fit(page);
+  await atRest(page);
+  const from = await centre(ruleNode(page, 'BaseBonus'));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 40, from.y - 60, { steps: 4 });
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const held = await draws(page);
+  await page.waitForTimeout(500);
+  expect(await draws(page)).toBe(held);
+  await page.mouse.up();
+  await atRest(page);
+  await expect.poll(() => draws(page)).toBeGreaterThan(held);
   expect(errors).toEqual([]);
 });
 

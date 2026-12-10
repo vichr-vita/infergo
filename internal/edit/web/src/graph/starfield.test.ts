@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { generateSky, layers, placeLayer } from './starfield';
+import { ambient, generateSky, layers, placeLayer, twinkleAt } from './starfield';
 
 test('the sky is the same on every load, and every star lies in its tile', () => {
   const sky = generateSky();
@@ -41,5 +41,20 @@ test('zooming spreads each depth about the middle of the view, and never as far 
     assert.ok(Math.abs(size.width / 2 * out.scale + out.x - size.width / 2) < 1e-9);
     // Even at the lowest zoom a tile is wider than the screen, so no repeat shows side by side.
     assert.ok(out.period > size.width);
+  }
+});
+
+test('some stars twinkle, most do not, and one that does dims and returns to its full light once a period', () => {
+  const all = generateSky().flat();
+  const twinkling = all.filter(star => star.twinkle);
+  assert.ok(twinkling.length > all.length / 20 && twinkling.length < all.length / 4, `${twinkling.length} of ${all.length}`);
+  for (const star of all.filter(star => !star.twinkle).slice(0, 20)) assert.equal(twinkleAt(star, 12.3), 1);
+  for (const star of twinkling) {
+    const { period, phase } = star.twinkle!;
+    assert.ok(period >= ambient.period[0] && period <= ambient.period[1]);
+    // Full light where its turn begins, dimmest half a period on, and never outside the two.
+    assert.ok(Math.abs(twinkleAt(star, -phase * period) - 1) < 1e-9);
+    assert.ok(Math.abs(twinkleAt(star, (0.5 - phase) * period) - (1 - ambient.depth)) < 1e-9);
+    assert.ok(Math.abs(twinkleAt(star, 3) - twinkleAt(star, 3 + period)) < 1e-9);
   }
 });
