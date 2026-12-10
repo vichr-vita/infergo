@@ -43,6 +43,10 @@
    touches the selected or the pointed-at node, and while it is selected. */
 .graph-wires .wire:is(.near, .lit, .open) .wire-line { stroke: var(--primary); }
 .graph-wires .wire:is(.near, .lit, .open) .wire-arrow { fill: var(--primary); stroke: var(--primary); }
+/* In hand, a node's wires stay told apart from the rest but give up half their colour: they turn round the node as
+   it moves (layout.ts, heldRoute), and at full strength those loops are louder than the node being placed. */
+:root.graph-dragging .graph-wires .wire:is(.near, .lit) .wire-line { stroke: color-mix(in oklab, var(--primary) 50%, var(--edge)); }
+:root.graph-dragging .graph-wires .wire:is(.near, .lit) .wire-arrow { fill: color-mix(in oklab, var(--primary) 50%, var(--edge)); stroke: color-mix(in oklab, var(--primary) 50%, var(--edge)); }
 .graph-wires .wire.error .wire-line { stroke: var(--error); }
 .graph-wires .wire.error .wire-arrow { fill: var(--error); stroke: var(--error); }
 .graph-wires .wire.cycle .wire-line { stroke: var(--warning); stroke-width: 2; }
