@@ -122,6 +122,7 @@ export function factView(store: Store, shell: Shell): FactView {
 
   function render(state: State, info: FactInfo) {
     current = info;
+    head.setIsolated(state.isolated);
     const glyph = factGlyph(info);
     setGlyph(head.glyph, glyph);
     head.glyph.dataset.tone = glyph === 'flag' ? 'primary' : glyph === 'circle-alert' ? 'error' : '';

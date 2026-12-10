@@ -13,6 +13,7 @@ declare global {
 
 const params = new URLSearchParams(location.search);
 const api = mockApi({
+  model: params.get('model') === 'large' ? 'large' : 'bonus',
   check: params.get('check') === 'fixture' ? 'fixture' : 'computed',
   history: params.get('history') === 'fixture' ? 'fixture' : 'empty',
 });

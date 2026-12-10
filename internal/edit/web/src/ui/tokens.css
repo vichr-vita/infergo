@@ -102,7 +102,7 @@
   --primary-surface: color-mix(in srgb, var(--primary) 16%, transparent);
   --primary-ring: color-mix(in srgb, var(--primary) 32%, transparent);
   --primary-border: color-mix(in srgb, var(--primary) 48%, transparent);
-  --edge: oklch(0.86 0.07 255 / 52%);
+  --edge: oklch(0.86 0.07 255 / 38%);
   --canvas-dot: rgb(255 255 255 / 9%);
   --overlay: rgb(0 0 0 / 60%);
 

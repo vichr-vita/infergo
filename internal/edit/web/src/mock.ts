@@ -17,6 +17,8 @@ import type {
 export type MockOptions = {
   /** Delays in milliseconds. Tests pass zeros. Defaults follow the proposal's measurements. */
   latency?: { request?: number; check?: number; values?: number };
+  /** Which starting model to load: `bonus` (default), `large` (32-rule multi-file benchmark), or an explicit Model. */
+  model?: 'bonus' | 'large' | Model;
   /** `computed` (default) derives diagnostics from the current model. `fixture` sends check.json first, which has one diagnostic of every kind. */
   check?: 'computed' | 'fixture';
   /** `empty` (default) starts with no history. `fixture` starts from history.json, whose entries cannot be undone because the mock has no bytes for them. */
@@ -41,7 +43,10 @@ const refuse = (reason: Refusal['reason'], message: string, related?: string[]):
 
 export function mockApi(options: MockOptions = {}): MockApi {
   const latency = { request: 30, check: 265, values: 400, ...options.latency };
-  let model: Model = structuredClone(fixtures.model);
+  const initial = options.model === 'large' ? largeModel()
+    : options.model && options.model !== 'bonus' ? structuredClone(options.model)
+    : structuredClone(fixtures.model);
+  let model: Model = initial;
   let revision = model.revision;
   let entries: Entry[] = options.history === 'fixture'
     ? fixtures.history.entries.map(receipt => ({ receipt: structuredClone(receipt) }))
@@ -771,4 +776,315 @@ function storeLayout(layout: Layout) {
   } catch {
     // Storage is off (a private window): the layout lasts as long as the page.
   }
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic large-graph benchmark fixture (?model=large): 32 rules across
+// 8 Go files including facts.go, 3 high-fan-out broadcast inputs, and 3 fan-in
+// aggregator sinks, shaped like a wide hub-heavy real-world ruleset.
+
+type RuleSpec = {
+  id: string;
+  file: string;
+  requirement: string;
+  reads: [string, string][];
+  produces: [string, string][];
+};
+
+/** Builds a clean, check-passing 32-rule / 8-file synthetic underwriting ruleset for dev & tests. */
+export function largeModel(): Model {
+  const files = [
+    'facts.go', 'eligibility.go', 'income.go', 'liabilities.go',
+    'collateral.go', 'scoring.go', 'limits.go', 'decision.go',
+  ];
+  const inputDefs: [string, string][] = [
+    // 3 broadcast inputs with high fan-out across files.
+    ['applicantRegion', 'string'],
+    ['productTier', 'string'],
+    ['referenceRateBps', 'uint32'],
+    // Domain inputs.
+    ['applicantAge', 'uint16'],
+    ['residencyMonths', 'uint16'],
+    ['grossIncomeCents', 'uint64'],
+    ['bonusIncomeCents', 'uint64'],
+    ['monthlyRentCents', 'uint64'],
+    ['existingDebtCents', 'uint64'],
+    ['creditCardLimitCents', 'uint64'],
+    ['propertyValueCents', 'uint64'],
+    ['creditHistoryMonths', 'uint16'],
+    ['latePaymentsCount', 'uint16'],
+    ['requestedAmountCents', 'uint64'],
+  ];
+
+  const specs: RuleSpec[] = [
+    // eligibility.go (4 rules)
+    {
+      id: 'AgeEligible', file: 'eligibility.go',
+      requirement: 'AgeEligible verifies the applicant meets the regional minimum age. UW-01.',
+      reads: [['applicantAge', 'uint16'], ['applicantRegion', 'string']],
+      produces: [['ageEligible', 'bool']],
+    },
+    {
+      id: 'ResidencyEligible', file: 'eligibility.go',
+      requirement: 'ResidencyEligible requires sufficient residency duration for the region. UW-02.',
+      reads: [['residencyMonths', 'uint16'], ['applicantRegion', 'string']],
+      produces: [['residencyEligible', 'bool']],
+    },
+    {
+      id: 'TierEligible', file: 'eligibility.go',
+      requirement: 'TierEligible checks that the requested product tier is offered in the region. UW-03.',
+      reads: [['productTier', 'string'], ['applicantRegion', 'string']],
+      produces: [['tierEligible', 'bool']],
+    },
+    {
+      id: 'ApplicantEligible', file: 'eligibility.go',
+      requirement: 'ApplicantEligible combines age, residency, and tier eligibility checks. UW-04.',
+      reads: [['ageEligible', 'bool'], ['residencyEligible', 'bool'], ['tierEligible', 'bool']],
+      produces: [['applicantEligible', 'bool']],
+    },
+
+    // income.go (5 rules)
+    {
+      id: 'VerifiedBonusIncome', file: 'income.go',
+      requirement: 'VerifiedBonusIncome haircuts variable bonus income by product tier. UW-05.',
+      reads: [['bonusIncomeCents', 'uint64'], ['productTier', 'string']],
+      produces: [['verifiedBonusCents', 'uint64']],
+    },
+    {
+      id: 'TotalGrossIncome', file: 'income.go',
+      requirement: 'TotalGrossIncome sums base salary and verified bonus income. UW-06.',
+      reads: [['grossIncomeCents', 'uint64'], ['verifiedBonusCents', 'uint64']],
+      produces: [['totalGrossIncomeCents', 'uint64']],
+    },
+    {
+      id: 'RegionalTaxRate', file: 'income.go',
+      requirement: 'RegionalTaxRate looks up the effective withholding band for the region. UW-07.',
+      reads: [['totalGrossIncomeCents', 'uint64'], ['applicantRegion', 'string']],
+      produces: [['effectiveTaxBps', 'uint32']],
+    },
+    {
+      id: 'NetMonthlyIncome', file: 'income.go',
+      requirement: 'NetMonthlyIncome converts annual gross income after tax to monthly cashflow. UW-08.',
+      reads: [['totalGrossIncomeCents', 'uint64'], ['effectiveTaxBps', 'uint32']],
+      produces: [['netMonthlyIncomeCents', 'uint64']],
+    },
+    {
+      id: 'StressIncomeBuffer', file: 'income.go',
+      requirement: 'StressIncomeBuffer applies an interest-rate stress cushion to monthly income. UW-09.',
+      reads: [['netMonthlyIncomeCents', 'uint64'], ['referenceRateBps', 'uint32']],
+      produces: [['stressedIncomeCents', 'uint64']],
+    },
+
+    // liabilities.go (5 rules)
+    {
+      id: 'HousingBurden', file: 'liabilities.go',
+      requirement: 'HousingBurden adjusts monthly rent with regional cost-of-living minimums. UW-10.',
+      reads: [['monthlyRentCents', 'uint64'], ['applicantRegion', 'string']],
+      produces: [['housingBurdenCents', 'uint64']],
+    },
+    {
+      id: 'RevolvingObligation', file: 'liabilities.go',
+      requirement: 'RevolvingObligation estimates monthly payments from credit card limits. UW-11.',
+      reads: [['creditCardLimitCents', 'uint64'], ['referenceRateBps', 'uint32']],
+      produces: [['revolvingMonthlyCents', 'uint64']],
+    },
+    {
+      id: 'InstallmentService', file: 'liabilities.go',
+      requirement: 'InstallmentService calculates stressed monthly service on existing debt. UW-12.',
+      reads: [['existingDebtCents', 'uint64'], ['referenceRateBps', 'uint32']],
+      produces: [['installmentMonthlyCents', 'uint64']],
+    },
+    {
+      id: 'TotalMonthlyDebt', file: 'liabilities.go',
+      requirement: 'TotalMonthlyDebt aggregates housing, revolving, and installment obligations. UW-13.',
+      reads: [['housingBurdenCents', 'uint64'], ['revolvingMonthlyCents', 'uint64'], ['installmentMonthlyCents', 'uint64']],
+      produces: [['totalMonthlyDebtCents', 'uint64']],
+    },
+    {
+      id: 'DebtToIncomeRatio', file: 'liabilities.go',
+      requirement: 'DebtToIncomeRatio computes monthly debt service over stressed income in bps. UW-14.',
+      reads: [['totalMonthlyDebtCents', 'uint64'], ['stressedIncomeCents', 'uint64']],
+      produces: [['dtiBps', 'uint32']],
+    },
+
+    // collateral.go (4 rules)
+    {
+      id: 'HaircutPropertyValue', file: 'collateral.go',
+      requirement: 'HaircutPropertyValue applies regional market volatility discounts to collateral. UW-15.',
+      reads: [['propertyValueCents', 'uint64'], ['applicantRegion', 'string']],
+      produces: [['adjustedPropertyCents', 'uint64']],
+    },
+    {
+      id: 'LoanToValueRatio', file: 'collateral.go',
+      requirement: 'LoanToValueRatio measures requested principal against adjusted collateral value. UW-16.',
+      reads: [['requestedAmountCents', 'uint64'], ['adjustedPropertyCents', 'uint64']],
+      produces: [['ltvBps', 'uint32']],
+    },
+    {
+      id: 'CollateralMargin', file: 'collateral.go',
+      requirement: 'CollateralMargin determines required rate spread adjustment from LTV and rate. UW-17.',
+      reads: [['ltvBps', 'uint32'], ['referenceRateBps', 'uint32']],
+      produces: [['collateralSpreadBps', 'uint32']],
+    },
+    {
+      id: 'CollateralAdequate', file: 'collateral.go',
+      requirement: 'CollateralAdequate checks whether LTV stays within the product tier ceiling. UW-18.',
+      reads: [['ltvBps', 'uint32'], ['productTier', 'string']],
+      produces: [['collateralAdequate', 'bool']],
+    },
+
+    // scoring.go (5 rules)
+    {
+      id: 'HistoryScore', file: 'scoring.go',
+      requirement: 'HistoryScore awards points for length of documented credit history. UW-19.',
+      reads: [['creditHistoryMonths', 'uint16'], ['productTier', 'string']],
+      produces: [['historyPoints', 'uint32']],
+    },
+    {
+      id: 'DelinquencyPenalty', file: 'scoring.go',
+      requirement: 'DelinquencyPenalty deducts score points for recent late payments. UW-20.',
+      reads: [['latePaymentsCount', 'uint16'], ['productTier', 'string']],
+      produces: [['delinquencyPenalty', 'uint32']],
+    },
+    {
+      id: 'AffordabilityScore', file: 'scoring.go',
+      requirement: 'AffordabilityScore converts debt-to-income ratio into underwriting points. UW-21.',
+      reads: [['dtiBps', 'uint32'], ['stressedIncomeCents', 'uint64']],
+      produces: [['affordabilityPoints', 'uint32']],
+    },
+    {
+      id: 'CompositeCreditScore', file: 'scoring.go',
+      requirement: 'CompositeCreditScore combines history, affordability, and delinquency penalties. UW-22.',
+      reads: [['historyPoints', 'uint32'], ['affordabilityPoints', 'uint32'], ['delinquencyPenalty', 'uint32']],
+      produces: [['compositeScore', 'uint32']],
+    },
+    {
+      id: 'RiskGrade', file: 'scoring.go',
+      requirement: 'RiskGrade maps composite credit score and product tier to a letter grade. UW-23.',
+      reads: [['compositeScore', 'uint32'], ['productTier', 'string']],
+      produces: [['riskGrade', 'string']],
+    },
+
+    // limits.go (5 rules)
+    {
+      id: 'IncomeMultiplierCap', file: 'limits.go',
+      requirement: 'IncomeMultiplierCap caps loan principal at a tier-specific multiple of income. UW-24.',
+      reads: [['totalGrossIncomeCents', 'uint64'], ['productTier', 'string'], ['applicantRegion', 'string']],
+      produces: [['incomeCapCents', 'uint64']],
+    },
+    {
+      id: 'ServiceabilityCap', file: 'limits.go',
+      requirement: 'ServiceabilityCap computes maximum principal supportable at the reference rate. UW-25.',
+      reads: [['stressedIncomeCents', 'uint64'], ['totalMonthlyDebtCents', 'uint64'], ['referenceRateBps', 'uint32']],
+      produces: [['serviceCapCents', 'uint64']],
+    },
+    {
+      id: 'CollateralCap', file: 'limits.go',
+      requirement: 'CollateralCap limits principal to the eligible share of adjusted property value. UW-26.',
+      reads: [['adjustedPropertyCents', 'uint64'], ['productTier', 'string']],
+      produces: [['collateralCapCents', 'uint64']],
+    },
+    {
+      id: 'MaxEligibleAmount', file: 'limits.go',
+      requirement: 'MaxEligibleAmount takes the minimum of income, serviceability, and collateral caps. UW-27.',
+      reads: [['incomeCapCents', 'uint64'], ['serviceCapCents', 'uint64'], ['collateralCapCents', 'uint64']],
+      produces: [['maxEligibleCents', 'uint64']],
+    },
+    {
+      id: 'RequestedWithinLimit', file: 'limits.go',
+      requirement: 'RequestedWithinLimit checks whether the requested amount fits the maximum cap. UW-28.',
+      reads: [['requestedAmountCents', 'uint64'], ['maxEligibleCents', 'uint64']],
+      produces: [['withinLimit', 'bool']],
+    },
+
+    // decision.go (4 rules — 3 fan-in aggregator sinks + final audit)
+    {
+      id: 'RiskAssessment', file: 'decision.go',
+      requirement: 'RiskAssessment aggregates eligibility, DTI, LTV, credit grade, and region into a risk band. UW-29.',
+      reads: [
+        ['applicantEligible', 'bool'], ['dtiBps', 'uint32'], ['ltvBps', 'uint32'],
+        ['compositeScore', 'uint32'], ['riskGrade', 'string'], ['applicantRegion', 'string'],
+      ],
+      produces: [['overallRiskBand', 'string']],
+    },
+    {
+      id: 'OfferTerms', file: 'decision.go',
+      requirement: 'OfferTerms prices the approved amount and annual rate from caps, spread, grade, and tier. UW-30.',
+      reads: [
+        ['requestedAmountCents', 'uint64'], ['maxEligibleCents', 'uint64'], ['collateralSpreadBps', 'uint32'],
+        ['referenceRateBps', 'uint32'], ['riskGrade', 'string'], ['productTier', 'string'],
+      ],
+      produces: [['approvedAmountCents', 'uint64'], ['offerRateBps', 'uint32']],
+    },
+    {
+      id: 'FinalDecision', file: 'decision.go',
+      requirement: 'FinalDecision combines eligibility, collateral, limit, risk band, and offer terms. UW-31.',
+      reads: [
+        ['applicantEligible', 'bool'], ['collateralAdequate', 'bool'], ['withinLimit', 'bool'],
+        ['overallRiskBand', 'string'], ['approvedAmountCents', 'uint64'], ['applicantRegion', 'string'],
+      ],
+      produces: [['decisionApproved', 'bool'], ['decisionSummary', 'string']],
+    },
+    {
+      id: 'DecisionAudit', file: 'decision.go',
+      requirement: 'DecisionAudit records the composite score, offer rate, and final decision for reporting. UW-32.',
+      reads: [['decisionApproved', 'bool'], ['compositeScore', 'uint32'], ['offerRateBps', 'uint32'], ['dtiBps', 'uint32'], ['productTier', 'string']],
+      produces: [['auditCode', 'string']],
+    },
+  ];
+
+  const lineByFile = new Map<string, number>();
+  const zeroOf = (type: string) => (type === 'bool' ? 'false' : type === 'string' ? '""' : '0');
+  const rules: Rule[] = specs.map(spec => {
+    const start = lineByFile.get(spec.file) ?? 5;
+    const params = spec.reads.map(([name, type]) => `${name} ${type}`).join(', ');
+    const results = spec.produces.map(([name, type]) => `${name} ${type}`).join(', ');
+    const used = spec.reads.map(([name]) => name).join(', ');
+    const blanks = spec.reads.map(() => '_').join(', ');
+    const returns = spec.produces.map(([, type]) => zeroOf(type)).join(', ');
+    const doc = wrapComment(spec.requirement);
+    const source = [...doc, `func ${spec.id}(${params}) (${results}) {`, `\t${blanks} = ${used}`, `\treturn ${returns}`, '}'].join('\n');
+    const line = start + doc.length;
+    lineByFile.set(spec.file, start + source.split('\n').length + 1);
+    return {
+      id: spec.id,
+      file: spec.file,
+      line,
+      requirement: spec.requirement,
+      source,
+      reads: spec.reads.map(([name, type]) => ({ name, type })),
+      produces: spec.produces.map(([name, type]) => ({ name, type })),
+      usesContext: false,
+      returnsError: false,
+      stub: false,
+    };
+  });
+
+  const outputDefs: [string, string][] = [
+    ['decisionApproved', 'bool'],
+    ['decisionSummary', 'string'],
+    ['approvedAmountCents', 'uint64'],
+    ['offerRateBps', 'uint32'],
+    ['overallRiskBand', 'string'],
+    ['auditCode', 'string'],
+  ];
+
+  return {
+    revision: 1,
+    package: 'underwriting',
+    files: files.map(path => ({ path, hash: `mock-${path}`, state: 'ok' as const })),
+    inputs: {
+      type: 'Inputs',
+      file: 'facts.go',
+      editable: true,
+      fields: inputDefs.map(([fact, type], index) => ({ field: exported(fact), fact, type, line: 6 + index })),
+    },
+    outputs: {
+      type: 'Outputs',
+      file: 'facts.go',
+      editable: true,
+      fields: outputDefs.map(([fact, type], index) => ({ field: exported(fact), fact, type, line: 26 + index })),
+    },
+    rules,
+  };
 }

@@ -23,18 +23,38 @@ export function selectFact(store: Store, fact: string) {
   store.select({ fact, rule: undefined, edge: undefined });
 }
 
-export type Header = { element: HTMLElement; glyph: HTMLElement; title: HTMLElement; trailing: HTMLElement; close: HTMLButtonElement };
+export type Header = {
+  element: HTMLElement;
+  glyph: HTMLElement;
+  title: HTMLElement;
+  trailing: HTMLElement;
+  isolate: HTMLButtonElement;
+  close: HTMLButtonElement;
+  setIsolated(on: boolean): void;
+};
 
-/** The header row: a kind icon, the name as a focusable heading, room for a badge, and Close. */
+/** The header row: a kind icon, the name as a focusable heading, room for a badge, Isolate, and Close. */
 export function header(store: Store): Header {
   const glyph = h('span', { class: 'inspector-glyph' });
   const title = h('h2', { class: 'inspector-title mono', tabindex: '-1' });
   const trailing = h('span', { class: 'inspector-trailing' });
+  const isolate = h('button', {
+    type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'data-action': 'isolate',
+    'aria-label': 'Isolate lineage', 'aria-pressed': 'false', 'aria-keyshortcuts': 'F',
+    'data-tip': 'Isolate lineage', 'data-tip-kbd': 'F',
+  }, icon('focus'));
+  isolate.addEventListener('click', () => store.toggleIsolate());
   const close = h('button', {
     type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'data-action': 'close', 'aria-label': 'Close', 'data-tip': 'Close', 'data-tip-kbd': 'Esc',
   }, icon('x'));
   close.addEventListener('click', () => closeInspector(store));
-  return { element: h('header', { class: 'inspector-header' }, glyph, title, trailing, close), glyph, title, trailing, close };
+  const setIsolated = (on: boolean) => {
+    isolate.setAttribute('aria-pressed', String(on));
+    const label = on ? 'Show all' : 'Isolate lineage';
+    isolate.setAttribute('aria-label', label);
+    isolate.dataset.tip = label;
+  };
+  return { element: h('header', { class: 'inspector-header' }, glyph, title, trailing, isolate, close), glyph, title, trailing, isolate, close, setIsolated };
 }
 
 /** Sets an icon element's glyph only when it changes. */

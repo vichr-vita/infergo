@@ -5,7 +5,7 @@
 // always show their name, shortened with an ellipsis only as the last resort;
 // a fact shows its name inside its own pill where the grown pill fits, as a
 // map declutters its labels, else as much of it as fits with an ellipsis, and
-// shows only an ellipsis when even that does not fit. While the rules grow,
+// stays a quiet compact pill when even that does not fit. While the rules grow,
 // inputs and requested outputs hold the room their shortest name needs.
 // Pure, so overview.test.ts runs it under Node. index.ts decides
 // the looks when the view settles, and graph.css draws the same boxes from

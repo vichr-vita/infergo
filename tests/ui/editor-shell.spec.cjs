@@ -70,7 +70,7 @@ test('at rest the page shows no sentence: outside the nodes, no element has long
     .filter(({ text }) => text.length > 30));
   expect(wordy).toEqual([]);
   // What the top bar says at rest is the package and the file names, and the page keeps no status line.
-  await expect(page.locator('#topbar')).toHaveText(/^\s*bonus\s*bonus\.go, facts\.go\s*$/, { useInnerText: true });
+  await expect(page.locator('#topbar')).toHaveText(/^\s*bonus\s*bonus\.go\s*facts\.go\s*$/, { useInnerText: true });
   await expect(toast(page)).toHaveCount(0);
   await expect(page.locator('#status, #summary, #hint')).toHaveCount(0);
 });
@@ -161,8 +161,10 @@ test('Fit shows every node and the zoom buttons change the zoom', async ({ app: 
 test('Find counts its matches, Enter and Shift+Enter step through them, and Esc puts focus on the current match', async ({ app: page }) => {
   const count = page.locator('#find-count');
   const current = page.locator('[data-node][data-find-current]');
-  const matching = (await page.locator('[data-node]').evaluateAll(nodes => nodes.map(element => element.dataset.node)))
-    .filter(key => key.slice(key.indexOf(':') + 1).toLowerCase().includes('tenure'));
+  const matching = (await page.locator('[data-node]').evaluateAll(nodes => nodes.map(element => ({
+    key: element.dataset.node,
+    tip: element.dataset.tip ?? '',
+  })))).filter(({ key, tip }) => `${key.slice(key.indexOf(':') + 1)} ${tip}`.toLowerCase().includes('tenure')).map(({ key }) => key);
   expect(matching.length).toBeGreaterThan(2);
   const total = matching.length;
 

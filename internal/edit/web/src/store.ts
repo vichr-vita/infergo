@@ -5,13 +5,13 @@
 import type { Api, Connection, Result } from './api';
 import {
   addReadOp, deriveGraph, edgeKey, renamedFact, renamedRule, sameOp, verdict, verdictMessage, verdicts,
-  type Edge, type Graph, type Verdict,
+  type Edge, type FactInfo, type Graph, type Verdict,
 } from './derive';
 import type {
-  ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Values,
+  ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Rule, Values,
 } from './protocol';
 
-export type { Edge, Graph, Verdict, Wire } from './derive';
+export type { Edge, FileScope, Graph, Lineage, Verdict, Wire } from './derive';
 
 /**
  * The diff shown before anything is written. `loading` until the server
@@ -86,6 +86,10 @@ export type State = {
   writing: number;
   /** The header's Find text, trimmed and lower-cased. Regions filter with matchesQuery. */
   query: string;
+  /** Whether the selected node's causal lineage is isolated on the canvas (F). Cleared when selection clears. */
+  isolated: boolean;
+  /** Active file scope paths selected in the top bar. Empty means all files. */
+  fileFilter: ReadonlySet<string>;
 };
 
 type Watcher = { run(state: State): void };
@@ -122,7 +126,7 @@ export class Store {
     this.#state = {
       model, graph, valuesEnabled: false, history: { entries: [], cursor: 0 },
       selection: {}, connection: 'connecting', backend: api.kind, writing: 0,
-      query: '',
+      query: '', isolated: false, fileFilter: new Set(),
     };
   }
 
@@ -179,7 +183,21 @@ export class Store {
     const current = this.#state.selection;
     const same = current.rule === selection.rule && current.fact === selection.fact
       && (current.edge && selection.edge ? edgeKey(current.edge) === edgeKey(selection.edge) : current.edge === selection.edge);
-    if (!same) this.#set({ selection: { ...selection } });
+    const nextIsolated = hasSelection(selection) ? this.#state.isolated : false;
+    if (!same || nextIsolated !== this.#state.isolated) {
+      this.#set({ selection: same ? current : { ...selection }, isolated: nextIsolated });
+    }
+  }
+
+  /** Turns lineage isolation on or off. Has no effect when nothing is selected. */
+  setIsolated(isolated: boolean) {
+    const next = isolated && hasSelection(this.#state.selection);
+    if (next !== this.#state.isolated) this.#set({ isolated: next });
+  }
+
+  /** Toggles lineage isolation for the current selection. */
+  toggleIsolate() {
+    this.setIsolated(!this.#state.isolated);
   }
 
   /** Lights one fact everywhere, or clears the light. */
@@ -333,6 +351,40 @@ export class Store {
     if (query !== this.#state.query) this.#set({ query });
   }
 
+  /**
+   * Toggles `file` in the top-bar file scope. Single click (`multi = false`)
+   * selects just that file, or clears the filter when it is already the only
+   * active file. Multi-select (`multi = true`, Shift/Cmd/Ctrl-click) adds or
+   * removes `file` without disturbing other active files.
+   */
+  toggleFileFilter(file: string, multi = false) {
+    if (!this.#state.model.files.some(entry => entry.path === file)) return;
+    const current = this.#state.fileFilter;
+    const next = new Set<string>(multi ? current : []);
+    if (multi) {
+      if (next.has(file)) next.delete(file);
+      else next.add(file);
+    } else if (!(current.size === 1 && current.has(file))) {
+      next.add(file);
+    }
+    this.#set({ fileFilter: next });
+  }
+
+  /** Replaces the active file scope with `files` (keeping only files present in the model). */
+  setFileFilter(files: Iterable<string>) {
+    const known = new Set(this.#state.model.files.map(entry => entry.path));
+    const next = new Set<string>();
+    for (const file of files) if (known.has(file)) next.add(file);
+    const current = this.#state.fileFilter;
+    if (next.size === current.size && [...next].every(file => current.has(file))) return;
+    this.#set({ fileFilter: next });
+  }
+
+  /** Clears the active file scope. */
+  clearFileFilter() {
+    if (this.#state.fileFilter.size) this.#set({ fileFilter: new Set() });
+  }
+
   setScenario(scenario?: string) {
     this.#set({ scenario });
   }
@@ -436,11 +488,16 @@ export class Store {
   // or fact is checked against it, so no region ever sees a dangling name.
   #onModel(model: Model) {
     const graph = deriveGraph(model);
-    const { selection, highlight, held, preview } = this.#state;
+    const { selection, highlight, held, preview, isolated, fileFilter } = this.#state;
+    const nextSelection = followSelection(selection, this.#state.graph, graph);
+    const knownFiles = new Set(model.files.map(entry => entry.path));
+    const prunedFiles = [...fileFilter].filter(file => knownFiles.has(file));
     const next: Partial<State> = {
       model, graph,
-      selection: followSelection(selection, this.#state.graph, graph),
+      selection: nextSelection,
+      isolated: hasSelection(nextSelection) ? isolated : false,
       highlight: highlight && graph.facts.has(highlight) ? highlight : undefined,
+      ...(prunedFiles.length !== fileFilter.size ? { fileFilter: new Set(prunedFiles) } : {}),
     };
     let previewOp = preview?.op;
     if (held) {
@@ -572,9 +629,38 @@ export function canRedo(state: State): boolean {
   return state.history.cursor < state.history.entries.length;
 }
 
+/** True when any rule, fact, or edge is selected. */
+export function hasSelection(selection: Selection): boolean {
+  return !!(selection.rule || selection.fact || selection.edge);
+}
+
 /** Whether a name or any of the given texts contains the Find query. Empty query matches everything. */
-export function matchesQuery(state: State, ...texts: string[]): boolean {
-  return !state.query || texts.some(text => text.toLocaleLowerCase().includes(state.query));
+export function matchesQuery(state: State, ...texts: (string | undefined)[]): boolean {
+  return !state.query || texts.some(text => !!text && text.toLocaleLowerCase().includes(state.query));
+}
+
+/** Whether a rule matches the Find query by name, source file, or requirement. */
+export function matchesRule(state: State, rule: Rule): boolean {
+  return matchesQuery(state, rule.id, rule.file, rule.requirement);
+}
+
+/** Whether a fact matches the Find query by name or Go type. */
+export function matchesFact(state: State, info: FactInfo): boolean {
+  return matchesQuery(state, info.name, info.type);
+}
+
+/** Whether a canvas node key (`rule:...` or `fact:...`) matches the Find query. */
+export function matchesNode(state: State, key: string): boolean {
+  if (!state.query) return true;
+  if (key.startsWith('rule:')) {
+    const rule = state.graph.rules.get(key.slice('rule:'.length));
+    return rule ? matchesRule(state, rule) : false;
+  }
+  if (key.startsWith('fact:')) {
+    const info = state.graph.facts.get(key.slice('fact:'.length));
+    return info ? matchesFact(state, info) : false;
+  }
+  return matchesQuery(state, key);
 }
 
 /** Rules that can take the held fact, in source order. Keyboard aim steps through these. */

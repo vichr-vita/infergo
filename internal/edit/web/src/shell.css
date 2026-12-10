@@ -54,7 +54,38 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 }
 .topbar-title { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; }
 #package { flex: 0 1 auto; min-width: 0; overflow: hidden; font: 600 var(--text-base)/20px var(--font-sans); white-space: nowrap; text-overflow: ellipsis; }
-.topbar-files { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; }
+.topbar-files { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; }
+.topbar-title.files-collapsed .topbar-files { display: none; }
+.file-chip {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: 400 var(--text-xs)/16px var(--font-mono);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms, border-color 120ms, color 120ms;
+}
+.file-chip:hover { background: var(--accent); color: var(--foreground); }
+.file-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.file-chip[aria-pressed="true"] { border-color: var(--primary-border); background: var(--accent); color: var(--foreground); }
+.files-picker { gap: 4px; }
+.files-picker[aria-pressed="true"] { background: var(--accent); color: var(--foreground); }
+.files-picker[aria-pressed="true"] > svg { color: var(--primary); }
+.files-badge { height: 16px; min-width: 16px; padding: 0 4px; font-size: var(--text-3xs); }
+.files-popover { width: min(240px, calc(100vw - 16px)); }
+.files-list { margin: 0; padding: 0; list-style: none; }
+.file-menu-row { justify-content: space-between; font-size: var(--text-xs); color: var(--muted-foreground); }
+.file-menu-row[aria-pressed="true"] { background: var(--accent); color: var(--foreground); }
+.file-menu-row[aria-pressed="true"]::after { content: ""; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--primary); }
+.files-clear { margin-top: 2px; border-top: 1px solid var(--border); border-radius: 0 0 var(--radius-md) var(--radius-md); color: var(--muted-foreground); font-size: var(--text-xs); }
 .topbar-actions { display: flex; flex: none; align-items: center; gap: 2px; }
 .topbar-divider { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--border); }
 

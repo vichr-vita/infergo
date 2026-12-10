@@ -62,7 +62,31 @@ export type Graph = {
   wires: readonly Wire[]; // in reader source order, then read order
   edges: readonly Edge[]; // the canvas wires: per rule in source order, its reads then its produces
   ancestors: ReadonlyMap<string, ReadonlySet<string>>; // rule -> every rule it transitively reads from. Contains the rule itself only when it sits on a cycle
+  descendants: ReadonlyMap<string, ReadonlySet<string>>; // rule -> every rule that transitively reads from it. Contains the rule itself only when it sits on a cycle
   order: readonly string[]; // rule ids in dependency order (producers first); rules on a cycle keep source order among themselves
+};
+
+/**
+ * The causal lineage of a selection: its direct 1-hop neighbourhood and the
+ * full transitive upstream + downstream path through rules and facts.
+ */
+export type Lineage = {
+  directNodes: ReadonlySet<string>;
+  directEdges: ReadonlySet<string>;
+  lineageNodes: ReadonlySet<string>;
+  lineageEdges: ReadonlySet<string>;
+};
+
+/**
+ * Nodes and edges matched by an active file scope: `primary*` belong to the
+ * scoped files themselves, and `boundary*` are direct 1-hop neighbours outside
+ * those files (inputs read by scoped rules or rules reading their outputs).
+ */
+export type FileScope = {
+  primaryNodes: ReadonlySet<string>;
+  boundaryNodes: ReadonlySet<string>;
+  primaryEdges: ReadonlySet<string>;
+  boundaryEdges: ReadonlySet<string>;
 };
 
 /**
@@ -119,28 +143,220 @@ export function deriveGraph(model: Model): Graph {
   for (const field of model.outputs.fields) info(field.fact, field.type).requested = true;
   for (const rule of model.rules) for (const fact of rule.reads) info(fact.name, fact.type);
 
-  // Direct upstream rules of each rule, then the transitive closure by search.
+  // Direct upstream and downstream rules of each rule, then transitive closures by search (cycle-safe).
   const upstream = new Map<string, Set<string>>(model.rules.map(rule => [rule.id, new Set<string>()]));
-  for (const wire of wires) upstream.get(wire.to)?.add(wire.from);
-  const ancestors = new Map<string, Set<string>>();
-  for (const rule of model.rules) {
-    const seen = new Set<string>();
-    const stack = [...(upstream.get(rule.id) ?? [])];
-    while (stack.length) {
-      const next = stack.pop()!;
-      if (seen.has(next)) continue;
-      seen.add(next);
-      stack.push(...(upstream.get(next) ?? []));
-    }
-    ancestors.set(rule.id, seen);
+  const downstream = new Map<string, Set<string>>(model.rules.map(rule => [rule.id, new Set<string>()]));
+  for (const wire of wires) {
+    upstream.get(wire.to)?.add(wire.from);
+    downstream.get(wire.from)?.add(wire.to);
   }
+  const closure = (edgesByRule: ReadonlyMap<string, ReadonlySet<string>>) => {
+    const result = new Map<string, Set<string>>();
+    for (const rule of model.rules) {
+      const seen = new Set<string>();
+      const stack = [...(edgesByRule.get(rule.id) ?? [])];
+      while (stack.length) {
+        const next = stack.pop()!;
+        if (seen.has(next)) continue;
+        seen.add(next);
+        stack.push(...(edgesByRule.get(next) ?? []));
+      }
+      result.set(rule.id, seen);
+    }
+    return result;
+  };
+  const ancestors = closure(upstream);
+  const descendants = closure(downstream);
 
   const edges: Edge[] = model.rules.flatMap(rule => [
     ...rule.reads.map(fact => ({ kind: 'read' as const, rule: rule.id, fact: fact.name })),
     ...rule.produces.map(fact => ({ kind: 'produce' as const, rule: rule.id, fact: fact.name })),
   ]);
 
-  return { rules, facts, producers, readers, wires, edges, ancestors, order: dependencyOrder(model.rules, upstream) };
+  return { rules, facts, producers, readers, wires, edges, ancestors, descendants, order: dependencyOrder(model.rules, upstream) };
+}
+
+/**
+ * Full causal lineage (upstream + downstream) for a selected rule, fact, or
+ * edge. Pure and cycle-safe. Returns empty sets when nothing valid is selected.
+ */
+export function lineageOf(graph: Graph, selection: { rule?: string; fact?: string; edge?: Edge }): Lineage {
+  const directNodes = new Set<string>();
+  const directEdges = new Set<string>();
+  const lineageNodes = new Set<string>();
+  const lineageEdges = new Set<string>();
+
+  const seenUpRules = new Set<string>();
+  const seenUpFacts = new Set<string>();
+  const seenDownRules = new Set<string>();
+  const seenDownFacts = new Set<string>();
+
+  const walkUpRule = (start: string) => {
+    const stack = [start];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (seenUpRules.has(id)) continue;
+      seenUpRules.add(id);
+      const rule = graph.rules.get(id);
+      if (!rule) continue;
+      lineageNodes.add(ruleKey(id));
+      for (const read of rule.reads) {
+        lineageNodes.add(factKey(read.name));
+        lineageEdges.add(edgeKey({ kind: 'read', rule: id, fact: read.name }));
+        if (seenUpFacts.has(read.name)) continue;
+        seenUpFacts.add(read.name);
+        for (const producer of graph.producers.get(read.name) ?? []) {
+          lineageEdges.add(edgeKey({ kind: 'produce', rule: producer, fact: read.name }));
+          if (!seenUpRules.has(producer)) stack.push(producer);
+        }
+      }
+    }
+  };
+
+  const walkUpFact = (fact: string) => {
+    lineageNodes.add(factKey(fact));
+    if (seenUpFacts.has(fact)) return;
+    seenUpFacts.add(fact);
+    for (const producer of graph.producers.get(fact) ?? []) {
+      lineageEdges.add(edgeKey({ kind: 'produce', rule: producer, fact }));
+      walkUpRule(producer);
+    }
+  };
+
+  const walkDownRule = (start: string) => {
+    const stack = [start];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (seenDownRules.has(id)) continue;
+      seenDownRules.add(id);
+      const rule = graph.rules.get(id);
+      if (!rule) continue;
+      lineageNodes.add(ruleKey(id));
+      for (const produce of rule.produces) {
+        lineageNodes.add(factKey(produce.name));
+        lineageEdges.add(edgeKey({ kind: 'produce', rule: id, fact: produce.name }));
+        if (seenDownFacts.has(produce.name)) continue;
+        seenDownFacts.add(produce.name);
+        for (const reader of graph.readers.get(produce.name) ?? []) {
+          lineageEdges.add(edgeKey({ kind: 'read', rule: reader, fact: produce.name }));
+          if (!seenDownRules.has(reader)) stack.push(reader);
+        }
+      }
+    }
+  };
+
+  const walkDownFact = (fact: string) => {
+    lineageNodes.add(factKey(fact));
+    if (seenDownFacts.has(fact)) return;
+    seenDownFacts.add(fact);
+    for (const reader of graph.readers.get(fact) ?? []) {
+      lineageEdges.add(edgeKey({ kind: 'read', rule: reader, fact }));
+      walkDownRule(reader);
+    }
+  };
+
+  if (selection.edge) {
+    const edge = selection.edge;
+    const rule = graph.rules.get(edge.rule);
+    const list = edge.kind === 'read' ? rule?.reads : rule?.produces;
+    if (rule && list?.some(item => item.name === edge.fact)) {
+      const rk = ruleKey(edge.rule), fk = factKey(edge.fact), ek = edgeKey(edge);
+      directNodes.add(rk);
+      directNodes.add(fk);
+      directEdges.add(ek);
+      lineageNodes.add(rk);
+      lineageNodes.add(fk);
+      lineageEdges.add(ek);
+      if (edge.kind === 'read') {
+        walkUpFact(edge.fact);
+        walkDownRule(edge.rule);
+      } else {
+        walkUpRule(edge.rule);
+        walkDownFact(edge.fact);
+      }
+    }
+  } else if (selection.rule) {
+    const rule = graph.rules.get(selection.rule);
+    if (rule) {
+      directNodes.add(ruleKey(rule.id));
+      for (const read of rule.reads) {
+        directNodes.add(factKey(read.name));
+        directEdges.add(edgeKey({ kind: 'read', rule: rule.id, fact: read.name }));
+      }
+      for (const produce of rule.produces) {
+        directNodes.add(factKey(produce.name));
+        directEdges.add(edgeKey({ kind: 'produce', rule: rule.id, fact: produce.name }));
+      }
+      walkUpRule(rule.id);
+      walkDownRule(rule.id);
+    }
+  } else if (selection.fact) {
+    const info = graph.facts.get(selection.fact);
+    if (info) {
+      directNodes.add(factKey(info.name));
+      for (const producer of info.producers) {
+        directNodes.add(ruleKey(producer));
+        directEdges.add(edgeKey({ kind: 'produce', rule: producer, fact: info.name }));
+      }
+      for (const reader of info.readers) {
+        directNodes.add(ruleKey(reader));
+        directEdges.add(edgeKey({ kind: 'read', rule: reader, fact: info.name }));
+      }
+      walkUpFact(info.name);
+      walkDownFact(info.name);
+    }
+  }
+
+  return { directNodes, directEdges, lineageNodes, lineageEdges };
+}
+
+/**
+ * Nodes and edges matched by active file filters. Each selected file matches
+ * every rule declared in it plus its produced facts; a file that defines no
+ * rules (such as `facts.go`) matches its contract inputs and requested outputs.
+ * Direct 1-hop neighbours outside the primary set form the boundary.
+ */
+export function fileScope(model: Model, graph: Graph, files: ReadonlySet<string>): FileScope {
+  const primaryNodes = new Set<string>();
+  const boundaryNodes = new Set<string>();
+  const primaryEdges = new Set<string>();
+  const boundaryEdges = new Set<string>();
+  if (!files.size) return { primaryNodes, boundaryNodes, primaryEdges, boundaryEdges };
+
+  for (const file of files) {
+    let matchedRule = false;
+    for (const rule of graph.rules.values()) {
+      if (rule.file !== file) continue;
+      matchedRule = true;
+      primaryNodes.add(ruleKey(rule.id));
+      for (const produce of rule.produces) primaryNodes.add(factKey(produce.name));
+    }
+    if (matchedRule) continue;
+    // A file that defines no rules (e.g. facts.go): match its contract inputs and requested outputs.
+    const matchesInputFile = model.inputs.file === file;
+    const matchesOutputFile = model.outputs.file === file;
+    if (matchesInputFile) for (const field of model.inputs.fields) if (graph.facts.has(field.fact)) primaryNodes.add(factKey(field.fact));
+    if (matchesOutputFile) for (const field of model.outputs.fields) if (graph.facts.has(field.fact)) primaryNodes.add(factKey(field.fact));
+    if (!matchesInputFile && !matchesOutputFile) {
+      for (const info of graph.facts.values()) if (info.input || info.requested) primaryNodes.add(factKey(info.name));
+    }
+  }
+
+  for (const edge of graph.edges) {
+    const rk = ruleKey(edge.rule), fk = factKey(edge.fact), ek = edgeKey(edge);
+    const rIn = primaryNodes.has(rk), fIn = primaryNodes.has(fk);
+    if (rIn && fIn) {
+      primaryEdges.add(ek);
+    } else if (rIn) {
+      boundaryNodes.add(fk);
+      boundaryEdges.add(ek);
+    } else if (fIn) {
+      boundaryNodes.add(rk);
+      boundaryEdges.add(ek);
+    }
+  }
+
+  return { primaryNodes, boundaryNodes, primaryEdges, boundaryEdges };
 }
 
 // Kahn's algorithm with source order as the tie-break. Rules left over sit on or
