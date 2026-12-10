@@ -48,6 +48,24 @@ export function factKind(info: FactInfo): FactKind {
 export const ruleKey = (id: string) => `rule:${id}`;
 export const factKey = (name: string) => `fact:${name}`;
 
+/** Minimum fan-out (fact readers) or fan-in (rule reads) for a node to be a foldable hub. */
+export const hubFoldThreshold = 6;
+
+/**
+ * The fan-out or fan-in wire degree of a canvas node key: readers count for a
+ * fact (`fact:...`), reads count for a rule (`rule:...`), 0 otherwise.
+ */
+export function hubDegree(graph: Graph, key: string): number {
+  if (key.startsWith('fact:')) return graph.facts.get(key.slice('fact:'.length))?.readers.length ?? 0;
+  if (key.startsWith('rule:')) return graph.rules.get(key.slice('rule:'.length))?.reads.length ?? 0;
+  return 0;
+}
+
+/** Whether canvas node `key` reaches `hubFoldThreshold` and can fold its resting wires. */
+export function isFoldableHub(graph: Graph, key: string): boolean {
+  return hubDegree(graph, key) >= hubFoldThreshold;
+}
+
 /** Every node key of the canvas: rules in source order, then facts in catalogue order. */
 export function nodeKeys(graph: Graph): string[] {
   return [...[...graph.rules.keys()].map(ruleKey), ...[...graph.facts.keys()].map(factKey)];

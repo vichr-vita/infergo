@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addRuleOp, deleteNote, deriveGraph, edgeKey, factKey, factKind, fileScope, lineageOf, nodeKeys, renamedFact, ruleKey, verdict, verdictMessage, verdicts, wirePath } from './derive';
+import { addRuleOp, deleteNote, deriveGraph, edgeKey, factKey, factKind, fileScope, hubDegree, hubFoldThreshold, isFoldableHub, lineageOf, nodeKeys, renamedFact, ruleKey, verdict, verdictMessage, verdicts, wirePath } from './derive';
 import { fixtures } from './fixtures.check';
+import { largeModel } from './mock';
 import type { Model } from './protocol';
 
 const graph = deriveGraph(fixtures.model);
@@ -178,4 +179,33 @@ test('fileScope matches rules + produced facts for rule files, contract facts fo
   assert.ok(bonusOnly.primaryNodes.has(factKey('finalBonusCents')));
   assert.ok(!bonusOnly.primaryNodes.has(factKey('salaryCents')));
   assert.ok(bonusOnly.boundaryNodes.has(factKey('salaryCents')));
+});
+
+test('hubDegree and isFoldableHub identify high-fan-out facts and high-fan-in rules at hubFoldThreshold', () => {
+  assert.equal(hubFoldThreshold, 6);
+  // Bonus ruleset has no node at or above threshold 6.
+  assert.equal(hubDegree(graph, factKey('cappedBonusCents')), 3);
+  assert.equal(hubDegree(graph, ruleKey('IsBonusEligible')), 4);
+  assert.equal(hubDegree(graph, 'unknown:foo'), 0);
+  assert.equal(isFoldableHub(graph, factKey('cappedBonusCents')), false);
+  assert.equal(isFoldableHub(graph, ruleKey('IsBonusEligible')), false);
+
+  // largeModel has 3 broadcast fact hubs and 3 aggregator rule hubs at >= 6, plus a 5-read rule just below.
+  const large = deriveGraph(largeModel());
+  assert.ok(hubDegree(large, factKey('productTier')) >= 6);
+  assert.ok(hubDegree(large, factKey('applicantRegion')) >= 6);
+  assert.equal(hubDegree(large, factKey('referenceRateBps')), 6);
+  assert.equal(isFoldableHub(large, factKey('productTier')), true);
+  assert.equal(isFoldableHub(large, factKey('applicantRegion')), true);
+  assert.equal(isFoldableHub(large, factKey('referenceRateBps')), true);
+  assert.equal(isFoldableHub(large, factKey('grossIncomeCents')), false);
+
+  assert.equal(hubDegree(large, ruleKey('RiskAssessment')), 6);
+  assert.equal(hubDegree(large, ruleKey('OfferTerms')), 6);
+  assert.equal(hubDegree(large, ruleKey('FinalDecision')), 6);
+  assert.equal(hubDegree(large, ruleKey('DecisionAudit')), 5);
+  assert.equal(isFoldableHub(large, ruleKey('RiskAssessment')), true);
+  assert.equal(isFoldableHub(large, ruleKey('OfferTerms')), true);
+  assert.equal(isFoldableHub(large, ruleKey('FinalDecision')), true);
+  assert.equal(isFoldableHub(large, ruleKey('DecisionAudit')), false);
 });

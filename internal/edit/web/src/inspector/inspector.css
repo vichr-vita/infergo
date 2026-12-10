@@ -54,8 +54,9 @@
 .inspector-title:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
 .inspector-trailing { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; }
 .inspector-trailing .badge:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.inspector-header [data-action="isolate"][aria-pressed="true"] { background: var(--primary-surface); color: var(--primary); }
-.inspector-header [data-action="isolate"][aria-pressed="true"] > svg { color: var(--primary); }
+.inspector-header .btn[hidden] { display: none; }
+.inspector-header :is([data-action="isolate"], [data-action="fold-hub"])[aria-pressed="true"] { background: var(--primary-surface); color: var(--primary); }
+.inspector-header :is([data-action="isolate"], [data-action="fold-hub"])[aria-pressed="true"] > svg { color: var(--primary); }
 .inspector-type { min-width: 0; color: var(--muted-foreground); font-size: var(--text-2xs); overflow-wrap: anywhere; }
 .inspector-title-host { padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .inspector-title-host:empty { display: none; }
