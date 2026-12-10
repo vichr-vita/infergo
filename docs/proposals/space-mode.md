@@ -266,6 +266,7 @@ and screenshots of that round, drove the running page, and read the diff.
 | 9 | 7.5 | 7 | 7.5 | 6.5 | 8 | 8.5 | 8 | 7 |
 | 10 | 7.5 | 7 | 8.5 | 6.5 | 8 | 8.5 | 7 | 7.5 |
 | 11 | 7.5 | 7 | 8.5 | 6.5 | 8 | 8.5 | 7 | 7.5 |
+| 12 | 8 | 8 | 9 | 7.5 | 8.5 | 9 | 7 | 7.5 |
 
 Rounds 1 to 11 were judged against a brief that asked for calm: nothing
 moving at rest, and a pull that reached only the nodes wired straight to the
@@ -274,3 +275,24 @@ both said that the brief itself held fun there. They also disagreed with
 earlier rounds on where a dropped node should go. Those were product
 decisions, and the product owner took them: decisions 3, 4, and 5 above.
 From round 12 the reviewer's brief asks for the lively Space mode.
+
+Round 12 reached the 8 that was asked for. The reviewer measured on the page
+that the canvas draws nothing at rest, that every node returns exactly to its
+anchor, and that the sky stops when it should. What it still marked down, in
+its order:
+
+- **The sky at rest costs 18 times what `main` does at rest**, 3.6 to 4.2% of
+  one core. A slower beat, or a pause after some minutes without input, would
+  lower it.
+- **A drag on a four times slower CPU costs twice `main`**, most of it style.
+  Skipping the bend of wires whose ends moved less than a drawn pixel is the
+  first thing to try.
+- **A node can cover a name for a moment**: a held node where the others have
+  no room left to step aside, a dropped node passing the one it was dropped
+  on for about 20 ms, and nodes crossing in the Organize glide.
+- **The pull is a gentle sway**, 35 units one hop away on a 250-pixel drag.
+  More `reach` or `coupling` would make it read at a glance.
+- **A twinkle is a step, not a fade.**
+- **The rules in `physics.ts` depend on the order they run in.** A test that
+  drags at random and checks every step for folds and new overlaps would
+  guard them better than the scenario tests do.

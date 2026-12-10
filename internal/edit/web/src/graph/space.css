@@ -19,8 +19,10 @@
 /* Over the sky, a sheet nobody can see: black at one part in 255. It is there for what a frame of motion costs. A
    canvas is a compositor layer, and Chromium puts whatever paints over one into layers too, grouping nodes and wires
    by how near they lie: a dozen layers whose bounds change with every node that moves. The veil paints the whole
-   window first, so everything over the sky merges into its one layer, and a drag in Space costs the main thread half
-   as much (docs/proposals/space-mode.md, Measurements). */
+   window first, so everything over the sky that has no layer of its own merges into its one layer. That halved the
+   main-thread cost of a drag while the nodes shared a layer. Since each node got its own layer (below) a drag
+   measures the same with and without the veil; it stays because pan, zoom, and Organize were not measured without
+   it (docs/proposals/space-mode.md, The sky). */
 :root[data-theme="space"] .graph-veil { background: rgb(0 0 0 / 0.004); }
 
 /* Every node is a compositor layer of its own in Space mode. A drag there moves the whole chain wired to the held
