@@ -1,0 +1,56 @@
+/* Space mode on the canvas. DESIGN.md, "Space mode", is the specification.
+   build.mjs loads this after graph.css. Everything here is static: the sky is
+   drawn by graph/starfield.ts, which is also what makes its stars twinkle. */
+
+/* The sky sits under the scene and never takes the pointer. */
+.graph-sky, .graph-veil { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+:root:not([data-theme="space"]) :is(.graph-sky, .graph-veil) { display: none; }
+
+/* The stars replace the dot grid: a lattice behind them would read as noise,
+   and the stars already move with the pan and zoom. */
+/* Behind the stars, two wide, faint clouds of colour, fixed to the window like a far background. They are the sky
+   element's own CSS background, so no redraw of the stars rasterises them. */
+:root[data-theme="space"] .graph-viewport { background-image: none; }
+:root[data-theme="space"] .graph-sky {
+  background-image:
+    radial-gradient(ellipse 75% 60% at 18% 12%, var(--nebula-cool), transparent 72%),
+    radial-gradient(ellipse 65% 65% at 88% 92%, var(--nebula-warm), transparent 72%);
+}
+/* Over the sky, a sheet nobody can see: black at one part in 255. It is there for what a frame of motion costs. A
+   canvas is a compositor layer, and Chromium puts whatever paints over one into layers too, grouping nodes and wires
+   by how near they lie: a dozen layers whose bounds change with every node that moves. The veil paints the whole
+   window first, so everything over the sky that has no layer of its own merges into its one layer. That halved the
+   main-thread cost of a drag while the nodes shared a layer. Since each node got its own layer (below) a drag
+   measures the same with and without the veil; it stays because pan, zoom, and Organize were not measured without
+   it (docs/proposals/space-mode.md, The sky). */
+:root[data-theme="space"] .graph-veil { background: rgb(0 0 0 / 0.004); }
+
+/* Every node is a compositor layer of its own in Space mode. A drag there moves the whole chain wired to the held
+   node, some twenty nodes in a frame, and nodes painted into one shared layer made the browser paint most of that
+   layer again for each of those frames. Measured with a GPU on a drag through a crowd: 61 ms of GPU-process time per
+   pointer move and every second frame dropped in one layer, 20 ms and none dropped with a layer each. Light mode
+   moves one node at a time and keeps the shared layer.
+   shortcut: a layer per node, fine for the tens of nodes a ruleset has; give layers only to the nodes that are
+   moving when rulesets reach many hundreds. */
+:root[data-theme="space"] .graph-nodes .node { will-change: transform; }
+
+/* A selected node glows a little, and so does the one in hand. The far zoom keeps its own, thinner ring. */
+:root[data-theme="space"] .node.selected { box-shadow: 0 0 0 2px var(--primary-ring), 0 0 22px -2px var(--primary-border); }
+:root[data-theme="space"] .node.moving { box-shadow: var(--shadow-md), 0 0 26px -4px var(--glow); }
+:root[data-theme="space"] .node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md), 0 0 30px -2px var(--primary-border); }
+
+/* The graph is the constellation. Every node carries a star where its wires leave it: at rest its out port is a small
+   point of light, and it grows into the port itself under the pointer, on focus, and on selection. Touch screens
+   keep the port, which is their handle. Zoomed out furthest, where a node is only an outline, the outline glows. */
+@media (pointer: fine) {
+  :root[data-theme="space"] .node:not(:hover, :focus-visible, .selected, .source, .dim) .port-out {
+    opacity: 1;
+    scale: 0.75;
+    border-color: transparent;
+    background: var(--star-cool);
+    box-shadow: 0 0 9px 2px var(--star-glow);
+  }
+}
+:root[data-theme="space"] .graph-viewport.far .graph-nodes .node:not(.selected) {
+  box-shadow: 0 0 calc(8px / var(--zoom, 1)) calc(0.5px / var(--zoom, 1)) var(--star-glow);
+}

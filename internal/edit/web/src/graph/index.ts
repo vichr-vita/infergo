@@ -21,6 +21,10 @@
 // new result). A press on empty canvas pans (View). Positions are the user's:
 // see layout.ts. They are saved through the store whenever the user moves,
 // creates, or organizes, and never just because the page opened.
+//
+// Motion. `#positions` are the anchors, and a node is drawn at its anchor plus
+// the offset Motion gives it (#shown): motion.ts has the springs, the frame
+// loop, the glide, and the one-shot effects.
 import { deleteNote, edgeKey, factKey, factKind, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
@@ -34,11 +38,13 @@ import { Forms, type Place, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, boundsOf, dockedResults, freeSpot, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
-  type Measure, type NodeContent, type Rect, type Size,
+  arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
+  type Measure, type NodeContent, type Rect, type Route, type Size,
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
 import { Parts, round, setAttributes, svg } from './paint';
+import { Motion, type Held } from './motion';
+import { Starfield } from './starfield';
 import { besideBox, clampBox, clearOf, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
 
@@ -49,7 +55,11 @@ declare global {
      * the keys of nodes whose name is cut off although the node is below its
      * maximum width (always empty when sizing is right), and the zoom tier.
      */
-    infergoCanvas?: { positions(): Record<string, Point>; transform(): Transform; truncated(): string[]; tier(): Tier };
+    infergoCanvas?: {
+      positions(): Record<string, Point>; transform(): Transform; truncated(): string[]; tier(): Tier;
+      /** Whether the frame loop is running, the frames it has drawn since the page opened, and each node's offset from its anchor now. */
+      motion(): { running: boolean; frames: number; offsets: Record<string, Point> };
+    };
   }
 }
 
@@ -57,6 +67,7 @@ export const mount: Region = (root, store, shell) => {
   const canvas = new Canvas(root, store, shell);
   window.infergoCanvas = {
     positions: () => canvas.positions(), transform: () => ({ ...canvas.transform }), truncated: () => canvas.truncated(), tier: () => tierOf(canvas.transform.k),
+    motion: () => canvas.motion(),
   };
 };
 
@@ -108,7 +119,10 @@ const formProblemRoom = 32;
 /** Where the last pan and zoom of a ruleset are remembered in localStorage. */
 const viewStorageKey = (state: State) => `infergo.view:${state.model.package}:${state.model.files.map(file => file.path).join(',')}`;
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Offsets are drawn to this many screen pixels: see #shown. */
+const drawnStep = 1;
+
+const onAnchor: Point = { x: 0, y: 0 };
 
 /** Problems the compiler reported, by node and edge. */
 type Findings = {
@@ -233,7 +247,10 @@ class Canvas {
   #nodes = new Parts<HTMLDivElement>(this.#nodeLayer, () => h('div'));
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
+  /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
+  #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; held?: { produce: boolean } }>();
   #minimap = new Minimap(centre => this.#centreOn(centre));
+  #sky = new Starfield(() => this.#motion.running || !!this.#press || !!this.#pull || !!this.#tile);
 
   #view: View;
   #forms: Forms;
@@ -304,7 +321,26 @@ class Canvas {
   /** A wire pulled out of a rule's out port. `point` is its end in canvas units, `last` the pointer. */
   #pull?: { rule: string; pointerId: number; start: Point; last: Point; point: Point; moved: boolean };
   #tile?: TileDrag;
-  #animation?: number;
+
+  #motion = new Motion({
+    graph: () => this.#store.state.graph,
+    anchors: () => this.#positions,
+    rects: () => this.#rects(),
+    held: () => this.#held(),
+    drawPositions: () => this.#drawPositions(),
+    drawDrifted: keys => this.#drawDrifted(keys),
+    drawWires: () => this.#drawWires(this.#store.state),
+    viewGliding: () => this.#view.gliding,
+    freshEnded: key => {
+      this.#nodes.get(key)?.classList.remove('fresh');
+      this.#drawWireStates(this.#store.state);
+    },
+    scene: this.#scene,
+    nodeLayer: this.#nodeLayer,
+    topWires: this.#topSvg,
+    node: key => this.#nodes.get(key),
+    wirePath: key => this.#wires.get(key)?.querySelector('.wire-line')?.getAttribute('d') ?? undefined,
+  });
 
   constructor(root: HTMLElement, store: Store, shell: Shell) {
     this.#root = root;
@@ -343,7 +379,9 @@ class Canvas {
       event.preventDefault();
       this.#moveTo(this.#findCurrent);
     });
-    new ResizeObserver(() => { this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size); }).observe(this.#viewport);
+    new ResizeObserver(() => {
+      this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size); this.#sky.view(this.#view.transform, this.#view.size);
+    }).observe(this.#viewport);
     // Names are measured in fonts that may still be loading; measure again once they are in.
     if (document.fonts && document.fonts.status !== 'loaded') {
       void document.fonts.ready.then(() => { this.#measure = canvasMeasure(); this.#render(); });
@@ -355,6 +393,10 @@ class Canvas {
 
   positions(): Record<string, Point> {
     return Object.fromEntries([...this.#positions].map(([key, at]) => [key, { ...at }]));
+  }
+
+  motion(): { running: boolean; frames: number; offsets: Record<string, Point> } {
+    return this.#motion.snapshot();
   }
 
   truncated(): string[] {
@@ -390,7 +432,7 @@ class Canvas {
     this.#scene.append(this.#svg, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
     this.#chrome.append(this.#toolbar, this.#zoom, this.#minimap.element);
-    this.#viewport.append(this.#scene, this.#overlay, this.#chrome);
+    this.#viewport.append(this.#sky.element, this.#sky.veil, this.#scene, this.#overlay, this.#chrome);
     this.#root.classList.add('graph');
     this.#root.append(this.#viewport, h('p', { id: 'graph-help', class: 'sr-only' },
       'Arrow keys move between nodes along wires. Alt with an arrow moves the node. Enter opens a rule in the code editor. '
@@ -404,6 +446,7 @@ class Canvas {
   }
 
   #applyTransform({ x, y, k }: Transform) {
+    this.#motion.viewMoved();
     this.#scene.style.transform = `translate(${round(x)}px, ${round(y)}px) scale(${round(k * 1000) / 1000})`;
     // The dot grid: a dot every 20 canvas units, every 40 or 80 when that would crowd under 10 px.
     let step = 20 * k;
@@ -414,7 +457,9 @@ class Canvas {
     this.#scheduleSettle();
     this.#forms.reposition();
     this.#drawNote(this.#store.state);
-    this.#minimap.view({ x, y, k }, this.#view?.size ?? { width: this.#viewport.clientWidth, height: this.#viewport.clientHeight });
+    const size = this.#view?.size ?? { width: this.#viewport.clientWidth, height: this.#viewport.clientHeight };
+    this.#minimap.view({ x, y, k }, size);
+    this.#sky.view({ x, y, k }, size);
     this.#yieldMinimap();
     if (this.#viewOpened) this.#rememberView();
   }
@@ -512,6 +557,30 @@ class Canvas {
     return boundsOf(this.#rects().values()) ?? { x: 0, y: 0, width: 1, height: 1 };
   }
 
+  /**
+   * Where node `key` is drawn now: its anchor, plus its offset while the
+   * simulation moves it, in steps of `drawnStep` screen pixels, so a node
+   * that creeps the last of the way home takes a new place on few frames and
+   * its text is never drawn between two pixels.
+   */
+  #shown(key: string): Point | undefined {
+    const at = this.#positions.get(key), drift = this.#drift(key);
+    return !at || drift === onAnchor ? at : { x: at.x + drift.x, y: at.y + drift.y };
+  }
+
+  /** How far node `key` is drawn from its anchor: `onAnchor` itself when it is on it. */
+  #drift(key: string): Point {
+    const offset = this.#motion.offset(key);
+    if (!offset) return onAnchor;
+    const step = drawnStep / this.#view.transform.k;
+    return { x: Math.round(offset.x / step) * step, y: Math.round(offset.y / step) * step };
+  }
+
+  #shownRect(key: string): Rect | undefined {
+    const at = this.#shown(key), size = this.#sizes.get(key);
+    return at && size ? rectAt(at, size) : undefined;
+  }
+
   // ---- Positions ----------------------------------------------------------
 
   async #load() {
@@ -542,6 +611,7 @@ class Canvas {
     this.#graph = state.graph;
     this.#ready = true;
     this.#render();
+    this.#motion.arrive();
   }
 
   /**
@@ -563,11 +633,20 @@ class Canvas {
     const { positions, memory, changed } = reconcile({
       before: this.#graph, after: graph, positions: this.#positions, memory: this.#memory, pending: this.#pending, sizes: this.#sizes,
     });
+    // A node the author just placed lands; a wire that appears between two nodes already here snaps them together.
+    const landed = [...this.#pending.keys()].filter(key => positions.has(key) && !this.#positions.has(key));
+    const before = this.#graph;
+    const had = new Set(before?.edges.map(edgeKey));
+    const joined = before ? graph.edges.filter(edge => !had.has(edgeKey(edge)) && this.#positions.has(ruleKey(edge.rule)) && this.#positions.has(factKey(edge.fact))) : [];
     for (const key of positions.keys()) this.#pending.delete(key);
     this.#positions = positions;
     this.#memory = memory;
     this.#graph = graph;
     if (changed && this.#arranged) this.#save();
+    this.#motion.syncWorld();
+    // An undo or an edit in the IDE may bring many wires at once; only a wire or two reads as a snap.
+    if (joined.length <= 2) for (const edge of joined) this.#motion.snap(edge);
+    for (const key of landed) this.#motion.land(key);
   }
 
   /** Saves every position, so the file always describes what is on screen. A save requested during one runs after it. */
@@ -587,46 +666,43 @@ class Canvas {
     });
   }
 
+  // ---- Motion -------------------------------------------------------------
+
   /**
-   * Moves nodes to `target` positions in one 200 ms transition (none under
-   * reduced motion), then calls `done`. `frame` runs after each step with the
-   * eased progress, from 0 to 1, so the view can move in step. A newer call
-   * cancels this one before `done`.
+   * The nodes of a move under way, for Motion's world: the pressed node and
+   * the results it carries, at the anchors they were picked up from, and how
+   * far the pressed node's anchor is from there now.
    */
-  #animateTo(target: ReadonlyMap<string, Point>, done?: () => void, frame?: (ease: number) => void) {
-    if (this.#animation !== undefined) cancelAnimationFrame(this.#animation);
-    const from = new Map(this.#positions);
-    const finish = () => {
-      this.#animation = undefined;
-      for (const [key, at] of target) if (this.#positions.has(key)) this.#positions.set(key, at);
-      this.#drawPositions();
-      this.#view.setBounds(this.#bounds());
-      frame?.(1);
-      done?.();
-    };
-    if (reducedMotion()) { finish(); return; }
-    let start: number | undefined;
-    const step = (now: number) => {
-      start ??= now;
-      const t = Math.min(1, (now - start) / 200);
-      const ease = 1 - (1 - t) ** 3;
-      for (const [key, to] of target) {
-        const was = from.get(key);
-        if (!was || !this.#positions.has(key)) continue;
-        this.#positions.set(key, { x: was.x + (to.x - was.x) * ease, y: was.y + (to.y - was.y) * ease });
-      }
-      this.#drawPositions();
-      frame?.(ease);
-      if (t < 1) this.#animation = requestAnimationFrame(step);
-      else finish();
-    };
-    this.#animation = requestAnimationFrame(step);
+  #held(): Held | undefined {
+    const press = this.#press?.moved ? this.#press : undefined;
+    if (!press) return undefined;
+    const picked = new Map<string, Rect>();
+    const sized = (key: string, at: Point) => { const size = this.#sizes.get(key); if (size) picked.set(key, rectAt(at, size)); };
+    sized(press.key, press.origin);
+    for (const result of press.carried) sized(result.key, result.origin);
+    const at = this.#positions.get(press.key) ?? press.origin;
+    return { keys: [press.key, ...press.carried.map(result => result.key)], picked, offset: { x: at.x - press.origin.x, y: at.y - press.origin.y } };
+  }
+
+  /**
+   * Makes `target` the anchors of its nodes and glides each node there from
+   * where it is drawn now, all in step.
+   * `frame` runs after every frame, so the view can move in step. Under
+   * reduced motion the nodes are there at once. The anchors are final when
+   * this returns, so the caller may save them.
+   */
+  #glideTo(target: ReadonlyMap<string, Point>, frame?: () => void) {
+    const from = new Map<string, Point>();
+    for (const key of this.#positions.keys()) from.set(key, this.#shown(key)!);
+    for (const [key, at] of target) if (this.#positions.has(key)) this.#positions.set(key, at);
+    this.#view.setBounds(this.#bounds());
+    this.#motion.glide(from, frame);
   }
 
   /**
    * Lays everything out again at the same zoom. The selected node, else the
    * node nearest the middle of the view, stays where it is on screen while
-   * the others move around it; with no node in view, the first view follows.
+   * the others glide around it; with no node in view, the first view follows.
    * Its Undo puts back the positions and the view from before.
    */
   #organize() {
@@ -644,21 +720,19 @@ class Canvas {
     }
     const { rule, fact } = state.selection;
     const keeper = placeKeeper(this.#rects(), viewBefore, this.#uncovered(), rule ? ruleKey(rule) : fact ? factKey(fact) : undefined);
-    const from = keeper && before.get(keeper);
-    // Saved once, when the final positions are on screen.
-    this.#animateTo(after, () => {
-      this.#save();
-      if (!from) this.#view.open([...this.#rects().values()], true);
-    }, from ? () => this.#view.set(keepPlace(viewBefore, from, this.#positions.get(keeper!) ?? from)) : undefined);
+    const from = keeper && this.#shown(keeper);
+    this.#glideTo(after, from ? () => this.#view.set(keepPlace(viewBefore, from, this.#shown(keeper!) ?? from)) : undefined);
+    // The anchors are the new layout already, whatever the glide still has to draw.
+    this.#save();
+    if (!from) this.#view.open([...this.#rects().values()], true);
     this.#store.notify({
       kind: 'info', message: 'Organized',
       action: {
         label: 'Undo',
         run: () => {
-          const viewNow = this.#view.transform;
-          const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-          this.#animateTo(before, () => this.#save(), ease =>
-            this.#view.set({ x: mix(viewNow.x, viewBefore.x, ease), y: mix(viewNow.y, viewBefore.y, ease), k: mix(viewNow.k, viewBefore.k, ease) }));
+          this.#glideTo(before);
+          this.#save();
+          this.#view.glideTo(viewBefore);
         },
       },
     });
@@ -699,6 +773,8 @@ class Canvas {
     }
     this.#measureAll(state);
     if (state.graph !== this.#graph) this.#settle(state.graph);
+    // Sizes follow the findings, and bodies follow sizes. A glide keeps its own bodies until it ends.
+    else if (!this.#motion.gliding) this.#motion.syncWorld();
     const focusedInside = this.#nodeLayer.contains(document.activeElement);
     this.#settleCurrent(state);
     this.#drawNodes(state);
@@ -824,7 +900,11 @@ class Canvas {
     toggle(this.#showing, showing, 'showing');
     this.#named = named;
     this.#showing = showing;
-    const grown = [...changed].filter(key => key.startsWith('fact:') && !this.#overview?.facts.get(key)?.rest);
+    // A fact named at rest keeps its box when named on demand, unless its name at rest is shortened.
+    const grown = [...changed].filter(key => {
+      const look = this.#overview?.facts.get(key);
+      return key.startsWith('fact:') && (!look?.rest || look.text !== undefined);
+    });
     if (this.#overview && grown.length) this.#drawWires(state, new Set(grown));
   }
 
@@ -1042,6 +1122,7 @@ class Canvas {
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         findings.pruned.has(rule.id) && 'pruned',
         this.#isMoving(key) && 'moving',
+        this.#motion.isFresh(key) && 'fresh',
         this.#showing.has(key) && 'showing',
         this.#overview?.rules.get(key)?.lines === 2 && 'two-lines',
         this.#overview?.rules.get(key)?.text !== undefined && 'shortened',
@@ -1077,6 +1158,7 @@ class Canvas {
         lit && 'lit',
         counts?.errors ? 'has-error' : counts?.warnings ? 'has-warning' : '',
         this.#isMoving(key) && 'moving',
+        this.#motion.isFresh(key) && 'fresh',
         this.#named.has(key) && 'named',
         this.#overview?.facts.get(key)?.rest && 'rest',
         this.#overview?.facts.get(key)?.text !== undefined && 'shortened',
@@ -1148,12 +1230,14 @@ class Canvas {
     setText(badge, total ? String(total) : '');
   }
 
-  #place(element: HTMLElement, key: string) {
-    const at = this.#positions.get(key);
+  /** Puts a node's element where the node is drawn now, at its size. Returns whether that moved it. */
+  #place(element: HTMLElement, key: string): boolean {
+    const at = this.#shown(key);
     const size = this.#sizes.get(key);
-    if (!at || !size) return;
+    if (!at || !size) return false;
     const transform = `translate(${round(at.x)}px, ${round(at.y)}px)`;
-    if (element.style.transform !== transform) element.style.transform = transform;
+    const moved = element.style.transform !== transform;
+    if (moved) element.style.transform = transform;
     // The detail width, and the name's width at 12 px, from which graph.css grows the node below the detail floor.
     const text = this.#texts.get(key);
     const one = text?.one ?? 0;
@@ -1164,17 +1248,41 @@ class Canvas {
       const css = `${round(value)}px`;
       if (element.style.getPropertyValue(name) !== css) element.style.setProperty(name, css);
     }
+    return moved;
   }
 
-  /** Redraws what depends on positions only, during a move or an animation. */
+  /** Redraws everything that depends on where nodes are, after an anchor moved. Only Motion calls it (Stage.drawPositions), so it knows what is drawn adrift. */
   #drawPositions() {
     for (const [key, item] of this.#nodes.entries()) this.#place(item.element, key);
     const state = this.#store.state;
-    this.#drawWires(state);
+    const press = this.#press?.moved ? this.#press : undefined;
+    if (press) {
+      // While a node is dragged only its own wires are routed again. The rest keep their routes, bent to their
+      // ends, until it is let go: no wire changes route in the middle of a drag, and a frame of it routes almost nothing.
+      for (const key of this.#routes.keys()) this.#bend(key);
+      this.#drawWires(state, new Set([press.key, ...press.carried.map(result => result.key)]));
+    } else {
+      this.#drawWires(state);
+    }
     this.#drawPending(state);
     this.#drawNote(state);
     this.#drawMinimap(state);
     this.#scheduleSettle();
+  }
+
+  /** A frame of motion (Stage.drawDrifted): places the nodes `keys` where they are drawn now and, if that moved any, bends their wires. */
+  #drawDrifted(keys: ReadonlySet<string>) {
+    const changed = new Set<string>();
+    for (const key of keys) {
+      const element = this.#nodes.get(key);
+      if (element && this.#place(element, key)) changed.add(key);
+    }
+    if (!changed.size) return;
+    const state = this.#store.state;
+    for (const [key, route] of this.#routes) if (changed.has(route.from) || changed.has(route.to)) this.#bend(key);
+    this.#drawWireStates(state);
+    this.#drawPending(state);
+    this.#drawNote(state);
   }
 
   /**
@@ -1185,7 +1293,14 @@ class Canvas {
    * goes around the nodes in its way when it can; one that still runs under a
    * node it does not connect is marked `.crosses` (#drawWireStates). With
    * `only`, just the wires touching those nodes are routed again, against the
-   * boxes the others drew before.
+   * boxes the others drew before. A wire is routed between its nodes' anchors
+   * and then bent to where they are drawn now (#bend), so its shape holds
+   * while the simulation moves them: only a move of an anchor routes it anew.
+   * The wires of a node under the pointer go around nothing but their own two
+   * nodes until it is let go (`heldRoute`), so none of them changes route for
+   * what the pointer passes, and every wire during a glide is one plain curve
+   * (`looseRoute`), where a route bent across the distance the nodes travel
+   * would not be one.
    */
   #drawWires(state: State, only?: ReadonlySet<string>) {
     const { graph } = state;
@@ -1198,6 +1313,10 @@ class Canvas {
     for (const rule of graph.rules.keys()) for (const result of dockedResults(graph, rule, places)) unitOf.set(result, ruleKey(rule));
     if (!only) this.#docked = new Set(unitOf.keys());
     if (!only) this.#wires.begin();
+    if (!only) this.#routes.clear();
+    const press = this.#press?.moved ? this.#press : undefined;
+    const held = new Set(press ? [press.key, ...press.carried.map(result => result.key)] : []);
+    const gliding = this.#motion.gliding;
     for (const edge of graph.edges) {
       const key = edgeKey(edge);
       const rule = ruleKey(edge.rule), fact = factKey(edge.fact);
@@ -1212,16 +1331,37 @@ class Canvas {
       const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
       const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
       const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
-      const route = wireRoute(source, target, edge.kind === 'produce', nodes, others);
-      const [hit, line, head] = group.children;
-      setAttributes(hit!, { d: route.d });
-      setAttributes(line!, { d: route.d });
-      setAttributes(head!, { d: arrowPath(target) });
+      const produce = edge.kind === 'produce';
+      const ofHeld = !gliding && (held.has(from) || held.has(to));
+      const route = gliding ? looseRoute(source, target, produce) : ofHeld ? heldRoute(source, target, produce) : wireRoute(source, target, produce, nodes, others);
+      this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined });
+      this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
       setAttributes(group, { 'data-edge': key });
     }
     if (!only) this.#wires.end();
     this.#drawWireStates(state);
+  }
+
+  /**
+   * Draws wire `key` along its route, bent so that each end is where its node
+   * is drawn now (#shown). A held node's wire goes around nothing, so it is
+   * simply drawn again between the two nodes as shown: its turns stay round
+   * however its other end leans.
+   */
+  #bend(key: string, group = this.#wires.get(key)) {
+    const wire = this.#routes.get(key);
+    if (!group || !wire) return;
+    const from = this.#drift(wire.from), to = this.#drift(wire.to);
+    const still = from === onAnchor && to === onAnchor;
+    const target = still ? wire.target : { ...wire.target, x: wire.target.x + to.x, y: wire.target.y + to.y };
+    const d = still ? wire.route.d
+      : wire.held ? heldRoute({ ...wire.source, x: wire.source.x + from.x, y: wire.source.y + from.y }, target, wire.held.produce).d
+        : bentPath(wire.route.shape, from, to);
+    const [hit, line, head] = group.children;
+    setAttributes(hit!, { d });
+    setAttributes(line!, { d });
+    setAttributes(head!, { d: arrowPath(target) });
   }
 
   /**
@@ -1256,6 +1396,7 @@ class Canvas {
         cycle.has(key) && 'cycle',
         selectedEdge === key && 'selected',
         this.#openWire === key && 'open',
+        this.#motion.isFresh(key) && 'fresh',
         touches(selectedKey) && 'near',
         touches(lit) && 'lit',
       ].filter(Boolean);
@@ -1266,7 +1407,10 @@ class Canvas {
       const line = group.querySelector('.wire-line')!.getAttribute('d') ?? '';
       const head = group.querySelector('.wire-arrow')!.getAttribute('d') ?? '';
       const copy = this.#topWires.part(key, `${line}|${head}`, g => {
-        g.replaceChildren(svg('path', { class: 'wire-line', d: line }), svg('path', { class: 'wire-arrow', d: head }));
+        // A copy that is already there only takes the new shape: a wire that bends every frame makes no new elements.
+        if (g.childElementCount !== 2) g.replaceChildren(svg('path', { class: 'wire-line' }), svg('path', { class: 'wire-arrow' }));
+        setAttributes(g.children[0]!, { d: line });
+        setAttributes(g.children[1]!, { d: head });
       });
       const copyClass = ['wire', ...states].join(' ');
       if (copy.getAttribute('class') !== copyClass) copy.setAttribute('class', copyClass);
@@ -1279,11 +1423,11 @@ class Canvas {
   #drawPending(state: State) {
     let d: string | undefined;
     if (this.#pull?.moved) {
-      const from = this.#rect(ruleKey(this.#pull.rule));
+      const from = this.#shownRect(ruleKey(this.#pull.rule));
       if (from) d = pullPath({ x: from.x + from.width, y: from.y + from.height / 2 }, this.#pull.point, false);
     } else if (state.held) {
-      const from = this.#rect(factKey(state.held.fact.name));
-      const target = state.held.over && state.held.verdict?.ok ? this.#rect(ruleKey(state.held.over)) : undefined;
+      const from = this.#shownRect(factKey(state.held.fact.name));
+      const target = state.held.over && state.held.verdict?.ok ? this.#shownRect(ruleKey(state.held.over)) : undefined;
       const point = dragPoint();
       const end = target ? { x: target.x, y: target.y + target.height / 2 } : point ? this.#view.toGraph(point) : undefined;
       if (from && end) d = pullPath({ x: from.x + from.width, y: from.y + from.height / 2 }, end, !!target);
@@ -1295,7 +1439,7 @@ class Canvas {
   #drawNote(state: State) {
     const held = state.held;
     const over = held?.over;
-    const rect = over ? this.#rect(ruleKey(over)) : undefined;
+    const rect = over ? this.#shownRect(ruleKey(over)) : undefined;
     if (!held || !over || !rect || !held.verdict || held.verdict.ok) { this.#note.hidden = true; return; }
     setText(this.#note, refusalNote(held.verdict, held.fact.name, over, state.graph));
     const at = this.#toScreen({ x: rect.x, y: rect.y });
@@ -1565,8 +1709,10 @@ class Canvas {
     }
     const client = { x: event.clientX, y: event.clientY };
     const pointer = this.#view.toGraph(client);
+    // Held where it is drawn, which while it wobbles is not quite its anchor.
+    const shown = this.#shown(key) ?? at;
     this.#press = {
-      key, pointerId: event.pointerId, start: client, last: client, grab: { x: pointer.x - at.x, y: pointer.y - at.y }, origin: at, moved: false, element,
+      key, pointerId: event.pointerId, start: client, last: client, grab: { x: pointer.x - shown.x, y: pointer.y - shown.y }, origin: at, moved: false, element,
       carried: this.#carriedBy(key),
     };
   }
@@ -1605,6 +1751,8 @@ class Canvas {
         press.element.classList.add('moving');
         for (const result of press.carried) this.#nodes.get(result.key)?.classList.add('moving');
         this.#viewport.classList.add('moving-node');
+        // A glide under way ends where it is going: the author takes over.
+        this.#motion.pickUp();
       }
       event.preventDefault();
       this.#followPress();
@@ -1642,13 +1790,40 @@ class Canvas {
     }
   }
 
-  /** Moves the pressed node under the pointer, which may have moved or had the canvas pan beneath it. */
+  /**
+   * Moves the pressed node under the pointer, which may have moved or had the
+   * canvas pan beneath it. The next frame draws it, with the neighbours it
+   * tugs; under reduced motion it is drawn at once and nothing else moves.
+   */
   #followPress() {
     const press = this.#press;
     if (!press?.moved) return;
     const pointer = this.#view.toGraph(press.last);
-    this.#moveNode(press.key, { x: Math.round(pointer.x - press.grab.x), y: Math.round(pointer.y - press.grab.y) }, press.carried);
-    this.#drawPositions();
+    const at = { x: Math.round(pointer.x - press.grab.x), y: Math.round(pointer.y - press.grab.y) };
+    this.#moveNode(press.key, at, press.carried);
+    this.#motion.drag({ x: at.x - press.origin.x, y: at.y - press.origin.y });
+  }
+
+  /**
+   * A node set down on top of another takes the nearest free spot in its own
+   * column, with the results it carries, however far up or down that is: it
+   * covers no name and keeps its place in the flow. The same in both modes,
+   * so the mode never decides what is saved. Returns the node and how far its
+   * anchor moved, or undefined when it stays where it was let go.
+   */
+  #clearDrop(press: { key: string; carried: readonly { key: string }[] }): { key: string; by: Point } | undefined {
+    const keys = new Set([press.key, ...press.carried.map(result => result.key)]);
+    const rects = this.#rects();
+    const own = boundsOf([...keys].flatMap(key => rects.get(key) ?? []));
+    const others = [...rects].flatMap(([key, rect]) => keys.has(key) ? [] : [rect]);
+    if (!own || !others.some(rect => overlaps(own, rect))) return undefined;
+    const free = nearestFree(own, others);
+    const by = { x: free.x - own.x, y: free.y - own.y };
+    for (const key of keys) {
+      const at = this.#positions.get(key);
+      if (at) this.#positions.set(key, { x: at.x + by.x, y: at.y + by.y });
+    }
+    return { key: press.key, by };
   }
 
   #onPointerUp(event: PointerEvent) {
@@ -1657,8 +1832,13 @@ class Canvas {
       this.#press = undefined;
       if (press.moved) {
         this.#endMove(press);
+        const slid = this.#clearDrop(press);
+        this.#motion.letGo(false, slid);
         this.#view.setBounds(this.#bounds());
         this.#save();
+        // The free spot may lie outside the window: the view follows the node there.
+        const rect = slid && this.#drawnRect(press.key);
+        if (rect) this.#reveal(rect);
       } else {
         const key = press.key;
         this.#store.select(key.startsWith('rule:') ? { rule: keyName(key) } : { fact: keyName(key) });
@@ -1733,7 +1913,7 @@ class Canvas {
         this.#positions.set(press.key, press.origin);
         for (const result of press.carried) this.#positions.set(result.key, result.origin);
         this.#endMove(press);
-        this.#drawPositions();
+        this.#motion.letGo(true);
       }
     }
     if (this.#pull) {
@@ -1875,7 +2055,7 @@ class Canvas {
       const dx = direction === 'left' ? -nudge : direction === 'right' ? nudge : 0;
       const dy = direction === 'up' ? -nudge : direction === 'down' ? nudge : 0;
       this.#moveNode(node, { x: at.x + dx, y: at.y + dy }, this.#carriedBy(node));
-      this.#drawPositions();
+      this.#motion.reanchor();
       this.#view.setBounds(this.#bounds());
       this.#revealCurrent();
       this.#save();

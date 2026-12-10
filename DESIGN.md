@@ -12,8 +12,9 @@ routing, and labels is in the
 
 ## Principles
 
-1. **Calm neutral surfaces.** The page is near-white or true black. Colour
-   marks state (selected, error, warning) and the one accent.
+1. **Calm neutral surfaces.** The page is near-white in Light mode and true
+   black in Space mode. Colour marks state (selected, error, warning) and the
+   one accent.
 2. **Icons before words.** A control is an icon with a tooltip unless its
    meaning cannot be drawn. Labels are one or two words. Explanations go in
    tooltips, the inspector, and the keys dialog, never on the page.
@@ -24,16 +25,22 @@ routing, and labels is in the
 5. **State is never colour alone.** Every state also changes an icon, a border
    style, a shape, or text.
 6. **Still unless touched.** No animation loops. Transitions run once, for
-   120 to 200 ms.
+   120 to 200 ms. The canvas answers a hand with springs that come to rest
+   within about a second (see [Motion](#motion)), and one-shot effects there
+   last up to 640 ms. The switch between Light and Space mode, the one change
+   of the whole page, takes 400 ms.
 
 ## Tokens
 
-The page follows `prefers-color-scheme`. Names match T3 Code's so its component
-recipes translate directly.
+The page has two modes, Light and Space. Space is the dark theme, with a sky
+behind the canvas (see [Space mode](#space-mode)). Its values live under
+`:root[data-theme="space"]`, written once. A first visit follows
+`prefers-color-scheme` until the author picks a mode. Names match T3 Code's so
+its component recipes translate directly.
 
 ### Colour
 
-| Token | Light | Dark | Use |
+| Token | Light | Space | Use |
 | --- | --- | --- | --- |
 | `--background` | `oklch(99.2% 0 0)` | `#000` | The canvas and the page. |
 | `--foreground` | `#18181b` | `#f5f5f5` | Text. |
@@ -51,23 +58,27 @@ recipes translate directly.
 | `--primary-border` | `--primary` at 32% | `--primary` at 48% | Border of a requested output. |
 | `--ring` | `--primary` | `--primary` | Focus ring. |
 | `--error-surface`, `--warning-surface`, `--success-surface`, `--info-surface` | the colour at 8% | the colour at 16% | Badge fills, danger hover. |
-| `--edge` | `#a1a1aa` | white at 40% | Wires at rest. |
-| `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. |
+| `--edge` | `#a1a1aa` | `oklch(0.86 0.07 255)` at 52% | Wires at rest. In Space mode a pale starlight blue. |
+| `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. Space mode draws no grid. |
+| `--star`, `--star-warm`, `--star-cool` | none | `#fff`, `#ffe3c2`, `#c9dcff` | Stars in the sky, mostly `--star`. |
+| `--nebula-cool`, `--nebula-warm` | none | `oklch(0.3 0.12 264)` at 42%, `oklch(0.3 0.1 318)` at 30% | The two clouds of colour behind the stars. |
+| `--glow` | none | `oklch(0.8 0.08 264)` at 28% | The glow of a node in hand. |
+| `--star-glow` | none | `oklch(0.86 0.07 255)` at 50% | The light around a node's star, and around its outline at the far zoom. |
 | `--overlay` | black at 24% | black at 60% | The page behind a modal dialog. |
 
 The status colours have a base for fills, borders, and dots, and a
 foreground for text and icons:
 
-| Tokens | Base, light and dark | Foreground light | Foreground dark | Use |
+| Tokens | Base, Light and Space | Foreground Light | Foreground Space | Use |
 | --- | --- | --- | --- | --- |
-| `--error`, `--error-foreground` | `#fb2c36`; dark mixed with 10% `#fff` | `#c10007` | `#ff6467` | Errors, destructive actions. |
+| `--error`, `--error-foreground` | `#fb2c36`; Space mixed with 10% `#fff` | `#c10007` | `#ff6467` | Errors, destructive actions. |
 | `--warning`, `--warning-foreground` | `#fe9a00` | `#bb4d00` | `#ffb900` | Warnings, refusals. |
 | `--success`, `--success-foreground` | `#00bc7d` | `#007a55` | `#00d492` | The evaluator is current. |
 | `--info`, `--info-foreground` | `#2b7fff` | `#1447e6` | `#51a2ff` | Neutral notices. |
 
-Dark mode departs from T3 Code in one value: `--accent` is 6% white, not 4%,
-so a hover shows on black. `--edge` is the canvas's own token, tuned so wires
-stay visible but quiet on black.
+Space mode departs from T3 Code's dark theme in one value: `--accent` is 6%
+white, not 4%, so a hover shows on black. `--edge` is the canvas's own token,
+tuned so wires stay visible but quiet on black.
 
 ### Type
 
@@ -102,7 +113,7 @@ outside touch fields, larger than 14 px.
 | Spacing | 4, 8, 12, 16, 24 px | Gaps and padding. Nothing else. |
 | `--ease` | `cubic-bezier(0.32, 0.72, 0, 1)` | Transitions that move something. |
 
-| Shadow | Light | Dark | Use |
+| Shadow | Light | Space | Use |
 | --- | --- | --- | --- |
 | `--shadow-xs` | `0 1px 2px` 5% | `0 1px 2px` 40% | Nodes, outline buttons. |
 | `--shadow-md` | `0 4px 12px -2px` 10%, `0 1px 2px` 6% | `0 6px 16px -4px` 70% | The toolbar, toasts, tooltips. |
@@ -158,7 +169,7 @@ control is 50% opaque. A press scales the button to 0.97. The focus ring is
 
 The canvas fills the window below the top bar. Its background is
 `--background` with 1 px `--canvas-dot` dots every 20 canvas units, which pan
-and zoom with the graph.
+and zoom with the graph. In Space mode the sky takes the dots' place.
 
 ### Nodes
 
@@ -254,6 +265,60 @@ screen size at any zoom. The delete question opens beside its node.
   a cycle, that loop is `--warning` at 2 px.
 - The wire being pulled is `--primary`, dashed 4 2.
 
+### Motion
+
+In Space mode the canvas has weight. A node's saved position is its anchor,
+and the canvas may draw it a little away from that anchor while something is
+moving. It always comes back to exactly the saved position.
+
+- In Space mode a dragged node tugs the whole chain wired to it: the nodes
+  wired straight to it lean after it by up to about 57 units, theirs by
+  less than half that, and so on down. A node leans less where others hold
+  it by their wires or stand in its way. The left-to-right order of the
+  flow holds throughout. A node in the held one's way steps aside, above or
+  below and never sideways, by 100 units at most, where it has room, and
+  stays where it has none. No node is pushed or pulled onto another, and
+  one that lies under the held node is not pulled at all.
+- On release the wires pull no more. Everything but the dragged node swings
+  home on its own spring, all in step: past its anchor by a little under
+  half of how far it leaned, back, and past again, and it rests exactly on
+  its anchor after about a second. The dragged node itself stays exactly
+  where it was let go.
+- In both modes a node set down on top of another slides to the nearest free
+  spot in its own column, straight up or down, however far that is, and that
+  is the position saved. It covers no name and keeps its place in the flow.
+  The mode never decides where a node ends up.
+- While a node is in hand its wires show at half the strength of
+  `--primary`, mixed with `--edge`, so the loops a backward wire makes
+  around it are quieter than the node.
+- A new wire is `--primary` and 4 px for a moment. In Space mode it also
+  pulls its two ends together once and carries one spark from its source to
+  its target: a 6 px `--foreground` dot in an 18 px `--primary` halo at 35%,
+  for 640 ms.
+- A placed node fades in. In Space mode it also pops from 80% to 106% to
+  full size in 320 ms and sends out one `--primary` ring that fades as it
+  grows, for 560 ms, and the nodes within 180 units of it are pushed outward
+  once. A pushed node swings alone: it pulls nothing along its wires.
+- Organize, its Undo, and the first draw in Space mode glide every node to
+  its place with no bounce, all in step, so no wire turns round on the way.
+  The glide rests in about 0.4 s in Space mode and 0.3 s in Light mode.
+  On the first draw in Space mode the graph also fades in over 200 ms as it
+  gathers from a wider spread.
+- A wire keeps the shape of its route and bends with its two nodes while they
+  move; it never changes route in the middle of a motion. The wires of a
+  dragged node go around nothing but their own two nodes until it is let go,
+  and then every wire takes its route again. Text never moves
+  inside its node, and nothing blurs.
+- No node or wire moves at rest. The canvas draws frames only while a node
+  is away from its anchor, and every effect on the graph is one-shot. The
+  one thing that moves by itself is the Space sky (see Space mode).
+- With `prefers-reduced-motion: reduce` there is none of this: a drag moves
+  only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
+- Light mode is still. A drag moves only the dragged node. Nothing steps
+  aside, sparks, ripples, pops, or is pushed, and the first draw is in place.
+  Only Organize, its Undo, and a node sliding off the one it was set down on
+  glide.
+
 ### Floating controls
 
 The toolbar floats at the left of the canvas, vertically centred: a `--card`
@@ -271,14 +336,67 @@ the part in view in `--primary`. All three stay in the part of the canvas the
 inspector leaves free and hide rather than sit half covered. The minimap also
 hides while the selected or newly made node would lie under it.
 
+## Space mode
+
+Space mode is the dark theme. The graph already reads as a constellation, thin
+wires between small bright shapes on black, so the canvas puts a sky behind
+it. The sky is a backdrop: a reader notices it and then stops noticing it.
+
+- The sky is a canvas (`.graph-sky`) under the graph that never takes the
+  pointer. It replaces the dot grid, which would read as noise among the stars.
+  Over it lies `.graph-veil`, black at one part in 255, which nobody can see:
+  it keeps the wires and everything else over the sky in one compositor
+  layer. Each node is a layer of its own in Space mode, so a node that moves
+  is not painted again.
+- Its stars are the same on every load. They lie in three depths: many small
+  faint ones far away, fewer and brighter ones near. Radii run from about
+  0.5 to 1.7 px and opacity from about 25% to 95%. About one star in seven is
+  faintly warm (`--star-warm`) or cool (`--star-cool`). A near star of 1.2 px
+  or more has a soft halo seven times its radius, in its own colour.
+- Behind the stars are two wide, faint clouds of colour, `--nebula-cool` from
+  the top left and `--nebula-warm` from the bottom right. They stay fixed to
+  the window like a far background and never move.
+- Each depth follows a small share of the pan, 3% for the far stars, 8% and
+  16% for the nearer ones, and spreads slightly with the zoom, so moving the
+  view shows parallax. The sky repeats in tiles larger than the screen, so it
+  has no edge.
+- The sky is alive, quietly. About one star in seven twinkles, the bright
+  ones more often: three times a second about a dozen of them take a new
+  brightness, between a quarter and all of their light. A shooting star
+  crosses a quarter of the sky in 0.7 s, the first one 7 s after the sky
+  comes alive and then one every 22 to 48 s: a 1.2 px line of `--star` that
+  fades in and out. Nothing drifts.
+- That is the only motion in the editor that nobody started, and the only
+  exception to the rule against running animation. It is kept cheap: a beat
+  draws only the small boxes around the stars that changed, three times a
+  second (30 for a shooting star, and only the box around its streak), never
+  the whole sky and never at the display's rate. It stands still while the tab is hidden, the
+  window has lost the focus, the author is dragging, or the canvas is moving
+  nodes, and always under `prefers-reduced-motion: reduce` and in Light
+  mode. Otherwise it draws only when the view or the mode changes.
+- Everything above it is opaque: nodes, the toolbar, the zoom group, the
+  minimap, the inspector, popovers, and toasts. No star shows through, and
+  text contrast is the same as on black.
+- A selected node glows: a 22 px `--primary-border` shadow around its ring.
+  The node in hand glows with `--glow`. The far zoom keeps its thin ring.
+- The graph is the constellation. At rest every node shows its out port as a
+  star: a 5 px `--star-cool` point with a 6 px `--star-glow`, where its wires
+  leave it. Under the pointer, on focus, and on selection it grows into the
+  port. Touch screens keep the port. At the far zoom, where a node is only an
+  outline, the outline has the same glow.
+- Switching modes reveals the new one in a circle that grows from the toggle,
+  once, in 400 ms. With reduced motion, or where the browser cannot, it is
+  instant.
+
 ## Top bar and inspector
 
 The top bar is 44 px of `--card` with a 1 px bottom border. On the left are the
 package name (14 px, 600) and the file names (12 px mono, muted). On the right,
 as ghost icon buttons: Find, the connection indicator (`wifi-off`, only while
 the server is unreachable), problems, the evaluator mark, Undo, Redo, History,
-and Keys. Under 720 px the file names hide, under 480 px the evaluator hides,
-and nothing wraps.
+the mode toggle, and Keys. The mode toggle shows `sun` in Light mode and
+`moon-star` in Space mode, where it is pressed. Under 720 px the file names
+hide, under 480 px the evaluator hides, and nothing wraps.
 
 The inspector is a 280 px `--card` panel at the canvas's right edge with a 1 px
 left border, shown while something is selected. Under 720 px it is a sheet at
@@ -292,8 +410,10 @@ weight 500 in `--muted-foreground`.
 ## Do not
 
 - No continuously running animation: no pulse, shimmer, spinner, or marching
-  dashes.
-- No gradients, glows, or blur.
+  dashes. The springs of the canvas stop when the graph is at rest. The one
+  exception is the Space sky, which twinkles under the limits in Space mode.
+- No gradients, glows, or blur, outside the Space sky and the glow of a
+  selected or held node in Space mode.
 - No full sentences as permanent page text. No hint lines.
 - No raw hex colours, pixel radii, or font sizes outside `ui/tokens.css`.
 - No horizontal page scroll at any width down to 320 px. The canvas pans inside

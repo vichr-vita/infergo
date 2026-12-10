@@ -1,7 +1,7 @@
 /* The canvas. DESIGN.md, "The canvas", is the specification. Node heights,
    paddings, and font sizes here are the ones layout.ts (metrics) and
    index.ts (canvasMeasure) compute sizes with; change them together.
-   Flat fills that are translucent in dark mode sit on an opaque base layer
+   Flat fills that are translucent in Space mode sit on an opaque base layer
    (`linear-gradient(<fill> 0 0), <base>`), so wires never show through a node. */
 
 #graph-root { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -43,6 +43,10 @@
    touches the selected or the pointed-at node, and while it is selected. */
 .graph-wires .wire:is(.near, .lit, .open) .wire-line { stroke: var(--primary); }
 .graph-wires .wire:is(.near, .lit, .open) .wire-arrow { fill: var(--primary); stroke: var(--primary); }
+/* In hand, a node's wires stay told apart from the rest but give up half their colour: they turn round the node as
+   it moves (layout.ts, heldRoute), and at full strength those loops are louder than the node being placed. */
+:root.graph-dragging .graph-wires .wire:is(.near, .lit) .wire-line { stroke: color-mix(in oklab, var(--primary) 50%, var(--edge)); }
+:root.graph-dragging .graph-wires .wire:is(.near, .lit) .wire-arrow { fill: color-mix(in oklab, var(--primary) 50%, var(--edge)); stroke: color-mix(in oklab, var(--primary) 50%, var(--edge)); }
 .graph-wires .wire.error .wire-line { stroke: var(--error); }
 .graph-wires .wire.error .wire-arrow { fill: var(--error); stroke: var(--error); }
 .graph-wires .wire.cycle .wire-line { stroke: var(--warning); stroke-width: 2; }
@@ -486,3 +490,35 @@
 .minimap-facts { fill: var(--muted-foreground); opacity: 0.55; }
 .minimap-selected { fill: var(--primary); }
 .minimap-view { fill: var(--primary-surface); stroke: var(--primary); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* One-shot marks of something new: a wire that has just joined two nodes is lit and thick for a moment, and a node that
+   has just been placed pops in. Each runs once and ends on the resting look. */
+@keyframes wire-snap { from { stroke: var(--primary); stroke-width: 4; } 60% { stroke: var(--primary); } }
+@keyframes wire-snap-head { from, 60% { fill: var(--primary); stroke: var(--primary); } }
+@keyframes node-land { from { opacity: 0; } }
+/* The first draw in Space: the graph fades in while it gathers (#arrive). */
+@keyframes scene-arrive { from { opacity: 0; } }
+.graph-scene.arriving { animation: scene-arrive 200ms var(--ease) 1; }
+.graph-wires .wire.fresh .wire-line { animation: wire-snap 600ms var(--ease) 1; }
+.graph-wires .wire.fresh .wire-arrow { animation: wire-snap-head 600ms var(--ease) 1; }
+.node.fresh { animation: node-land 300ms var(--ease) 1; }
+@media (prefers-reduced-motion: reduce) {
+  .graph-wires .wire.fresh .wire-line, .graph-wires .wire.fresh .wire-arrow, .node.fresh { animation: none; }
+}
+/* The spark that runs once along a new wire, and the ripple a placed node sends out. The canvas adds each only while
+   motion is allowed and removes it when its animation ends. Both move by transform and opacity alone. */
+@keyframes wire-spark { from { offset-distance: 0%; } 80% { opacity: 1; } to { offset-distance: 100%; opacity: 0; } }
+@keyframes node-ripple { from { scale: 0.6; opacity: 0.8; } to { scale: 1.7; opacity: 0; } }
+.graph-wires .wire-spark { offset-rotate: 0deg; animation: wire-spark 640ms cubic-bezier(0.4, 0, 0.6, 1) 1 both; }
+.graph-wires .wire-spark circle { fill: var(--foreground); }
+.graph-wires .wire-spark .spark-halo { fill: var(--primary); opacity: 0.35; }
+.graph-ripple {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  border: 1.5px solid var(--primary);
+  border-radius: var(--radius-full);
+  pointer-events: none;
+  animation: node-ripple 560ms var(--ease) 1 both;
+}

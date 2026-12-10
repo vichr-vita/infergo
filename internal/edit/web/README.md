@@ -52,6 +52,7 @@ src/boot.ts          shipped entry: start(serverApi())
 src/dev.ts           dev entry: start(mockApi())
 src/main.ts          the shell: top bar, popovers, toast, keys dialog, global keys
 src/region.ts        the Region and Shell types
+src/theme.ts         Light and Space mode, and the top bar toggle
 src/store.ts         State, actions, selectors
 src/derive.ts        pure graph logic: Graph, Wire, Verdict, cycle paths
 src/api.ts           Api interface, Result type, the server implementation
@@ -60,7 +61,7 @@ src/dom.ts           h, reconcile, holdsFocus, setText
 src/icons.ts         icon(name): the Lucide icons the page uses
 src/ui/              tokens.css and controls.css: the design system
 src/shell.css        base styles and the shell's layout
-src/graph/           region: the canvas
+src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky)
 src/inspector/       region: the selected rule, fact, or edge
 src/history/         region: the undo journal, inside the History popover
 src/widgets/         shared parts: tooltip, toast, popover, combobox, inline forms
@@ -83,9 +84,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   selected. Under 720 px it is a sheet at the bottom, at most half the height,
   over the canvas.
 - The top bar holds the package and file names, then Find, the connection
-  indicator, the problems badge, the evaluator mark, Undo, Redo, History, and
-  the keys dialog. Under 720 px the file names hide. Under 480 px the
-  evaluator hides, and an open Find field takes the title's place.
+  indicator, the problems badge, the evaluator mark, Undo, Redo, History, the
+  Light / Space toggle, and the keys dialog. Under 720 px the file names hide.
+  Under 480 px the evaluator hides, and an open Find field takes the title's
+  place.
 - Problems and History open popovers under their buttons. The keys dialog is
   a modal `<dialog>`.
 - The toast at the bottom centre shows `state.notice`.
@@ -173,6 +175,87 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   (`firstView` in `src/graph/view.ts`): Fit when Fit is in the detail tier,
   else Actual size at the graph's left end, centred on the graph's height when
   that fits, else on the band of that left part that holds the most nodes.
+- Light and Space mode are `src/theme.ts`. `main.ts` calls `installTheme()`
+  before anything mounts, so `document.documentElement.dataset.theme` is
+  always `light` or `space` by the time a region reads it. A first visit
+  follows `prefers-color-scheme`, and keeps following it, until the toggle
+  picks a mode; the pick is kept in `localStorage` under `infergo.theme`, read
+  inside `try`. A switch reveals the new mode through the View Transitions
+  API, a circle growing from the toggle for 400 ms, and is instant under
+  `prefers-reduced-motion: reduce` or where the API is missing. Every change
+  dispatches `infergo:theme`.
+- In Space mode the canvas shows a sky (`src/graph/starfield.ts`): a
+  `canvas.graph-sky` under `.graph-scene` that takes no pointer events. Its
+  stars come from a fixed seed in three depths, each a tile repeated across
+  the view that follows a share of the pan (`layers`, `placeLayer`). It draws
+  once in the frame after the canvas calls `view` with a new view (a pan, a
+  zoom, a resize), when the mode changes to Space, and when the device pixel
+  ratio changes. It also draws by itself: `ambient.rate` times a second a
+  few of the stars that twinkle take a new brightness, and a shooting star
+  crosses now and then. Such a beat draws only the boxes that changed
+  (`#draw` clips to them), because a whole-window redraw is what costs.
+  That idle loop is a timer, not a frame loop, and `#breathe` stops it
+  while the tab is hidden, the window is unfocused, the user prefers reduced
+  motion, or the mode is Light; a beat is skipped while the canvas says it
+  is busy (the predicate passed to the constructor: motion running or a
+  drag in progress). In Light mode the sky is hidden and `view` only records
+  the view. The brightest
+  stars get a halo, a sprite drawn once per colour and stamped under each.
+  Space-only canvas styles live in `src/graph/space.css`: it drops the dot
+  grid, gives the sky element two faint clouds as its CSS background, and
+  adds the glow of a selected or held node. Right over the sky sits
+  `div.graph-veil`, an unseen sheet that covers the window. Do not remove it:
+  a canvas is a compositor layer, and without one full-window paint above it
+  Chromium splits the nodes and wires into a dozen layers that change with
+  every frame of motion (the comment in `space.css` has the measurement).
+  In Space mode every node is a compositor layer too (`will-change:
+  transform`), because a drag there moves some twenty nodes in a frame.
+- The canvas has springs (`src/graph/physics.ts`, driven by `Motion` in
+  `src/graph/motion.ts`; see the note at its top). A node's saved position is its anchor. The
+  `Simulation` holds one offset and one velocity per body, a body being a fact
+  or a rule with the results docked under it, and the canvas draws every node
+  at anchor plus offset (`#shown`). Positions that are
+  saved, navigated, fitted, or shown in the minimap are always anchors. A
+  dragged node is pinned to the pointer; while it is held every wire pulls,
+  so the whole chain wired to it follows part of the way, each body less
+  than the one before. Bodies in its way step up or down where they have
+  room and push nothing on, no wire pulls one body onto another, and a
+  forward wire never folds. Let go, the wires pull no more and every body
+  swings home on its own spring. A node that was let go stays put until the
+  graph rests. A node let go on top of another takes the nearest free spot
+  in its own column, however far, and slides there (`#clearDrop`,
+  `nearestFree`); the bodies it passes step aside for it where they have
+  room, and the view follows if the spot is out of sight.
+  Organize, Undo, and the first draw set the anchors and glide the offsets to
+  zero, all in step. In Space mode a new wire and a placed node give one kick
+  each (`Motion.snap`, `Motion.land`), with a spark along the wire and a ripple under the
+  node; a kicked body swings alone. In Light mode the simulation is `calm`:
+  no wire pulls, nothing steps aside, there are no kicks, sparks, or ripples,
+  and the first draw is in place. Only a glide moves there, on a stiffer
+  spring: Organize, its Undo, and a node sliding off the one it was set down
+  on, which happens in both modes so that the mode never decides what is
+  saved.
+- A wire is routed between its nodes' anchors (`#drawWires`, kept in
+  `#routes`) and drawn bent to where they are now (`#bend`, `bentPath` in
+  `layout.ts`, which moves the points of the route's `shape` and never reads
+  a path string). A frame of motion only bends; it never routes. A drag
+  routes only the dragged node's own wires, around nothing but their own two
+  nodes and with no corner (`heldRoute`), and every wire is routed again
+  when it is let go
+  (`#drawPositions`). During a glide every wire is one plain curve
+  (`looseRoute`), and takes its route when the glide ends (`#tick` in `motion.ts`). Routing a
+  moving wire around the boxes as drawn makes it flip between a curve and a
+  detour as a node sways, so do not route from `#shown` positions.
+- Offsets are drawn in steps of one screen pixel (`#drift`), and a frame
+  redraws only the nodes that took a step and the wires at their ports. Do not place
+  every displaced node on every frame: that cost 30 ms of style a move.
+- The canvas requests frames only while the simulation is awake (`#wake`,
+  `#tick` in `motion.ts`). It sleeps when every offset and speed is under the thresholds in
+  `springs` (`physics.ts`), also while a node is held still, and at the
+  latest four seconds after it was last disturbed, and with nothing held it
+  then sets the offsets to exactly zero. Under `prefers-reduced-motion: reduce` it never wakes: drags
+  move one node, Organize jumps, and no effect is added. Physics has no DOM
+  access, so it is unit tested in Node (`physics.test.ts`).
 
 ## Regions
 
@@ -239,6 +322,7 @@ Bubbling `CustomEvent`s on `document`:
 | `infergo:find-step` | `{ delta: 1 \| -1 }` | shell (`Enter`, `Shift+Enter` in Find) | canvas: marks and reveals the next or previous match |
 | `infergo:find-count` | `{ count }` | canvas | shell: the text of `#find-count` |
 | `infergo:find-close` | none, cancelable | shell (`Esc` in Find) | canvas: focuses the current match and cancels the event, else the shell focuses the Find button |
+| `infergo:theme` | `{ theme: 'light' \| 'space' }` | `theme.ts`, on every change of mode | the sky, which redraws in Space mode; the toggle, which redraws its icon |
 
 ## Widgets
 
@@ -299,6 +383,12 @@ Browser tests rely on these. Keep them stable.
 | `[data-action="problems"]` | the problems button; `data-errors` and `data-warnings` carry the counts |
 | `#problems-popover`, `#history-popover` | the popovers |
 | `[data-action="history"]`, `[data-action="keys"]`, `#keys` | History, the keys button, the keys dialog |
+| `[data-action="theme"]` | the Light / Space toggle; `aria-pressed` is `true` in Space mode |
+| `:root[data-theme]` | `light` or `space`, set before the regions mount |
+| `.graph-sky`, `.graph-veil` | the sky canvas and the unseen sheet over it, shown in Space mode only |
+| `[data-node].fresh`, `.wire.fresh` | a node just placed or a wire just joined, for 700 ms |
+| `.graph-scene.arriving` | the first draw in Space mode, for 700 ms |
+| `.graph-wires-top > .wire-spark`, `.graph-scene > .graph-ripple` | the spark along a new wire and the ripple under a placed node; each removes itself when its animation ends, and neither is added in Light mode or under reduced motion |
 | `#evaluator` | `data-state` is `current`, `updated`, `kept`, or `checking` |
 | `#connection` | shown while the connection is lost |
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |
@@ -313,7 +403,8 @@ Browser tests rely on these. Keep them stable.
 | `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
-| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, and `tier()`, the zoom tier: `detail`, `overview`, or `shapes` |
+| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, and `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest). `positions()` are the saved positions even while nodes are in motion |
+| `window.infergoSky` | read-only: `draws()`, how many times the sky has been drawn since the page loaded, and `alive()`, whether its idle loop is running, so a test can tell how often it draws at rest and that it stops when it should |
 
 ## Focus rule
 
@@ -338,8 +429,8 @@ caret, the open picker, and the keyboard user's place.
 ## Styles
 
 [DESIGN.md](../../../DESIGN.md) is the specification. `src/ui/tokens.css`
-defines every colour, size, radius, and shadow as a custom property, light and
-dark. `src/ui/controls.css` has the shared classes: `.btn` with `.btn-ghost`,
+defines every colour, size, radius, and shadow as a custom property, for Light
+and for Space mode. `src/ui/controls.css` has the shared classes: `.btn` with `.btn-ghost`,
 `.btn-outline`, `.btn-primary`, `.btn-danger`, `.btn-icon`,
 and `.btn-sm`, plus `.field`, `.switch`, `.badge`, `.kbd`, `.tooltip`,
 `.popover`, `.menu-row`, and `.toast`.

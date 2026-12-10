@@ -8,7 +8,7 @@
 // and line it opened. A label too long for the toast is cut with an ellipsis
 // and whole in its tooltip. Any other toast leaves after 6 s (the Edit
 // confirmation after 2 s), when the next notice replaces it, or when its button
-// is used. The same notice again only restarts its timer. The timer pauses
+// is used. The same notice again only restarts its timer. The toast stays
 // while the pointer or keyboard focus is on it. It never takes focus, and it is
 // not a live region: main.ts announces notices itself.
 import { h, holdsFocus, setText } from '../dom';
@@ -17,6 +17,8 @@ import { canUndo, type Notice, type State, type Store } from '../store';
 
 const lifetime = 6000;
 const openedLifetime = 2000;
+/** A toast whose time is up while the pointer is on it looks again this often. */
+const recheck = 500;
 
 /** What the toast's one button does: undo or redo the receipt, or the info notice's own action. */
 export type ToastAction = { label: 'Undo' } | { label: 'Redo' } | { label: string; run: () => void };
@@ -52,15 +54,23 @@ export function mountToast(host: HTMLElement, store: Store) {
   let shownIcon: IconName | undefined;
   let shownNotice: Notice | undefined;
   let shownLifetime = lifetime;
-  // The timer waits while the pointer rests on the toast or keyboard focus is in it.
+  // The toast stays while the pointer rests on it or keyboard focus is in it.
   let hovered = false;
   let keyboard = false;
   // The notice is gone but keyboard focus is still on the button: hide once focus leaves.
   let lingering = false;
 
+  // `hovered` alone is not proof that the pointer is on the toast. The toast slides up as it enters and moves with
+  // the sheet under it, and a browser need not send pointerleave when it moves out from under a still pointer: one
+  // let go just below an entering toast then held it, and every toast after it, until the page was reloaded.
+  const held = () => (hovered && toast.matches(':hover')) || keyboard;
+  const expire = () => {
+    if (held()) timer = setTimeout(expire, recheck);
+    else store.dismissNotice();
+  };
   const arm = () => {
     clearTimeout(timer);
-    if (!hovered && !keyboard && !toast.hidden && shownLifetime !== Infinity) timer = setTimeout(() => store.dismissNotice(), shownLifetime);
+    if (!keyboard && !toast.hidden && shownLifetime !== Infinity) timer = setTimeout(expire, shownLifetime);
   };
   const hide = () => {
     clearTimeout(timer);
@@ -69,7 +79,8 @@ export function mountToast(host: HTMLElement, store: Store) {
     if (holdsFocus(toast)) document.getElementById('graph-root')?.focus({ preventScroll: true });
     toast.hidden = true;
   };
-  toast.addEventListener('pointerenter', () => { hovered = true; clearTimeout(timer); });
+  // Leaving gives the toast its whole time again, as a reader who came back to it expects.
+  toast.addEventListener('pointerenter', () => { hovered = true; });
   toast.addEventListener('pointerleave', () => { hovered = false; arm(); });
   toast.addEventListener('focusin', () => {
     keyboard = !!toast.querySelector(':focus-visible');

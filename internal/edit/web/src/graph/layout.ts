@@ -385,6 +385,27 @@ export function freeSpot(want: Point, size: Size, others: readonly Rect[], down 
   return { x: Math.round(want.x), y: Math.round(want.y) };
 }
 
+/**
+ * The free spot nearest to `want` in its own column: straight up or down to
+ * where a box of its size clears every rect in `others` by the clearance.
+ * A node set down on another goes there, so it covers no name and keeps its
+ * place in the left-to-right order. A box moved the least way out ends just
+ * above or just below one of the others, so those are the candidates; above
+ * them all there is always room. Whole units when `want` and `others` are.
+ */
+export function nearestFree(want: Rect, others: readonly Rect[]): Point {
+  const gap = spacing.clearance;
+  const ys = [want.y, ...others.flatMap(rect => [Math.floor(rect.y - want.height - gap), Math.ceil(rect.y + rect.height + gap)])];
+  let best = want.y, least = Infinity;
+  for (const y of ys) {
+    const distance = Math.abs(y - want.y);
+    if (distance >= least || others.some(rect => overlaps({ ...want, y }, rect, gap))) continue;
+    best = y;
+    least = distance;
+  }
+  return { x: want.x, y: best };
+}
+
 /** Nodes left and right of a node along its wires: what flows into it, and what it flows into. */
 function neighbours(graph: Graph, key: string): { before: string[]; after: string[] } {
   const [kind, name] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
@@ -558,8 +579,36 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
   return { positions: next, memory, changed };
 }
 
-/** A wire as drawn: its SVG path, and whether it runs under a node it does not connect. */
-export type Route = { d: string; crosses: boolean };
+/** A wire's geometry: one run of cubic Béziers, or the corners of a line whose corners are rounded off. */
+export type Shape = { curve: Curve } | { corners: Point[]; radius: number };
+
+/** A wire as drawn: its shape, that shape's SVG path, and whether it runs under a node it does not connect. */
+export type Route = { shape: Shape; d: string; crosses: boolean };
+
+const curved = (curve: Curve): Route => ({ shape: { curve }, d: curvePath(curve), crosses: false });
+const cornered = (corners: Point[], radius: number): Route => ({ shape: { corners, radius }, d: rounded(corners, radius), crosses: false });
+
+/**
+ * The path of `shape` with its start moved by `from` and its end by `to`:
+ * what a wire's route becomes while its two nodes are drawn off their
+ * anchors. The first two points move with the start and the last two with
+ * the end, so the wire still leaves and arrives level, and every point
+ * between moves by its share of the way from one to the other. A curve's
+ * points are its ends and its controls; a cornered line's are its corners,
+ * which are rounded off after they have moved.
+ */
+export function bentPath(shape: Shape, from: Point, to: Point): string {
+  const points = 'curve' in shape ? [shape.curve.start, ...shape.curve.segments.flat()] : shape.corners;
+  const last = points.length - 1;
+  const moved = points.map((point, index) => {
+    const share = last < 3 ? index / Math.max(1, last) : Math.min(1, Math.max(0, (index - 1) / (last - 2)));
+    return { x: point.x + from.x + (to.x - from.x) * share, y: point.y + from.y + (to.y - from.y) * share };
+  });
+  if (!('curve' in shape)) return rounded(moved, shape.radius);
+  const segments: [Point, Point, Point][] = [];
+  for (let index = 1; index < moved.length; index += 3) segments.push([moved[index]!, moved[index + 1]!, moved[index + 2]!]);
+  return curvePath({ start: moved[0]!, segments });
+}
 
 /**
  * The wire between two node rects, from the middle of the source's right edge
@@ -576,21 +625,61 @@ export type Route = { d: string; crosses: boolean };
 export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly Rect[] = [], trunks: readonly Rect[] = []): Route {
   const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   const polyline = (points: Point[]): Route => {
-    return { d: rounded(points, detourSpacing.radius), crosses: hitCount(sample(points), nodes) > 0 };
+    return { ...cornered(points, detourSpacing.radius), crosses: hitCount(sample(points), nodes) > 0 };
   };
-  if (produce && stacked(from, to)) {
-    return { d: rounded(elbowPoints(from, end), elbow.radius), crosses: false };
-  }
+  if (produce && stacked(from, to)) return cornered(elbowPoints(from, end), elbow.radius);
   const start = { x: from.x + from.width, y: from.y + from.height / 2 };
   if (end.x >= start.x) {
     const curve = forwardCurve(start, end, [...nodes, ...trunks]);
-    return { d: curvePath(curve), crosses: hitCount(trace(curve), nodes) > 0 };
+    return { ...curved(curve), crosses: hitCount(trace(curve), nodes) > 0 };
   }
   if (produce) {
     const points = branchPoints(from, to, end);
     if (points) return polyline(points);
   }
   return polyline(detourAround(start, end, from, to, nodes));
+}
+
+/**
+ * One plain curve from port to port, which loops back when the target is left
+ * of the source; the elbow of a docked result as ever. It goes around nothing,
+ * so it changes only as smoothly as its ends move: the wire of every node
+ * during a glide. A forward wire with nothing in its way is the same curve in
+ * `wireRoute`.
+ */
+export function looseRoute(from: Rect, to: Rect, produce = false): Route {
+  if (produce && stacked(from, to)) return wireRoute(from, to, produce);
+  const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
+  const bend = Math.max(24, Math.min(160, Math.abs(end.x - start.x) / 2));
+  return curved({ start, segments: [[{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end]] });
+}
+
+/** A held node's wire turns round only when it runs at least this far backward: see `heldRoute`. */
+export const heldTurn = 48;
+
+/**
+ * The wire of a node while it is dragged. It goes around no node but its own
+ * two, so nothing else the pointer passes changes its shape: the plain curve
+ * when it runs forward. Backward, one curve would lie across both names, so
+ * it turns round out of the source's port, runs back along the lane a
+ * `detour` would take (between the two nodes, or above or below both), and
+ * turns round again into the target's port: two half turns and a straight,
+ * with no corner in it. `wireRoute` draws it again, around the others, when
+ * the node is let go.
+ */
+export function heldRoute(from: Rect, to: Rect, produce = false): Route {
+  const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
+  // Closer than a turn is wide, the two nodes lie over each other: two half turns there would knot, and one short curve passes behind the held node.
+  if (start.x - end.x < heldTurn || (produce && stacked(from, to))) return looseRoute(from, to, produce);
+  const lane = detour(start, end, from, to)[2]!.y;
+  // A control point two thirds of the turn's width out makes the turn very nearly half a circle.
+  const out = start.x + Math.abs(lane - start.y) * 2 / 3, into = end.x - Math.abs(lane - end.y) * 2 / 3;
+  const along = (share: number) => ({ x: start.x + (end.x - start.x) * share, y: lane });
+  return curved({ start, segments: [
+    [{ x: out, y: start.y }, { x: out, y: lane }, along(0)],
+    [along(1 / 3), along(2 / 3), along(1)],
+    [{ x: into, y: lane }, { x: into, y: end.y }, end],
+  ] });
 }
 
 /** The SVG path of `wireRoute`. */
@@ -881,5 +970,5 @@ export const arrow = { length: 6, half: 3.5 };
 /** The arrowhead of a wire into `to`, its tip on the target's left edge. */
 export function arrowPath(to: Rect): string {
   const tip = { x: to.x, y: to.y + to.height / 2 };
-  return `M${tip.x - arrow.length},${tip.y - arrow.half} L${tip.x},${tip.y} L${tip.x - arrow.length},${tip.y + arrow.half} Z`;
+  return `M${r(tip.x - arrow.length)},${r(tip.y - arrow.half)} L${r(tip.x)},${r(tip.y)} L${r(tip.x - arrow.length)},${r(tip.y + arrow.half)} Z`;
 }

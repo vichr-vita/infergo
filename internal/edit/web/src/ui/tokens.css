@@ -1,6 +1,8 @@
 /* Design tokens. DESIGN.md at the repository root documents every one. The
    names and values follow T3 Code (apps/web/src/index.css, MIT). Regions use
-   these and never a raw colour, radius, or font size. */
+   these and never a raw colour, radius, or font size. Light is the default;
+   Space mode overrides the colours under :root[data-theme="space"], which
+   theme.ts sets before the page is shown. */
 :root {
   color-scheme: light;
 
@@ -66,40 +68,56 @@
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* Until theme.ts sets data-theme, a page on a dark system is already black, so
+   it never flashes white while the script loads. */
 @media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
+  :root:not([data-theme]) { color-scheme: dark; --background: #000; }
+}
 
-    --background: #000;
-    --foreground: #f5f5f5;
-    --card: color-mix(in srgb, #0a0a0a 97%, #fff);
-    --popover: color-mix(in srgb, #0a0a0a 97%, #fff);
-    --muted: rgb(255 255 255 / 3%);
-    --muted-foreground: #a1a1a1;
-    --accent: rgb(255 255 255 / 6%);
-    --border: rgb(255 255 255 / 8%);
-    --input: rgb(255 255 255 / 11%);
-    --primary: oklch(0.571 0.21 264);
+/* Space mode: the dark theme, with a sky behind the canvas (graph/starfield.ts). */
+:root[data-theme="space"] {
+  color-scheme: dark;
 
-    --error: color-mix(in srgb, #fb2c36 90%, #fff);
-    --error-foreground: #ff6467;
-    --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
-    --warning-foreground: #ffb900;
-    --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
-    --success-foreground: #00d492;
-    --success-surface: color-mix(in srgb, var(--success) 16%, transparent);
-    --info-foreground: #51a2ff;
-    --info-surface: color-mix(in srgb, var(--info) 16%, transparent);
+  --background: #000;
+  --foreground: #f5f5f5;
+  --card: color-mix(in srgb, #0a0a0a 97%, #fff);
+  --popover: color-mix(in srgb, #0a0a0a 97%, #fff);
+  --muted: rgb(255 255 255 / 3%);
+  --muted-foreground: #a1a1a1;
+  --accent: rgb(255 255 255 / 6%);
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 11%);
+  --primary: oklch(0.571 0.21 264);
 
-    --primary-surface: color-mix(in srgb, var(--primary) 16%, transparent);
-    --primary-ring: color-mix(in srgb, var(--primary) 32%, transparent);
-    --primary-border: color-mix(in srgb, var(--primary) 48%, transparent);
-    --edge: rgb(255 255 255 / 40%);
-    --canvas-dot: rgb(255 255 255 / 9%);
-    --overlay: rgb(0 0 0 / 60%);
+  --error: color-mix(in srgb, #fb2c36 90%, #fff);
+  --error-foreground: #ff6467;
+  --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
+  --warning-foreground: #ffb900;
+  --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
+  --success-foreground: #00d492;
+  --success-surface: color-mix(in srgb, var(--success) 16%, transparent);
+  --info-foreground: #51a2ff;
+  --info-surface: color-mix(in srgb, var(--info) 16%, transparent);
 
-    --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);
-    --shadow-md: 0 6px 16px -4px rgb(0 0 0 / 70%);
-    --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 85%);
-  }
+  --primary-surface: color-mix(in srgb, var(--primary) 16%, transparent);
+  --primary-ring: color-mix(in srgb, var(--primary) 32%, transparent);
+  --primary-border: color-mix(in srgb, var(--primary) 48%, transparent);
+  --edge: oklch(0.86 0.07 255 / 52%);
+  --canvas-dot: rgb(255 255 255 / 9%);
+  --overlay: rgb(0 0 0 / 60%);
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-md: 0 6px 16px -4px rgb(0 0 0 / 70%);
+  --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 85%);
+
+  /* The sky: plain stars, and the faint warm and cool ones among them. */
+  --star: #fff;
+  --star-warm: #ffe3c2;
+  --star-cool: #c9dcff;
+  /* The two clouds behind the stars, and the glow of a node in hand. */
+  --nebula-cool: oklch(0.3 0.12 264 / 42%);
+  --nebula-warm: oklch(0.3 0.1 318 / 30%);
+  --glow: oklch(0.8 0.08 264 / 28%);
+  /* The light around the star each node carries at its out port, and around a node's outline at the far zoom. */
+  --star-glow: oklch(0.86 0.07 255 / 50%);
 }

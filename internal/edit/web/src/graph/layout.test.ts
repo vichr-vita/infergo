@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, besideNeighbours, detourAround, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, bentPath, besideNeighbours, detourAround, heldRoute, looseRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -385,4 +385,49 @@ test('a backward wire between nodes too close for corners goes around both', () 
   const from = { x: 200, y: 0, width: 120, height: 36 }, to = { x: 0, y: 40, width: 120, height: 26 };
   const lane = assertClearDetour(from, to)[2]!.y;
   assert.ok(lane < 0 || lane > 66);
+});
+
+test('a bent wire moves with its two ends and keeps its first and last stretch level', () => {
+  const still = { x: 0, y: 0 };
+  const curve = { curve: { start: { x: 0, y: 0 }, segments: [[{ x: 40, y: 0 }, { x: 60, y: 50 }, { x: 100, y: 50 }]] as [Point, Point, Point][] } };
+  assert.equal(bentPath(curve, still, still), 'M0,0 C40,0 60,50 100,50');
+  assert.equal(bentPath(curve, { x: 0, y: 10 }, { x: 4, y: -20 }), 'M0,10 C40,10 64,30 104,30');
+  // A detour of six corners: the two in the middle move by a third and two thirds of the way between the ends' shifts,
+  // and each corner is rounded where it lands, so its radius does not stretch with the wire.
+  const detour = { corners: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 60 }, { x: 90, y: 60 }, { x: 90, y: 120 }, { x: 150, y: 120 }], radius: 10 };
+  assert.equal(bentPath(detour, still, still), 'M0,0 L20,0 Q30,0 30,10 L30,50 Q30,60 40,60 L80,60 Q90,60 90,70 L90,110 Q90,120 100,120 L150,120');
+  assert.equal(
+    bentPath(detour, still, { x: 0, y: 30 }),
+    'M0,0 L20,0 Q30,0 30,10 L30,60 Q30,70 39.9,71.6 L80.1,78.4 Q90,80 90,90 L90,140 Q90,150 100,150 L150,150',
+  );
+  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 300, y: 80, width: 100, height: 36 };
+  const route = wireRoute(from, to);
+  assert.equal(bentPath(route.shape, still, still), route.d, 'a route unbent is the route as drawn');
+});
+
+test('a loose wire is one curve whichever way it runs; a held one turns round above its two nodes with no corner in it', () => {
+  const left = { x: 0, y: 0, width: 100, height: 36 }, right = { x: 300, y: 80, width: 100, height: 36 };
+  assert.equal(looseRoute(left, right).d, wireRoute(left, right).d);
+  assert.equal(heldRoute(left, right).d, wireRoute(left, right).d);
+  assert.match(looseRoute(right, left).d, /^M400,98 C[^CLQ]+$/, 'a backward loose one loops round in a single curve');
+  // Level with each other, that curve would be a line through both names.
+  const level = { ...right, y: 0 };
+  // Held, it leaves by a half turn down to the lane a detour takes, 16 below both, runs back along it, and turns up into its port.
+  assert.equal(heldRoute(level, left).d, 'M400,18 C422.7,18 422.7,52 400,52 C264.7,52 129.3,52 -6,52 C-28.7,52 -28.7,18 -6,18');
+  // Nothing but its own two nodes shapes it.
+  const between = { x: 150, y: 40, width: 100, height: 36 };
+  assert.ok(!wireRoute(level, left, false, [between]).d.includes(heldRoute(level, left).d));
+});
+
+test('the nearest free spot is the least move up or down out of the way, in its own column however full', () => {
+  const box = (x: number, y: number): Rect => ({ x, y, width: 200, height: 36 });
+  const gap = spacing.clearance;
+  // On one node, a little below its middle: straight down.
+  assert.deepEqual(nearestFree(box(0, 10), [box(0, 0)]), { x: 0, y: 36 + gap });
+  assert.deepEqual(nearestFree(box(300, 300), [box(0, 0)]), { x: 300, y: 300 }, 'a free spot is kept');
+  // In a full column it goes past the end of the column, never out to the side.
+  const column = Array.from({ length: 9 }, (_, index) => box(0, (index - 4) * 48));
+  const clear = nearestFree(box(150, 10), column);
+  assert.deepEqual(clear, { x: 150, y: 4 * 48 + 36 + gap });
+  assert.ok(!column.some(rect => overlaps({ ...box(0, 0), ...clear }, rect, gap)));
 });

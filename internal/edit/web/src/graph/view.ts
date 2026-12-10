@@ -285,6 +285,8 @@ export class View {
 
   get transform(): Transform { return this.#transform; }
   get fitted(): boolean { return this.#fitted; }
+  /** Whether a glide (glideTo) is under way, which any other move of the view would cut short. */
+  get gliding(): boolean { return this.#glide !== undefined; }
   get size(): Size { return { width: this.viewport.clientWidth, height: this.viewport.clientHeight }; }
 
   get bounds(): Rect { return this.#bounds; }

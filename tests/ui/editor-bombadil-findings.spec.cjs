@@ -1,8 +1,7 @@
 // Reproductions of faults that Bombadil's exploration of the editor found
 // (tests/bombadil, .agents/skills/run-bombadil/SKILL.md). Each test is the
-// shortest path to one fault. A fault in the canvas drawing that is not fixed
-// yet is marked with test.fixme, because these repros do not yet reproduce
-// reliably on the CI runner; remove the mark once the fix lands.
+// shortest path to one fault, written so that it does not depend on the fonts
+// of the machine or on where a zoom leaves the pointer.
 const { test, expect, fit, nodeBoxesAtRest, overlappingBoxes, readWire, tier, ruleNode, factNode, transform, toast, emptySpot, dragTile } = require('./editor-fixture.cjs');
 
 /** How far the wire from `fact` into `rule` starts from the fact's drawn right edge, in canvas units. */
@@ -16,28 +15,57 @@ async function gapAtSource(page, fact, rule) {
   }, { fact, rule, x, k });
 }
 
-test('a wire still starts at its fact when the zoom changes while the fact shows its whole name', async ({ app: page }) => {
-  // Reproduces in local Chromium (a 33 px gap) but not on the CI runner, likely its fonts; the Space mode branch owns the fix and will make this repro deterministic.
-  test.fixme(true, 'Canvas drawing fault, not fixed yet: the wires are drawn from the box of the whole name and stay there when the fact goes back to its shortened name.');
+/** The facts on screen whose resting name is cut short and that some rule reads, each with one of its readers. */
+const shortenedFactsWithReaders = page => page.evaluate(() => {
+  const found = [];
+  for (const pill of document.querySelectorAll('.graph-nodes .node-fact.rest.shortened')) {
+    const fact = pill.dataset.node.slice('fact:'.length);
+    const wire = document.querySelector(`.graph-wires [data-edge^="read:${fact}>"]`);
+    if (wire) found.push({ fact, rule: wire.dataset.edge.slice(`read:${fact}>`.length) });
+  }
+  return found;
+});
+
+// Found as a wire that started 20 to 42 canvas units right of its fact. A fact whose name is cut short at rest grows
+// to its whole name while it is named, and its wires were drawn from that wider box and stayed there when the name
+// was cut short again. The explorer got there by a zoom with the pointer on the fact; this takes the same steps with
+// keyboard focus, which names a fact too and does not depend on where a zoom leaves the pointer.
+test('a wire still starts at its fact after the fact showed its whole name through a zoom', async ({ app: page }) => {
   await fit(page);
   await nodeBoxesAtRest(page);
-  // At Fit this requested output rests under its rule with its name cut short, and shows the whole name under the
-  // pointer. The pill grows over its wire then, and the wire stays where it was.
-  const pill = factNode(page, 'finalBonusCents');
-  await expect(pill).toHaveClass(/shortened/);
-  expect(Math.abs(await gapAtSource(page, 'finalBonusCents', 'PaymentReady'))).toBeLessThanOrEqual(2);
-  await pill.hover();
-  await expect(pill).toHaveClass(/named/);
+  // Which names are cut short depends on the fonts of the machine, so the fact is found, not named here: the first
+  // one whose right edge, where its wires start, moves out by more than a few pixels when it shows its whole name.
+  const candidates = await shortenedFactsWithReaders(page);
+  expect(candidates.length, 'at Fit some fact a rule reads has its name cut short').toBeGreaterThan(0);
+  const rightEdge = async pill => { const box = await pill.boundingBox(); return box.x + box.width; };
+  let chosen;
+  for (const candidate of candidates) {
+    const pill = factNode(page, candidate.fact);
+    const atRest = await rightEdge(pill);
+    await pill.focus();
+    await expect(pill).toHaveClass(/named/);
+    if (await rightEdge(pill) > atRest + 6) { chosen = candidate; break; }
+    await pill.blur();
+    await expect(pill).not.toHaveClass(/named/);
+  }
+  expect(chosen, 'some shortened fact grows to the right when it shows its whole name').toBeTruthy();
+  const pill = factNode(page, chosen.fact);
 
-  // Zooming in a little moves the pill out from under the pointer, and the canvas draws every wire again.
+  // A zoom draws every wire again, while the fact still shows its whole name.
+  await page.mouse.move(720, 450);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -30);
   await page.keyboard.up('Control');
   await nodeBoxesAtRest(page);
-  await expect(pill).toHaveClass(/shortened/);
-  await expect(pill).not.toHaveClass(/named/);
+  await expect(pill).toHaveClass(/named/);
+  expect(Math.abs(await gapAtSource(page, chosen.fact, chosen.rule))).toBeLessThanOrEqual(2);
 
-  await expect.poll(async () => Math.abs(await gapAtSource(page, 'finalBonusCents', 'PaymentReady')), { timeout: 3000 }).toBeLessThanOrEqual(2);
+  // The name is cut short again, and the wire comes back with the pill's edge.
+  await pill.blur();
+  await expect(pill).not.toHaveClass(/named/);
+  await nodeBoxesAtRest(page);
+  await expect(pill).toHaveClass(/shortened/);
+  expect(Math.abs(await gapAtSource(page, chosen.fact, chosen.rule))).toBeLessThanOrEqual(2);
 });
 
 // Found at 390 × 844, where the inspector is a sheet and the toast has no room beside the zoom group.
@@ -89,10 +117,11 @@ test.describe('with the inspector as a sheet', () => {
 });
 
 // Found after EmploymentEligible was given exceptionalPerformance to read: Organize then drew TenureEligible's card,
-// grown to hold its name, over the goodPerformance and employmentEligible pills, from zoom 0.35 to 0.38.
-test('after one more read and Organize, no two nodes overlap a little out from Fit', async ({ app: page }) => {
-  // Fails as expected on some CI runs and passes on others; the Space mode branch owns the fix and will make this repro deterministic.
-  test.fixme(true, 'Canvas drawing fault, not fixed yet: in the overview a rule card that grows to hold its name is not kept off its neighbours at these zooms.');
+// grown to hold its name, over the goodPerformance and employmentEligible pills, from zoom 0.35 to 0.38. Where a
+// card runs out of room depends on how wide the machine's fonts draw the names, so the low end of the overview is
+// checked at several zooms, not at the one where it was found.
+test('after one more read and Organize, no two nodes overlap at the low end of the overview', async ({ app: page }) => {
+  test.setTimeout(90_000);
   // The read is added the way the page adds one, without the drag, which is not what this is about.
   const added = await page.evaluate(async () => {
     const response = await fetch(`/api/apply${location.search}`, {
@@ -109,10 +138,19 @@ test('after one more read and Organize, no two nodes overlap a little out from F
   await expect(toast(page)).toContainText('Organized');
   await fit(page);
   await page.mouse.move(720, 450);
-  await page.keyboard.down('Control');
-  await page.mouse.wheel(0, 12);
-  await page.keyboard.up('Control');
-  const boxes = await nodeBoxesAtRest(page);
-  expect(await tier(page)).toBe('overview');
-  expect(overlappingBoxes(boxes)).toEqual([]);
+  // From Fit a little way out, to the bottom of the overview, and then back in past Fit.
+  const zooms = [];
+  for (const wheel of [0, 3, 3, 3, 3, 3, 3, -30, -20, -20]) {
+    if (wheel) {
+      await page.keyboard.down('Control');
+      await page.mouse.wheel(0, wheel);
+      await page.keyboard.up('Control');
+    }
+    const boxes = await nodeBoxesAtRest(page);
+    if (await tier(page) !== 'overview') continue;
+    const { k } = await transform(page);
+    zooms.push(k);
+    expect(overlappingBoxes(boxes), `at zoom ${k.toFixed(3)}`).toEqual([]);
+  }
+  expect(zooms.length, `zooms checked: ${zooms.map(k => k.toFixed(3))}`).toBeGreaterThanOrEqual(5);
 });

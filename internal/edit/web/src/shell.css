@@ -180,3 +180,11 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 .keys .kbd + .kbd { margin-left: 2px; }
 /* Between two bindings for one action, so their keys do not read as one chord. */
 .keys-sep { margin: 0 6px; color: var(--muted-foreground); }
+
+/* ---- Switching between Light and Space ------------------------------------- */
+
+/* theme.ts reveals the new mode in a circle that grows from the button, so the
+   browser's own cross-fade of the two snapshots is turned off. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+/* The instant the mode flips (theme.ts), no control or node fades to its new colours on its own. */
+:root.switching-theme *, :root.switching-theme *::before, :root.switching-theme *::after { transition: none !important; }

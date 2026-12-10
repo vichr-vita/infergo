@@ -66,6 +66,13 @@ what, stays until you dismiss it, and offers Edit. A crossed-out signal icon in
 the top bar means the page cannot reach the command. Hover over a control for
 its name and key.
 
+The page comes in two modes, Light and Space. Space mode is dark, with a field
+of stars and two faint clouds of colour behind the graph. The stars shift a
+little as you pan and zoom. The sun or
+moon button in the top bar switches between them. On your first visit the page
+follows your system's light or dark setting, and once you pick a mode with the
+button, the browser remembers it.
+
 ## Compose rules
 
 A rule reads a fact by having a parameter named like another rule's result, so
@@ -126,10 +133,26 @@ will warn about the file on its next save.
 ## Arrange the canvas
 
 Drag a node to move it, or press Alt with an arrow key. Moving a rule also
-moves the results stacked under it that only it produces. A new node dropped
-onto another lands in the nearest free spot. Organize lays out the
+moves the results stacked under it that only it produces. A new node dropped onto
+another lands in the nearest free spot above or below. Organize lays out the
 whole graph left to right, keeps the zoom, and offers Undo. The page remembers
 your last pan and zoom for each ruleset.
+
+In Space mode the graph has weight. While you drag a node, the whole chain
+wired to it leans after it, the nearest nodes most, and a node in its way
+steps aside. When you let go, only the node you dragged stays where you put
+it. The others swing back to their own places, wobble for about a second, and
+come to rest there. A new wire pulls its two ends together for a moment and
+sends a spark along itself, and a new node lands with a small ripple. Light
+mode has none of that: a drag moves only the node you hold. In both modes
+Organize glides the graph into its new layout, and a node you let go on top
+of another slides straight up or down to the nearest free spot in its column,
+so it never covers another node. None of this changes a saved position, and no
+node moves once the graph has settled. The sky behind the graph in Space mode
+is the one thing that moves by itself: some of its stars twinkle, and now and
+then a shooting star crosses. It stops while the tab is hidden or the window is
+not in front. If your system asks for reduced motion, the page skips all of it:
+a drag moves only the node you hold, Organize jumps, and the sky is still.
 
 Positions are saved in `infergo.layout.json` in the directory you run the
 command from, one node to a line, so diffs stay small. The page writes nothing

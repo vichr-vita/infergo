@@ -40,10 +40,7 @@ round 2: exit 2, violated wiresAttachToNodes, trace .bombadil/20261209-185028/ro
 
 Bombadil exits 2 on a violation and 1 on any other error, for example a spec that fails to load. After each round the script also checks what no page property can see: the server still runs and did not panic, every Go file of the round still parses, and the layout file is JSON. Such a fault is added to the round's line. The script exits 1 if any round failed.
 
-Known noise, until the canvas drawing is fixed. Both are product bugs with a reproduction in `tests/ui/editor-bombadil-findings.spec.cjs`, marked `test.fail`:
-
-- `wiresAttachToNodes` with `read:<fact>><rule>: starts 20 from fact:<fact>` (any number well above 2), in the overview, between zoom 0.35 and 0.92. A fact that shows its whole name on demand is drawn wider, and its wires stay at that wider box after the name is shortened again. Two paths lead there: a zoom while the pointer is on such a fact, and a Find query typed while the pointer rests on a rule whose facts are named.
-- `organizeLeavesNoOverlap` with `rule:TenureEligible / fact:employmentEligible`, between zoom 0.35 and 0.38, after a rule gained a read. A rule card that grows to hold its name is not kept off its neighbours there.
+Known noise: none at present. The two canvas drawing faults that were listed here are fixed, and their reproductions in `tests/ui/editor-bombadil-findings.spec.cjs` are ordinary tests: `wiresAttachToNodes` in the overview after a fact had shown its whole name, and `organizeLeavesNoOverlap` after a rule gained a read.
 
 `WARN ... time limit reached while waiting for driver, stopping` is how a round ends when its time is up.
 
@@ -61,7 +58,7 @@ In this order:
    Extractors are named after their constants in the spec. `npx bombadil trace <trace.bin> --json --screenshots <dir>` gives the raw states and a screenshot of each.
 3. Decide whether the property or the product is wrong. The property is wrong when the page was allowed to be in that state: something still moving, a view that shows part of the truth, a refusal. Then add the guard, with the reason in a comment. Done when you can say which of the two it is and why.
 4. For a product bug, find the shortest path by hand. `node tests/bombadil/replay.cjs <trace.bin> --to N` replays the round's actions with Playwright against a fresh editor and reports where the replay parts from the round. `--from`, `--drop a,b`, `--arranged-as N` (start from the round's saved layout and the view of state N), `--eval EXPR` and `--screenshot FILE` narrow it down. A whole round rarely replays to the end, because timing differs. The last twenty actions from a saved arrangement usually do.
-5. Write the path as a failing Playwright test in `tests/ui/editor-bombadil-findings.spec.cjs`, then fix the bug. A bug you cannot fix now stays in that file under `test.fail`, and gets a line under "Known noise".
+5. Write the path as a failing Playwright test in `tests/ui/editor-bombadil-findings.spec.cjs`, then fix the bug. A bug you cannot fix now stays in that file under `test.fixme`, and gets a line under "Known noise".
 
 ## The spec
 
