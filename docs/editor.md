@@ -133,8 +133,9 @@ will warn about the file on its next save.
 ## Arrange the canvas
 
 Drag a node to move it, or press Alt with an arrow key. Moving a rule also
-moves the results stacked under it that only it produces. A node dropped onto
-another, new or moved, lands in the nearest free spot above or below. Organize lays out the
+moves the results stacked under it that only it produces. A new node dropped onto
+another lands in the nearest free spot above or below, and a node you move
+onto another slides to the nearest free spot on any side. Organize lays out the
 whole graph left to right, keeps the zoom, and offers Undo. The page remembers
 your last pan and zoom for each ruleset.
 

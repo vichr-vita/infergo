@@ -58,7 +58,7 @@ its component recipes translate directly.
 | `--primary-border` | `--primary` at 32% | `--primary` at 48% | Border of a requested output. |
 | `--ring` | `--primary` | `--primary` | Focus ring. |
 | `--error-surface`, `--warning-surface`, `--success-surface`, `--info-surface` | the colour at 8% | the colour at 16% | Badge fills, danger hover. |
-| `--edge` | `#a1a1aa` | `oklch(0.88 0.035 255)` at 44% | Wires at rest. In Space mode a faintly cool white. |
+| `--edge` | `#a1a1aa` | `oklch(0.86 0.07 255)` at 52% | Wires at rest. In Space mode a pale starlight blue. |
 | `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. Space mode draws no grid. |
 | `--star`, `--star-warm`, `--star-cool` | none | `#fff`, `#ffe3c2`, `#c9dcff` | Stars in the sky, mostly `--star`. |
 | `--nebula-cool`, `--nebula-warm` | none | `oklch(0.3 0.12 264)` at 42%, `oklch(0.3 0.1 318)` at 30% | The two clouds of colour behind the stars. |
@@ -276,7 +276,7 @@ always comes back to exactly the saved position.
   and after it is let go. In Space mode a node in its way steps aside, above
   or below, and no node is pulled onto another. On release, everything but
   the dragged node springs back, overshooting once. A node set down on top of
-  another slides to the nearest free spot above or below, and that is the
+  another slides to the nearest free spot on any side, and that is the
   position saved.
 - A new wire is `--primary` and 4 px for a moment, pulls its two ends together
   once, and carries one spark from its source to its target: a 6 px
@@ -286,6 +286,8 @@ always comes back to exactly the saved position.
   around it are pushed outward once.
 - Organize, its Undo, and the first draw in Space mode glide every node to
   its place with no bounce, all in step, so no wire turns round on the way.
+  On the first draw in Space mode the graph also fades in over 480 ms as it
+  gathers from a wider spread.
 - A wire keeps the shape of its route and bends with its two nodes while they
   move; it never changes route in the middle of a motion. The wires of a
   dragged node are plain curves until it is let go, and then every wire takes

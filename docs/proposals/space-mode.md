@@ -80,21 +80,28 @@ the left, the 45 being the pull of the wire between the two.
 
 **One-shot impulses.** A wire that appears between two nodes kicks them toward
 each other. A node that appears pushes its neighbours outward and pops in. On
-the first draw in Space mode the graph settles in from a spread about its
-middle.
+the first draw in Space mode the graph fades in as it gathers from a spread
+about its middle.
 
 **Glide.** Organize and its Undo set every anchor, then give each node the
 offset that leaves it where it was drawn. In this mode nodes do not collide or
 couple, the spring is close to critically damped, and all nodes move in step,
 so a wire that runs forward before and after runs forward throughout. A first
 version started the columns one after another from the left; wires then ran
-backwards for a moment and were drawn as detours.
+backwards for a moment and were drawn as detours. During a glide every wire
+is a plain curve from port to port, and takes its route when the glide ends:
+a route with a detour in it, bent across the distance a node travels in a
+glide, drew fences of straight runs across the graph.
 
 **Set down on another node.** A dragged node whose box overlaps another when
-it is let go takes the nearest free spot above or below, as a new node does,
-and slides there. That is the one case where the saved position is not the
-exact drop point. The alternative was worse: the nodes that had stepped aside
-for it sprang back to their own anchors, underneath it.
+it is let go takes the nearest free spot on any side and slides there, and
+the view follows it if that spot is out of sight. That is the one case where
+the saved position is not the exact drop point. The alternative was worse:
+the nodes that had stepped aside for it sprang back to their own anchors,
+underneath it. The first version looked only above and below, as the
+placement of a new node does, and in a crowded column a node could land 280
+units from where it was let go. Five drops in a row onto the same rule now
+slide between 74 and 166 units, each within the window.
 
 **Light mode.** The same model, calmer: about a quarter of the pull, a
 critically damped spring, half of every kick, nothing steps aside for the
@@ -177,20 +184,20 @@ more than one frame.
 
 | Per pointer move | Before, Light | After, Light | Before, Space | After, Space |
 | --- | --- | --- | --- | --- |
-| Script | 12.6 ms | 4.7 ms | 12.5 ms | 4.4 ms |
-| Style | 2.0 ms | 3.0 ms | 2.0 ms | 5.5 ms |
+| Script | 12.6 ms | 4.4 ms | 12.5 ms | 4.3 ms |
+| Style | 2.0 ms | 2.7 ms | 2.0 ms | 5.2 ms |
 | Layout | 0.1 ms | 0.2 ms | 0.1 ms | 0.2 ms |
-| All tasks | 18.5 ms | 12.2 ms | 18.4 ms | 21.0 ms |
+| All tasks | 18.5 ms | 11.3 ms | 18.4 ms | 19.9 ms |
 | Frames per move | 2.9 | 2.0 | 2.9 | 2.0 |
 | Frame interval, median | 16.7 ms | 16.7 ms | 16.7 ms | 16.7 ms |
-| Frame interval, 95th percentile | 16.8 ms | 16.7 ms | 16.8 ms | 16.7 ms |
+| Frame interval, 95th percentile | 16.8 ms | 16.8 ms | 16.8 ms | 16.8 ms |
 
 | Elsewhere | Before | After |
 | --- | --- | --- |
-| Settling after release, all tasks | 77 to 79 ms | 122 ms Light, 152 ms Space |
-| One pan step in Space mode, script | 0.4 ms | 1.5 ms |
-| One pan step in Space mode, all tasks | 11.3 ms | 16.9 ms |
-| One pan step in Light mode, all tasks | 11.7 ms | 12.2 ms |
+| Settling after release, all tasks | 77 to 79 ms | 112 ms Light, 149 ms Space |
+| One pan step in Space mode, script | 0.4 ms | 1.6 ms |
+| One pan step in Space mode, all tasks | 11.3 ms | 16.5 ms |
+| One pan step in Light mode, all tasks | 11.7 ms | 10.4 ms |
 | Two idle seconds, script | 0 ms | 0 ms |
 | Two idle seconds, all tasks | 0.3 ms | 0.4 ms |
 
@@ -198,12 +205,32 @@ The budget was script plus layout per move at or under the figure before.
 Both modes meet it, at about a third of the script time. Before the springs,
 every pointer move routed all 71 wires around all 66 nodes. Now a move routes
 only the dragged node's own wires, as plain curves, and bends the rest. Style
-costs 1 ms more per move in Light mode and 3.5 ms more in Space mode, because
-several nodes move in a frame where one did. All task time per move is down a
-third in Light mode and up 2.6 ms in Space mode. The drag holds 60 frames per
-second in both. The settle costs more because it is about a second of drawn
+costs 0.7 ms more per move in Light mode and 3.2 ms more in Space mode,
+because several nodes move in a frame where one did. All task time per move
+is down by more than a third in Light mode and up 1.5 ms in Space mode. The
+drag holds 60 frames per second in both. The settle costs more because it is about a second of drawn
 frames where there was one redraw. A pan in Space mode redraws the sky, about
 1 ms of script. Idle is unchanged: nothing runs.
+
+On a slow machine Space mode costs more than it did. The same drag with
+Chromium's CPU throttled four times, the median of three runs:
+
+| Per pointer move, CPU four times slower | Before, Light | After, Light | Before, Space | After, Space |
+| --- | --- | --- | --- | --- |
+| Script | 25.3 ms | 12.3 ms | 25.3 ms | 20.7 ms |
+| Style | 4.6 ms | 6.9 ms | 4.6 ms | 18.2 ms |
+| All tasks | 38.1 ms | 30.7 ms | 38.1 ms | 86.7 ms |
+| Frames per move | 3.3 | 3.1 | 3.3 | 3.9 |
+| Frame interval, median | 16.7 ms | 16.7 ms | 16.7 ms | 16.7 ms |
+| Frame interval, 95th percentile | 33.4 ms | 16.8 ms | 33.4 ms | 33.4 ms |
+
+Light mode is cheaper than before. Space mode does a little over twice the
+work per move, with the same frame intervals as before and one move in six
+taking a frame longer to show. With the sky hidden the Space figure for all
+tasks falls from 87 to 60 ms (two runs), so about 25 ms of it is the sky
+being composited under nodes that move, in a browser with no GPU; the rest
+is more nodes moving. Giving the sky its own layer changed nothing. It was
+not traced further.
 
 The first build did not meet the budget at all: script was 32 ms and style
 31 ms per move, and the 95th percentile frame was 33 ms. A pull faded along
@@ -224,6 +251,7 @@ evidence of each round is kept outside the repository.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 6.5 | 7 | 7 | 5 | 6 | 5 | 8 | 8 |
 | 2 | 7 | 6.5 | 8 | 5.5 | 7.5 | 6 | 8.5 | 7.5 |
+| 3 | 7 | 7 | 8 | 6 | 7 | 8 | 8 | 8 |
 
 Round 1 found that wires pulled free nodes onto each other during a drag,
 that the nodes which stepped aside sprang back under the node just dropped,
@@ -247,3 +275,21 @@ aside, and no arrival; the shares of the pull last until the graph is at
 rest; and the arrival in Space mode starts twice as far out. The reviewer
 also saw nodes pass over each other's text during Organize's glide. That is
 how a glide in step works and it lasts under a second, so it stays.
+
+Round 3 found that a node set down on another could land 280 units away and
+out of sight, that the wires of Organize's glide were routes with detours
+bent into fences, that the arrival was still easy to miss, and that the wires
+were a flat grey at normal zoom. Each became a change: the nearest free spot
+on any side with the view following, plain curves for every wire during a
+glide, an arrival from twice as far out with a fade, and wires in a pale
+starlight blue with more stars in the near layer. Checking the reviewer's
+drop also showed a fault that round 3's own make-room change had brought in:
+a node pulled against one that had stepped aside was thrown back toward its
+anchor every third frame, so a hold in a crowded spot never came to rest. It
+now moves only as far as clears the other, and a unit test holds that.
+
+The reviewer also saw a wire change shape as the view zoomed. That is the
+overview redrawing nodes at other sizes, and `main` does the same: in a sweep
+of 48 zoom steps the wire from goodPerformance to RetentionAward changed
+shape six times on `main` and six times here.
+
