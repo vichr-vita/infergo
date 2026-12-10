@@ -3,7 +3,7 @@
 // node's offset from that anchor while something disturbs it. Every force is
 // zero when every offset is zero, so the graph always comes to rest exactly
 // on its anchors, and then the simulation sleeps until it is disturbed again.
-// No DOM here: the canvas (index.ts) builds the world from its anchors, steps
+// No DOM here: the canvas's Motion (motion.ts) builds the world from its anchors, steps
 // the simulation once per frame while it is awake, and draws anchor plus
 // offset. docs/proposals/space-mode.md has the reasoning.
 import { overlaps, type Point, type Rect } from './layout';

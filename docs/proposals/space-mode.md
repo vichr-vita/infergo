@@ -272,6 +272,21 @@ What this says:
   measurable off the whole, so it was not kept.
 - **Idle is unchanged.** Nothing runs.
 
+**A drag through a crowd at the first view's zoom costs more than `main` on
+the slow CPU.** Round 10 measured it and the figures here are a second
+measurement of the same gesture, three runs each: RetentionAward dragged
+through 120 moves across GoodPerformance and back, at the zoom the page
+opens with, CPU four times slower. Space mode takes 61 ms a move against 38
+on `main` (13 against 12 at full speed), and its 95th percentile frame is
+33 ms, as on `main`. The sky's canvas is 16 ms of that: with the canvas
+hidden the same drag takes 45 ms and the 95th percentile frame is 17 ms.
+The canvas does not change during a drag. It costs because it is a second
+layer the size of the window under a scene that repaints, and this browser
+composites in software. Without the veil the drag takes 84 ms, so the veil
+stays. Whether a browser with a GPU pays any of this was not measured: none
+was available. Hiding the stars while a node is held would remove it and
+was not done, because the sky is the feature.
+
 The budget set at the start was script plus layout per move at or under the
 figure before. Both modes meet it. It was the wrong budget for Space mode,
 where the cost is style and compositing, and the rounds below found that
@@ -324,6 +339,7 @@ evidence of each round is kept outside the repository.
 | 7 | 7 | 7 | 8 | 7 | 8 | 8 | 7 | 7 |
 | 8 | 7.5 | 7 | 8 | 6.5 | 8 | 8.5 | 7 | 7 |
 | 9 | 7.5 | 7 | 7.5 | 6.5 | 8 | 8.5 | 8 | 7 |
+| 10 | 7.5 | 7 | 8.5 | 6.5 | 8 | 8.5 | 7 | 7.5 |
 
 Round 1 found that wires pulled free nodes onto each other during a drag,
 that the nodes which stepped aside sprang back under the node just dropped,
@@ -460,11 +476,22 @@ than 48 units backward is one short curve. Measured after, on the
 reviewer's own gesture: three bodies move, the node in the way by up to 93
 units up or down and two wired neighbours by 35 and 41, and nothing else.
 
+Round 10 found the flow order whole in every sample and the plan's figures
+right for the drag they describe, and three things besides. A node under
+the held one with no room to step aside was still pulled toward it by its
+wire, further under. A placed rule was pushed 11 units by the shock of its
+own result. And a drag the plan had not measured, at the first view's zoom
+through the most crowded spot, cost 57 ms a move on the slow CPU against 38
+on `main`. What changed: no wire pulls a node that lies under the held one;
+a new rule's own results do not push it; the motion of the canvas (the
+springs, the frame loop, the glide, the one-shot effects) moved out of
+`index.ts` into a `Motion` class in `motion.ts`, which four reviewers had
+asked for; and the crowded drag is in Measurements, with its cause.
+
 Left as it is, with the reason: the veil (the alternative was measured and
-is worse), the cost of a pan in Space mode (see Measurements), the motion
-fields of `index.ts`, which two reviewers would move into a class of their
-own and which are listed at the top of that file instead, and the slide of
-a node set down on another. The slide moves
+is worse), the cost of the sky's layer in a pan and in a crowded drag on a
+slow CPU without a GPU (see Measurements), and the slide of a node set down
+on another. The slide moves
 the author's own node off the spot it was let go on, by up to 96 units,
 which nobody asked for. Without it the node lies over another one's name,
 as on `main`, and it still does where there is no room nearby. That is the

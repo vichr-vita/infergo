@@ -274,8 +274,10 @@ moving. It always comes back to exactly the saved position.
 - In Space mode a dragged node tugs the nodes wired straight to it about 30
   units, never 50, and no others, while it is held and after it is let go.
   A node in its way steps aside, above or below and never sideways, where
-  it has room, and stays where it has none. No node is pushed or pulled onto another. On release, everything but the dragged node springs back,
-  overshooting once. The dragged node itself stays exactly where it was let
+  it has room, and stays where it has none. No node is pushed or pulled
+  onto another, and one that lies under the held node is not pulled at all.
+  On release, everything but the dragged node springs back, overshooting
+  once. The dragged node itself stays exactly where it was let
   go.
 - In both modes a node set down on top of another slides to the nearest free
   spot on any side without passing it, when one lies within 96 units, and
