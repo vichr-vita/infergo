@@ -2086,7 +2086,8 @@ class Canvas implements CanvasCommands {
       const shown = this.#shownRect(key);
       if (!shown) continue;
       const classes = element.classList;
-      const glow: Glow = classes.contains('dim') ? 'dim'
+      const glow: Glow = classes.contains('isolated-out') ? 'out'
+        : classes.contains('dim') ? 'dim'
         : classes.contains('selected') ? 'selected'
           : key === this.#hovered || key === this.#focused || classes.contains('moving') ? 'hover' : 'rest';
       yield { key, rect: this.#drawnRect(key, shown)!, glow };
@@ -2095,7 +2096,7 @@ class Canvas implements CanvasCommands {
 
   /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Light mode asks for no frame. */
   #aimFlashlight() {
-    if (this.#aimFrame !== undefined || (!this.#flashlight.key && (!this.#pointer || currentTheme() !== 'space'))) return;
+    if (this.#aimFrame !== undefined || (!this.#flashlight.lit && (!this.#pointer || currentTheme() !== 'space'))) return;
     this.#aimFrame = requestAnimationFrame(() => { this.#aimFrame = undefined; this.#lightNearestWire(); });
   }
 
@@ -2104,7 +2105,9 @@ class Canvas implements CanvasCommands {
    * (flashlight.ts), or none when no wire comes within it. Only in Space mode,
    * for a fine pointer over the canvas, and never while something is moving or
    * dragged, panned, or held: the light would slide along a wire that moves
-   * under it. A dimmed wire is never lit.
+   * under it. A wire dimmed (by a selection, Find, a file scope, a hovered
+   * node) or folded into its hub is never lit; a collapsed file's bundle is
+   * one wire.
    */
   #lightNearestWire() {
     const pointer = this.#pointer;
@@ -2114,8 +2117,8 @@ class Canvas implements CanvasCommands {
     const reach = flashlight.radius / this.#view.transform.k;
     const polylines = new Map<string, { d: string; polyline: Polyline }>();
     for (const [key, { element }] of this.#wires.entries()) {
-      if (element.classList.contains('dim')) continue;
-      const d = element.children[1]?.getAttribute('d');
+      if (element.matches('.dim, .hover-dim, .hub-folded')) continue;
+      const d = element.querySelector('.wire-line')?.getAttribute('d');
       if (!d) continue;
       const kept = this.#polylines.get(key);
       polylines.set(key, kept?.d === d ? kept : { d, polyline: polylineOf(d) });
@@ -2123,7 +2126,7 @@ class Canvas implements CanvasCommands {
     this.#polylines = polylines;
     const nearest = nearestWire(at, [...polylines].map(([key, { polyline }]) => [key, polyline] as const), reach);
     if (!nearest) { this.#flashlight.hide(); return; }
-    this.#flashlight.show(nearest.key, polylines.get(nearest.key)!.d, at, reach);
+    this.#flashlight.show(nearest.keys.map(key => polylines.get(key)!.d), at, reach);
   }
 
   // The wire being pulled: from the held fact's out port to the aimed rule, or

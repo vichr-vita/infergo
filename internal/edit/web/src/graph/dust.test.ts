@@ -50,7 +50,8 @@ test('a mote wanders round its place and twinkles, never far and never out', () 
   assert.ok(Math.hypot(later.x - start.x, later.y - start.y) > 1);
 });
 
-test('a cloud is brighter under the pointer, brighter still when selected, and fainter dimmed', () => {
+test('a cloud is brighter under the pointer, brighter still when selected, fainter dimmed, and gone isolated out', () => {
+  assert.equal(glowLight.out, 0);
   assert.ok(glowLight.dim < glowLight.rest && glowLight.rest < glowLight.hover && glowLight.hover < glowLight.selected);
   assert.equal(spreadOf(glowLight.rest), 1);
   assert.equal(spreadOf(glowLight.dim), 1);

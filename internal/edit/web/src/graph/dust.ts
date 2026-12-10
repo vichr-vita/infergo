@@ -53,11 +53,14 @@ export const dustLook = {
   ease: 0.08,
 };
 
-/** How lit a node's cloud is: dimmed (by a drag or Find), at rest, pointed at or focused or held, selected. */
-export type Glow = 'dim' | 'rest' | 'hover' | 'selected';
+/**
+ * How lit a node's cloud is: gone with a node all but hidden (isolated out of a lineage), dimmed (by a drag, Find,
+ * a lineage, or a file scope), at rest, pointed at or focused or held, selected.
+ */
+export type Glow = 'out' | 'dim' | 'rest' | 'hover' | 'selected';
 
 /** The share of its light a cloud shows at each glow. A brighter cloud also spreads a little further (`spreadOf`). */
-export const glowLight: Record<Glow, number> = { dim: 0.3, rest: 1, hover: 1.9, selected: 2.8 };
+export const glowLight: Record<Glow, number> = { out: 0, dim: 0.3, rest: 1, hover: 1.9, selected: 2.8 };
 
 /** How much larger a cloud is drawn at `light`: 6% more for each whole share of light above rest. */
 export const spreadOf = (light: number) => 1 + 0.06 * Math.max(0, light - 1);
@@ -182,7 +185,7 @@ const moteReach = 4;
 type Box = { x: number; y: number; width: number; height: number };
 
 /** One node's cloud on the page: its haze canvas and what it was painted and placed for, and how lit it is now. */
-type Drawn = { haze: HTMLCanvasElement; cloud: Cloud; width: number; height: number; light: number; transform: string; opacity: string; rect?: Rect; dim?: boolean };
+type Drawn = { haze: HTMLCanvasElement; cloud: Cloud; width: number; height: number; light: number; transform: string; opacity: string; rect?: Rect; shine?: number };
 
 export class Dust {
   readonly element = document.createElement('div');
@@ -278,9 +281,10 @@ export class Dust {
       const drawn = this.#cloud(key, rect);
       if (!drawn.rect || drawn.rect.x !== rect.x || drawn.rect.y !== rect.y || drawn.rect.width !== rect.width || drawn.rect.height !== rect.height) this.#stale = true;
       drawn.rect = rect;
-      // Dimmed, the motes fade too: the one change of light they show.
-      if (drawn.dim !== (glow === 'dim')) this.#stale = true;
-      drawn.dim = glow === 'dim';
+      // Dimmed or gone, the motes fade too: the one change of light they show.
+      const shine = Math.min(1, glowLight[glow]);
+      if (drawn.shine !== shine) this.#stale = true;
+      drawn.shine = shine;
       const target = glowLight[glow];
       drawn.light = Math.abs(target - drawn.light) < 0.01 ? target : drawn.light + (target - drawn.light) * follow;
       if (drawn.light !== target) easing = true;
@@ -306,7 +310,7 @@ export class Dust {
    * Draws every mote where it is now, for the nodes of the last update, after
    * wiping the boxes the last draw left: nothing else on the canvas changes.
    * Every draw puts the window together again, which is what a draw costs, so
-   * the motes keep their light whatever their node's glow, except dimmed: a
+   * the motes keep their light whatever their node's glow, except dimmed or gone: a
    * node lit up draws nothing here.
    */
   #drawMotes() {
@@ -328,7 +332,8 @@ export class Dust {
     const seconds = this.#seconds;
     const size = this.#size;
     for (const { rect, drawn } of this.#shown) {
-      const shine = drawn.dim ? glowLight.dim : 1;
+      const shine = drawn.shine ?? 1;
+      if (shine === 0) continue;
       for (const mote of drawn.cloud.motes) {
         const at = moteAt(mote, seconds);
         const x = (rect.x + at.x) * k + panX, y = (rect.y + at.y) * k + panY;

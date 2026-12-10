@@ -450,7 +450,9 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   shadow around its ring, 28 px under the pointer. Its haze brightens with
   it, to 1.9 times its light at rest and 2.8 times when selected, and spreads
   5 and 11% further, easing there in about 0.2 s (at once under reduced
-  motion). A dimmed node's dust fades to 30%. The far zoom keeps its thin ring.
+  motion). A dimmed node's dust fades to 30%, and a node isolated out of a
+  lineage loses its dust with it. A node folded into a compact rule or a
+  collapsed file takes its dust along. The far zoom keeps its thin ring.
 - The pointer lights the nearest wire, like a flashlight held over the canvas.
   Of the wires within 72 screen pixels of it at any zoom, the nearest one
   shows the part of itself inside that disc in light: a 2 px `--wire-light`
@@ -458,8 +460,11 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   disc's edge. It is a copy of the wire stroked with radial gradients centred
   on the pointer, so a move of the pointer only moves their centre. No other
   wire changes, even where it crosses the disc, and with no wire in reach
-  nothing lights. It is only a look: it changes no
-  selection and takes no pointer events. It shows for a fine pointer over
+  nothing lights. Wires that run together at the nearest point, as bus wires
+  do along their trunk, are one line there and light together. A dimmed
+  wire, one faded by a hovered node, and one folded into its hub never
+  light; a collapsed file's bundle lights as one wire. It is only a look: it
+  changes no selection and takes no pointer events. It shows for a fine pointer over
   the canvas, not over a floating control, and puts itself out while
   anything is dragged, panned, or moving, and when the pointer leaves. It
   fades in and out in 160 ms, at once under reduced motion, where it still

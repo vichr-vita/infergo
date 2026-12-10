@@ -2,7 +2,9 @@
 // held over the canvas. Of the wires that come within `flashlight.radius`
 // screen pixels of the pointer, the nearest one lights inside that disc:
 // brightest at the pointer, fading to nothing at the disc's edge. Every other
-// wire stays as it is, even where it crosses the disc. It is only a look: it
+// wire stays as it is, even where it crosses the disc. Wires that run together
+// where they pass nearest, as the wires of a bus do along their shared trunk,
+// are one line there, so they light together (`flashlight.together`). It is only a look: it
 // takes no pointer events and changes no state.
 //
 // The canvas (index.ts) appends `element` to the wire layer under the nodes,
@@ -24,6 +26,8 @@ export const flashlight = {
   radius: 72,
   /** Curves are flattened to points at most this far apart, in canvas units, for measuring distances. */
   step: 6,
+  /** Wires whose distances from the pointer differ by less than this, in canvas units, run together and light together. */
+  together: 0.5,
 };
 
 /** A wire's path as points along it, and the box around them. */
@@ -106,30 +110,35 @@ export function distanceToPolyline(point: Point, points: readonly Point[]): numb
 
 /**
  * The wire nearest `point` among `wires`, if any comes within `reach` of it
- * (all in canvas units). A wire whose bounds lie further than `reach` away is
- * not measured.
+ * (all in canvas units), with every other wire as near to within
+ * `flashlight.together`: wires that run together there. A wire whose bounds
+ * lie further away than that is not measured.
  */
-export function nearestWire(point: Point, wires: Iterable<readonly [string, Polyline]>, reach: number): { key: string; distance: number } | undefined {
-  let best: { key: string; distance: number } | undefined;
+export function nearestWire(point: Point, wires: Iterable<readonly [string, Polyline]>, reach: number): { keys: string[]; distance: number } | undefined {
+  const near: { key: string; distance: number }[] = [];
+  let nearest = Infinity;
   for (const [key, { points, bounds }] of wires) {
     const outside = Math.hypot(
       Math.max(bounds.x - point.x, 0, point.x - bounds.x - bounds.width),
       Math.max(bounds.y - point.y, 0, point.y - bounds.y - bounds.height),
     );
-    if (outside > Math.min(reach, best?.distance ?? Infinity)) continue;
+    if (outside > Math.min(reach, nearest + flashlight.together)) continue;
     const distance = distanceToPolyline(point, points);
-    if (distance <= reach && (!best || distance < best.distance)) best = { key, distance };
+    if (distance > reach) continue;
+    near.push({ key, distance });
+    nearest = Math.min(nearest, distance);
   }
-  return best;
+  if (!near.length) return undefined;
+  return { keys: near.filter(wire => wire.distance - nearest < flashlight.together).map(wire => wire.key), distance: nearest };
 }
 
-/** The light on one wire: a soft wide glow and a bright core, both stroked with gradients centred on the pointer. */
+/** The light on the nearest wire: a soft wide glow and a bright core, both stroked with gradients centred on the pointer. */
 export class Flashlight {
   readonly element = svg('g', { class: 'wire-flashlight', 'aria-hidden': 'true' });
   readonly #gradients: SVGRadialGradientElement[];
   readonly #paths: SVGPathElement[];
-  /** The wire lit now. */
-  #key: string | undefined;
+  /** Whether a wire is lit now. */
+  #lit = false;
 
   constructor() {
     // The gradients' stops are styled in space.css, from the --wire-light token.
@@ -148,11 +157,12 @@ export class Flashlight {
   }
 
   /** The wire lit now, if one is. */
-  get key(): string | undefined { return this.#key; }
+  get lit(): boolean { return this.#lit; }
 
-  /** Lights wire `key`, drawn along `d`, inside the disc of `radius` around `centre` (canvas units). */
-  show(key: string, d: string, centre: Point, radius: number) {
-    this.#key = key;
+  /** Lights the wires drawn along `paths`, inside the disc of `radius` around `centre` (canvas units). */
+  show(paths: readonly string[], centre: Point, radius: number) {
+    this.#lit = true;
+    const d = paths.join(' ');
     const disc = { cx: round(centre.x), cy: round(centre.y), r: round(radius) };
     for (const gradient of this.#gradients) setAttributes(gradient, disc);
     for (const path of this.#paths) setAttributes(path, { d });
@@ -161,7 +171,7 @@ export class Flashlight {
 
   /** Puts the light out. It fades as it goes (space.css). */
   hide() {
-    this.#key = undefined;
+    this.#lit = false;
     this.element.classList.remove('on');
   }
 }
