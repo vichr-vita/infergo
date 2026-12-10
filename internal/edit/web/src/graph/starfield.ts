@@ -5,11 +5,15 @@
 // and `view` returns at once.
 //
 // The sky is the one thing in the editor that moves while nobody touches it:
-// some of its stars twinkle, and now and then a shooting star crosses it. It
-// is drawn `ambient.rate` times a second for that (a shooting star, for under
-// a second, `ambient.meteorRate` times), and not at all while the tab is
-// hidden, the window has lost focus, the canvas is busy moving nodes, the
-// user prefers reduced motion, or the mode is Light: see `#breathe`.
+// some of its stars twinkle, and now and then a shooting star crosses it.
+// `ambient.rate` times a second a few of the stars that twinkle take a new
+// brightness, and only the small boxes around those are drawn again (a
+// shooting star, for under a second, `ambient.meteorRate` times a second,
+// and only the box around its streak). A whole-window redraw at that rate
+// was measured at an eighth of a CPU core with a GPU and a third without.
+// Nothing is drawn while the tab is hidden, the window has lost focus, the
+// canvas is busy moving nodes, the user prefers reduced motion, or the mode
+// is Light: see `#breathe`.
 //
 // The stars are generated once from a fixed seed, so every load shows the same
 // sky, in three depths. Each depth is a square tile repeated across the
@@ -37,23 +41,20 @@ export const haloFrom = 1.2, haloReach = 7;
 /** A plain star, or one of the few faintly warm or cool ones. */
 export type Tint = 'plain' | 'warm' | 'cool';
 
-/**
- * A star in its layer's tile: `x` and `y` in 0..tile, a radius in CSS pixels, and an opacity. One that twinkles dims
- * and returns once every `period` seconds, starting `phase` of the way through.
- */
-export type Star = { x: number; y: number; radius: number; alpha: number; tint: Tint; twinkle?: { period: number; phase: number } };
+/** A star in its layer's tile: `x` and `y` in 0..tile, a radius in CSS pixels, an opacity, and whether it twinkles. */
+export type Star = { x: number; y: number; radius: number; alpha: number; tint: Tint; twinkles: boolean };
 
 /** What the sky does while nobody touches the editor. Times are seconds. */
 export const ambient = {
-  /** Draws a second while idle. A twinkle is slow, so twelve steps a second read as smooth. */
-  rate: 12,
+  /** Beats a second while idle. On each, some of the stars that twinkle take a new brightness. */
+  rate: 3,
   /** The share of plain stars that twinkle, and of the bright ones with a halo, */
   share: 0.12,
   brightShare: 0.6,
-  /** how much of its light one loses at its dimmest, */
-  depth: 0.7,
-  /** and how long one takes to dim and return, at the least and at the most. */
-  period: [2.4, 6.5] as readonly [number, number],
+  /** the share of those that change on one beat, */
+  changing: 0.08,
+  /** and the least of its light one shows; the most is all of it. */
+  dimmest: 0.25,
   /** A shooting star crosses a quarter of the sky this fast, drawn this many times a second while it lasts, */
   meteorTime: 0.7,
   meteorRate: 30,
@@ -83,22 +84,39 @@ export function generateSky(seed = 0x5ca1ab1e): Star[][] {
   const flicker = random(seed ^ 0x7f4a7c15);
   return layers.map(layer => Array.from({ length: layer.count }, (): Star => {
     const tint = next();
-    const star: Star = {
-      x: next() * layer.tile, y: next() * layer.tile, radius: skewed(layer.radius), alpha: skewed(layer.alpha),
-      tint: tint < 0.07 ? 'warm' : tint < 0.14 ? 'cool' : 'plain',
+    const x = next() * layer.tile, y = next() * layer.tile, radius = skewed(layer.radius), alpha = skewed(layer.alpha);
+    return {
+      x, y, radius, alpha, tint: tint < 0.07 ? 'warm' : tint < 0.14 ? 'cool' : 'plain',
+      twinkles: flicker() < (radius >= haloFrom ? ambient.brightShare : ambient.share),
     };
-    const twinkles = flicker() < (star.radius >= haloFrom ? ambient.brightShare : ambient.share);
-    const period = ambient.period[0] + (ambient.period[1] - ambient.period[0]) * flicker(), phase = flicker();
-    return twinkles ? { ...star, twinkle: { period, phase } } : star;
   }));
 }
 
-/** The share of its light a star shows `seconds` into the sky's life: 1 for one that does not twinkle. */
-export function twinkleAt(star: Star, seconds: number): number {
-  if (!star.twinkle) return 1;
-  const turn = seconds / star.twinkle.period + star.twinkle.phase;
-  return 1 - ambient.depth * (0.5 - 0.5 * Math.cos(2 * Math.PI * turn));
+/** How far a star's light reaches from its centre, in CSS pixels: its radius, or its halo's. */
+const reachOf = (star: Star) => star.radius >= haloFrom ? star.radius * haloReach : star.radius;
+
+type Box = { x: number; y: number; width: number; height: number };
+
+/** The box on whole pixels that holds everything within `reach` of the line from `a` to `b`, or of the point `a`. */
+function boxAround(a: { x: number; y: number }, reach: number, b = a): Box {
+  const x = Math.floor(Math.min(a.x, b.x) - reach), y = Math.floor(Math.min(a.y, b.y) - reach);
+  return { x, y, width: Math.ceil(Math.max(a.x, b.x) + reach) - x, height: Math.ceil(Math.max(a.y, b.y) + reach) - y };
 }
+
+/**
+ * Where a star's centre is drawn in a viewport of `size`, once per repeat of its layer's tile. A star's light
+ * reaches past its centre, so one just off the left or top edge is drawn too.
+ */
+function* spots(star: Star, place: ReturnType<typeof placeLayer>, size: Size): Generator<{ x: number; y: number }> {
+  const reach = reachOf(star);
+  const left = modulo(star.x * place.scale + place.x + reach, place.period) - reach;
+  const top = modulo(star.y * place.scale + place.y + reach, place.period) - reach;
+  for (let x = left; x < size.width + reach; x += place.period) {
+    for (let y = top; y < size.height + reach; y += place.period) yield { x, y };
+  }
+}
+
+const modulo = (value: number, period: number) => ((value % period) + period) % period;
 
 /**
  * Where a layer's tile sits on screen for a view: its scale and its offset in
@@ -115,8 +133,6 @@ export function placeLayer(layer: Layer, transform: Transform, size: Size): { sc
     period: layer.tile * scale,
   };
 }
-
-const modulo = (value: number, period: number) => ((value % period) + period) % period;
 
 let draws = 0;
 
@@ -149,21 +165,27 @@ export class Starfield {
   readonly element = document.createElement('canvas');
   readonly veil = document.createElement('div');
   readonly #stars = generateSky();
+  /** The share of its light each star shows now, by layer and star: 1 until it twinkles. */
+  readonly #light = this.#stars.map(stars => stars.map(() => 1));
+  /** The stars that twinkle, as [layer, star]. */
+  readonly #twinkling = this.#stars.flatMap((stars, layer) => stars.flatMap((star, index) => star.twinkles ? [[layer, index] as const] : []));
   #last: { transform: Transform; size: Size } | undefined;
   #pending: number | undefined;
+  /** What the pending draw has to draw again: the boxes that changed, or everything. */
+  #dirty: Box[] | 'all' = [];
   #colours: Record<Tint, string> | undefined;
   #halos: Record<Tint, HTMLCanvasElement> | undefined;
   readonly #busy: () => boolean;
   readonly #reduced = matchMedia('(prefers-reduced-motion: reduce)');
   /** Whether the window has the focus. Kept from the events: a test can take the focus away with one. */
   #focused = document.hasFocus();
-  /** The timer of the next idle draw while the sky is alive. */
+  /** The timer of the next beat while the sky is alive. */
   #timer: number | undefined;
-  /** Seconds of the sky's life: the clock the twinkle reads. It stands still while the sky does. */
+  /** Seconds of the sky's life: the clock the shooting stars keep. It stands still while the sky does. */
   #seconds = 0;
   #since: number | undefined;
-  /** The shooting star in flight, and when the next one starts. */
-  #meteor: { start: number; x: number; y: number; angle: number } | undefined;
+  /** The shooting star in flight with the box its streak was last drawn in, and when the next one starts. */
+  #meteor: { start: number; x: number; y: number; angle: number; drawn?: Box } | undefined;
   #nextMeteor = ambient.meteorFirst;
   readonly #chance = random(0x0dd5ca1e);
 
@@ -177,7 +199,7 @@ export class Starfield {
     window.infergoSky = { draws: () => draws, alive: () => this.#timer !== undefined };
     document.addEventListener('infergo:theme', () => {
       this.#colours = this.#halos = undefined;
-      this.#draw();
+      this.#draw('all');
       this.#breathe();
     });
     document.addEventListener('visibilitychange', () => this.#breathe());
@@ -189,7 +211,7 @@ export class Starfield {
   }
 
   /**
-   * Starts or stops the idle draws to match the page: alive only in Space
+   * Starts or stops the beats to match the page: alive only in Space
    * mode, in a visible tab of a focused window, for a user who has not asked
    * for reduced motion. Called whenever one of those changes.
    */
@@ -201,10 +223,12 @@ export class Starfield {
     if (alive) { this.#since = undefined; this.#timer = window.setTimeout(() => this.#beat(), 1000 / ambient.rate); return; }
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    // A streak cut short is wiped, so a still sky never shows half a shooting star.
+    if (this.#meteor?.drawn) this.#schedule([this.#meteor.drawn]);
     this.#meteor = undefined;
   }
 
-  /** One idle draw, and the timer of the next: sooner while a shooting star is in flight. */
+  /** One beat, and the timer of the next: sooner while a shooting star is in flight. */
   #beat() {
     this.#timer = window.setTimeout(() => this.#beat(), 1000 / (this.#meteor ? ambient.meteorRate : ambient.rate));
     const now = performance.now() / 1000;
@@ -212,7 +236,18 @@ export class Starfield {
     this.#since = now;
     // Busy, the clock stands still with the stars, so they go on from where they were.
     if (this.#busy() || !this.#last) return;
+    const { transform, size } = this.#last;
+    const dirty: Box[] = [];
+    // A beat of the stars is due every 1 / rate seconds, also while the faster beats of a shooting star run.
+    const beats = Math.floor((this.#seconds + elapsed) * ambient.rate) - Math.floor(this.#seconds * ambient.rate);
     this.#seconds += elapsed;
+    for (let change = 0; change < (beats > 0 ? Math.ceil(this.#twinkling.length * ambient.changing) : 0); change++) {
+      const [layer, index] = this.#twinkling[Math.floor(this.#chance() * this.#twinkling.length)]!;
+      this.#light[layer]![index] = ambient.dimmest + (1 - ambient.dimmest) * this.#chance();
+      const star = this.#stars[layer]![index]!;
+      for (const at of spots(star, placeLayer(layers[layer]!, transform, size), size)) dirty.push(boxAround(at, reachOf(star) + 1));
+    }
+    if (this.#meteor?.drawn) dirty.push(this.#meteor.drawn);
     if (this.#meteor && this.#seconds - this.#meteor.start > ambient.meteorTime) this.#meteor = undefined;
     if (!this.#meteor && this.#seconds >= this.#nextMeteor) {
       const [least, most] = ambient.meteorEvery;
@@ -220,14 +255,22 @@ export class Starfield {
       // From somewhere in the upper two thirds, heading down and to one side.
       this.#meteor = { start: this.#seconds, x: 0.15 + 0.7 * this.#chance(), y: 0.05 + 0.5 * this.#chance(), angle: Math.PI * (0.15 + 0.2 * this.#chance()) * (this.#chance() < 0.5 ? 1 : -1) + Math.PI / 2 };
     }
-    this.#schedule();
+    if (this.#meteor) {
+      const { head, end } = this.#streakLine(this.#meteor, size);
+      this.#meteor.drawn = boxAround(head, 3, end);
+      dirty.push(this.#meteor.drawn);
+    }
+    if (dirty.length) this.#schedule(dirty);
   }
 
-  /** Draws on the next frame, once however many times it is asked within one. */
-  #schedule() {
+  /** Draws `dirty` again, or everything, on the next frame: once, however many times it is asked within one. */
+  #schedule(dirty: Box[] | 'all') {
+    this.#dirty = dirty === 'all' || this.#dirty === 'all' ? 'all' : [...this.#dirty, ...dirty];
     this.#pending ??= requestAnimationFrame(() => {
       this.#pending = undefined;
-      this.#draw();
+      const what = this.#dirty;
+      this.#dirty = [];
+      this.#draw(what);
     });
   }
 
@@ -238,7 +281,7 @@ export class Starfield {
   view(transform: Transform, size: { width: number; height: number }) {
     this.#last = { transform: { ...transform }, size: { ...size } };
     if (currentTheme() !== 'space') return;
-    this.#schedule();
+    this.#schedule('all');
   }
 
   // Redraws on a move to another screen or a browser zoom. The query matches
@@ -246,60 +289,74 @@ export class Starfield {
   #watchPixelRatio() {
     matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
       this.#watchPixelRatio();
-      this.#draw();
+      this.#draw('all');
     }, { once: true });
   }
 
-  #draw() {
+  /**
+   * Draws the sky: all of it, or only inside the boxes of `dirty`, where it is wiped and every star that reaches
+   * in is drawn again. The canvas clips to the boxes, so the rest of it is neither cleared nor painted.
+   */
+  #draw(dirty: readonly Box[] | 'all') {
     if (currentTheme() !== 'space' || !this.#last) return;
     const { transform, size } = this.#last;
     const ratio = devicePixelRatio || 1;
     const width = Math.max(1, Math.round(size.width * ratio)), height = Math.max(1, Math.round(size.height * ratio));
     const canvas = this.element;
-    // Setting the size clears the canvas, so it is set only when it changes.
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+    // Setting the size clears the canvas, so it is set only when it changes, and then everything is drawn.
+    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; dirty = 'all'; }
     const context = canvas.getContext('2d');
     if (!context) throw new Error('The sky needs a 2D canvas context');
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, width, height);
+    context.save();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (dirty !== 'all') {
+      context.beginPath();
+      for (const box of dirty) context.rect(box.x, box.y, box.width, box.height);
+      context.clip();
+    }
+    context.clearRect(0, 0, size.width + 1, size.height + 1);
     const colours = this.#colours ??= this.#readColours();
     const halos = this.#halos ??= { plain: halo(colours.plain), warm: halo(colours.warm), cool: halo(colours.cool) };
-    const seconds = this.#seconds;
-    this.#stars.forEach((stars, index) => {
-      const place = placeLayer(layers[index]!, transform, size);
-      for (const star of stars) {
-        context.fillStyle = colours[star.tint];
-        context.globalAlpha = star.alpha * twinkleAt(star, seconds);
-        // A star's light reaches past its centre, so one just off the left or top edge is drawn too.
-        const reach = star.radius >= haloFrom ? star.radius * haloReach : star.radius;
-        const left = modulo(star.x * place.scale + place.x + reach, place.period) - reach;
-        const top = modulo(star.y * place.scale + place.y + reach, place.period) - reach;
-        for (let x = left; x < size.width + reach; x += place.period) {
-          for (let y = top; y < size.height + reach; y += place.period) {
-            if (star.radius >= haloFrom) context.drawImage(halos[star.tint], x - reach, y - reach, reach * 2, reach * 2);
-            context.beginPath();
-            context.arc(x, y, star.radius, 0, 2 * Math.PI);
-            context.fill();
-          }
+    // A box of `dirty` that a star's light reaches, when only those are drawn: the canvas would clip the others
+    // away, but asking it to draw a thousand stars for the eight that changed is most of what a beat would cost.
+    const within = (x: number, y: number, reach: number) => dirty === 'all'
+      || dirty.some(box => x + reach > box.x && x - reach < box.x + box.width && y + reach > box.y && y - reach < box.y + box.height);
+    this.#stars.forEach((stars, layer) => {
+      const place = placeLayer(layers[layer]!, transform, size);
+      for (const [index, star] of stars.entries()) {
+        const reach = reachOf(star);
+        for (const { x, y } of spots(star, place, size)) {
+          if (!within(x, y, reach)) continue;
+          context.fillStyle = colours[star.tint];
+          context.globalAlpha = star.alpha * this.#light[layer]![index]!;
+          if (star.radius >= haloFrom) context.drawImage(halos[star.tint], x - reach, y - reach, reach * 2, reach * 2);
+          context.beginPath();
+          context.arc(x, y, star.radius, 0, 2 * Math.PI);
+          context.fill();
         }
       }
     });
-    if (this.#meteor) this.#streak(context, size, (seconds - this.#meteor.start) / ambient.meteorTime, colours.plain);
-    context.globalAlpha = 1;
+    if (this.#meteor) this.#streak(context, size, colours.plain);
+    context.restore();
     draws++;
   }
 
-  /** The shooting star `progress` (0 to 1) of the way along its path: a short line, bright at its head, that fades in and out. */
-  #streak(context: CanvasRenderingContext2D, size: Size, progress: number, colour: string) {
-    const meteor = this.#meteor;
-    if (!meteor || progress < 0 || progress > 1) return;
+  /** The two ends of the shooting star's streak now: its head, and its tail a third of its path behind. */
+  #streakLine(meteor: { start: number; x: number; y: number; angle: number }, size: Size): { head: { x: number; y: number }; end: { x: number; y: number }; progress: number } {
+    const progress = Math.min(1, Math.max(0, (this.#seconds - meteor.start) / ambient.meteorTime));
     const reach = Math.hypot(size.width, size.height) / 4, tail = reach / 3;
     const along = (distance: number) => ({
       x: meteor.x * size.width + Math.cos(meteor.angle) * distance,
       y: meteor.y * size.height + Math.sin(meteor.angle) * distance,
     });
-    const head = along(reach * progress), end = along(Math.max(0, reach * progress - tail));
+    return { head: along(reach * progress), end: along(Math.max(0, reach * progress - tail)), progress };
+  }
+
+  /** The shooting star where it is now: a short line, bright at its head, that fades in and out. */
+  #streak(context: CanvasRenderingContext2D, size: Size, colour: string) {
+    const meteor = this.#meteor;
+    if (!meteor) return;
+    const { head, end, progress } = this.#streakLine(meteor, size);
     const light = context.createLinearGradient(end.x, end.y, head.x, head.y);
     light.addColorStop(0, 'transparent');
     light.addColorStop(1, colour);

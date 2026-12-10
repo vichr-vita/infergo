@@ -58,7 +58,7 @@ test('a first visit follows the system until the toggle picks a mode, which a re
   expect(errors).toEqual([]);
 });
 
-test('the sky twinkles in Space mode a dozen times a second while the window is looked at, and stands still unfocused, hidden, under reduced motion, and in Light', async ({ page, editor }) => {
+test('the sky twinkles in Space mode a few times a second while the window is looked at, and stands still unfocused, hidden, under reduced motion, and in Light', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
   await expect(page.locator('.graph-sky')).toBeVisible();
   await expect.poll(() => litPixels(page)).toBeGreaterThan(100);
@@ -70,13 +70,22 @@ test('the sky twinkles in Space mode a dozen times a second while the window is 
     return await draws(page) - start;
   };
 
-  // Untouched, the sky is drawn about twelve times a second, never at the display's rate, and its stars change.
+  // Untouched, the sky is drawn about three times a second, never at the display's rate. Each time a few stars
+  // change and the rest of the canvas is left as it was.
   expect(await alive()).toBe(true);
-  const twinkling = await page.locator('.graph-sky').evaluate(canvas => canvas.toDataURL());
+  const sky = page.locator('.graph-sky');
+  await sky.evaluate(canvas => { window.skyBefore = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; });
   const idle = await drawnIn(1000);
-  expect(idle).toBeGreaterThan(5);
-  expect(idle).toBeLessThan(16);
-  expect(await page.locator('.graph-sky').evaluate(canvas => canvas.toDataURL())).not.toBe(twinkling);
+  expect(idle).toBeGreaterThan(0);
+  expect(idle).toBeLessThan(6);
+  const changed = await sky.evaluate(canvas => {
+    const now = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    let count = 0;
+    for (let index = 3; index < now.length; index += 4) if (now[index] !== window.skyBefore[index]) count++;
+    return count / (now.length / 4);
+  });
+  expect(changed).toBeGreaterThan(0);
+  expect(changed).toBeLessThan(0.01);
 
   // A hidden tab draws nothing, and neither does a window that has lost the focus.
   await page.evaluate(() => {
@@ -139,7 +148,8 @@ test('the sky twinkles in Space mode a dozen times a second while the window is 
   expect(await drawnIn(400)).toBe(0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect.poll(alive).toBe(true);
-  expect(await drawnIn(500)).toBeGreaterThan(2);
+  const still = await draws(page);
+  await expect.poll(() => draws(page)).toBeGreaterThan(still);
   expect(errors).toEqual([]);
 });
 
