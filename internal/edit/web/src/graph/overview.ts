@@ -47,17 +47,21 @@ export const factTextScale = (k: number) => Math.max(1, overviewSizes.fact / (12
  * A rule card's size at zoom `k`: at least its detail `size`, grown to hold
  * its name in `lines` lines (`text` is the widest line at 12 px, in canvas
  * units) with `overviewSizes.pad` of padding on screen on every side and
- * borders 1 px on screen. graph.css draws the same.
+ * borders 1 px on screen. A `compact` card (one carrying inline result chips)
+ * keeps the chip strip's room, which its detail width counts inside
+ * `metrics.rule.compactPadX` of padding and borders, now that the padding and
+ * borders are the overview's. graph.css draws the same.
  */
-export function ruleSize(size: Size, text: number, lines: 1 | 2, k: number, tile = partsAt(k).tile, pad: number = overviewSizes.pad): Size {
+export function ruleSize(size: Size, text: number, lines: 1 | 2, k: number, tile = partsAt(k).tile, pad: number = overviewSizes.pad, compact = false): Size {
   const { ruleLine } = overviewSizes;
   const border = 1 / k;
   const lead = Math.max(8, pad / k) + (tile ? 28 : 0);
   const trail = Math.max(12, pad / k);
   const width = 2 * border + lead + text * ruleTextScale(k) + trail + metrics.slack;
+  const chips = compact ? size.width + 2 * border + Math.max(8, pad / k) + trail - metrics.rule.compactPadX : 0;
   const extraHeight = Math.max(0, size.height - metrics.rule.height);
   const height = (2 + 2 * pad) / k + lines * Math.max(16, ruleLine / k) + extraHeight;
-  return { width: Math.max(size.width, width), height: Math.max(size.height, height) };
+  return { width: Math.max(size.width, width, chips), height: Math.max(size.height, height) };
 }
 
 /**
@@ -118,8 +122,8 @@ export type FactLook = { side: Side; rest: boolean; push: number; dock?: Dock; t
  */
 export type Wiring = { before?: readonly string[]; after?: readonly string[] };
 
-/** A rule as declutter sees it. `text` is the name's width at 12 px, on one line and on two (absent without a hump); `docked` the results stacked under or over it. */
-export type OverviewRule = Wiring & { key: string; rect: Rect; text: { one: number; two?: number }; docked: readonly string[] };
+/** A rule as declutter sees it. `text` is the name's width at 12 px, on one line and on two (absent without a hump); `docked` the results stacked under or over it; `compact` that it carries inline result chips. */
+export type OverviewRule = Wiring & { key: string; rect: Rect; text: { one: number; two?: number }; docked: readonly string[]; compact?: boolean };
 
 /**
  * A fact as declutter sees it. `priority` orders the facts (lower first:
@@ -222,7 +226,7 @@ export function declutter(rules: readonly OverviewRule[], facts: readonly Overvi
   // A rule's card for a look, the pushes it gives its docked results, and what that covers.
   const optionOf = (rule: OverviewRule, own: ReadonlySet<string>, look: RuleLook): Option => {
     const text = look.text ?? (look.lines === 1 ? rule.text.one : rule.text.two!);
-    const size = ruleSize(rule.rect, text, look.lines, k, undefined, look.tight ? overviewSizes.tight : overviewSizes.pad);
+    const size = ruleSize(rule.rect, text, look.lines, k, undefined, look.tight ? overviewSizes.tight : overviewSizes.pad, rule.compact);
     const growth = size.height - rule.rect.height;
     const card = ruleBox(rule.rect, size, look.lift);
     const moved = rule.docked.flatMap(key => {

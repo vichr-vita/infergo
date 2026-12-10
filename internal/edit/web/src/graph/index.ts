@@ -333,6 +333,7 @@ class Canvas implements CanvasCommands {
   #overview?: Overview;
   /** Each node's name width at 12 px in canvas units: a rule's on one line and, with a hump, on two; a fact's. */
   #texts = new Map<string, { one: number; two?: number }>();
+  #compactRules = new Set<string>();
   /** The facts whose pills end in a role mark (roleMark), which widens them. */
   #roles = new Set<string>();
   /** Waits for the view and the nodes to settle before deciding the overview's looks and the wires' ends again. */
@@ -1013,6 +1014,7 @@ class Canvas implements CanvasCommands {
       return counts ? counts.errors + counts.warnings : 0;
     };
     const texts = new Map<string, { one: number; two?: number }>();
+    const compactRules = new Set<string>();
     const compact = this.#compactMap(state);
     for (const id of state.graph.rules.keys()) {
       const folded = compact?.byRule.get(id);
@@ -1022,6 +1024,7 @@ class Canvas implements CanvasCommands {
         ...(compactResults?.length ? { compactResults } : {}),
       };
       sizes.set(ruleKey(id), nodeSize(content, this.#measure));
+      if (compactResults?.length) compactRules.add(ruleKey(id));
       const lines = nameLines(id);
       texts.set(ruleKey(id), { one: this.#measure(id, 'rule'), ...(lines[1] ? { two: Math.max(...lines.map(line => this.#measure(line, 'rule'))) } : {}) });
     }
@@ -1044,6 +1047,7 @@ class Canvas implements CanvasCommands {
     }
     this.#sizes = sizes;
     this.#texts = texts;
+    this.#compactRules = compactRules;
     this.#roles = roles;
   }
 
@@ -1205,7 +1209,7 @@ class Canvas implements CanvasCommands {
     if (tierOf(k) !== 'overview') return bounds;
     const rules: OverviewRule[] = [];
     for (const [key, rect] of this.#rects()) {
-      if (key.startsWith('rule:')) rules.push({ key, rect, text: this.#texts.get(key) ?? { one: 0 }, docked: [] });
+      if (key.startsWith('rule:')) rules.push({ key, rect, text: this.#texts.get(key) ?? { one: 0 }, docked: [], ...(this.#compactRules.has(key) ? { compact: true } : {}) });
     }
     return boundsOf([bounds, ...declutter(rules, [], k).boxes.values()]) ?? bounds;
   }
@@ -1250,7 +1254,7 @@ class Canvas implements CanvasCommands {
       if (!rect) continue;
       const results = dockedResults(graph, id, rects);
       for (const result of results) docked.set(result, rects.get(result)!.y >= rect.y + rect.height ? 'under' : 'over');
-      rules.push({ key, rect, text: this.#texts.get(key) ?? { one: 0 }, docked: results, ...this.#wiring(key, rects, results) });
+      rules.push({ key, rect, text: this.#texts.get(key) ?? { one: 0 }, docked: results, ...(this.#compactRules.has(key) ? { compact: true } : {}), ...this.#wiring(key, rects, results) });
     }
     const facts: OverviewFact[] = [];
     for (const info of graph.facts.values()) {
@@ -1362,7 +1366,7 @@ class Canvas implements CanvasCommands {
       const look = overview.rules.get(key);
       if (!look || !text) return rect;
       const shown = look.text ?? (look.lines === 2 ? text.two ?? text.one : text.one);
-      return ruleBox(rect, ruleSize(rect, shown, look.lines, k, undefined, look.tight ? overviewSizes.tight : overviewSizes.pad), look.lift);
+      return ruleBox(rect, ruleSize(rect, shown, look.lines, k, undefined, look.tight ? overviewSizes.tight : overviewSizes.pad, this.#compactRules.has(key)), look.lift);
     }
     const look = overview.facts.get(key);
     if (!look) return rect;

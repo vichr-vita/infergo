@@ -418,11 +418,15 @@
   --line: max(16px, calc(13px / var(--zoom, 1)));
   --tall: max(var(--base-h, 36px), calc((2px + 2 * var(--pad, 6px)) / var(--zoom, 1) + var(--lines, 1) * var(--line) + var(--strip-h, 0px)));
   --text: var(--t1);
-  width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--tile-room, 28px) + var(--text) * var(--scale) + var(--pad-right) + var(--slack)));
+  width: max(var(--w), calc(2 * var(--border-width) + var(--pad-left) + var(--tile-room, 28px) + var(--text) * var(--scale) + var(--pad-right) + var(--slack)), calc(var(--w) + var(--chips-extra, 0px)));
   height: var(--tall);
   /* A card that grows reaches up by --lift of its growth, so the results docked under it can stay where they are. */
   translate: 0 calc(-1 * var(--lift, 0) * (var(--tall) - var(--base-h, 36px)));
   border-radius: max(var(--radius), calc(6px / var(--zoom, 1)));
+}
+.graph-viewport.overview .graph-nodes .node-rule.has-compact-results {
+  /* The chip strip keeps its detail room inside the overview's wider padding and borders (overview.ts, ruleSize); 22px is metrics.rule.compactPadX. */
+  --chips-extra: calc(2 * var(--border-width) + var(--pad-left) + var(--pad-right) - 22px);
 }
 .graph-viewport.overview .graph-nodes .node-cluster {
   padding: 0 8px 0 10px;
