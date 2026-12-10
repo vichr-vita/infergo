@@ -19,12 +19,16 @@ const drawn = page => page.locator('[data-node]').evaluateAll(nodes => Object.fr
   return [node.dataset.node, { x, y }];
 })));
 
-/** Presses on a rule and moves it by `by` screen pixels in steps, leaving the button down. */
+/**
+ * Presses on a rule and moves it by `by` screen pixels in steps, leaving the button down. Both are whole pixels, since
+ * WebKit rounds the pointer to them: from a floating rule's fractional centre the move would come out a pixel off.
+ */
 async function pickUp(page, rule, by) {
-  const from = await centre(ruleNode(page, rule));
+  const centred = await centre(ruleNode(page, rule));
+  const from = { x: Math.round(centred.x), y: Math.round(centred.y) };
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await page.mouse.move(from.x + by.x, from.y + by.y, { steps: 12 });
+  await page.mouse.move(from.x + Math.round(by.x), from.y + Math.round(by.y), { steps: 12 });
 }
 
 /**
