@@ -155,6 +155,15 @@ control is 50% opaque. A press scales the button to 0.97. The focus ring is
 - `.popover` is a `--popover` surface with a border, `--radius`,
   `--shadow-lg`, and 4 px padding. Its rows are `.menu-row`: 28 px,
   `--radius-md`, `--accent` on hover.
+- `.menu` is the context menu: a `.popover` at the pointer, 184 to 320 px
+  wide, above the toast and below tooltips. Its rows are `.menu-row` with a
+  16 px icon, a label, and the row's key as a 16 px `.kbd` at the right. The
+  lit row is the focused one, and a pointer entering a row focuses it. A
+  destructive row comes last, after a separator, and takes
+  `--error-surface` and `--error-foreground` while lit. A row that cannot
+  run is 50% opaque, keeps focus, and gives its reason as a tooltip.
+  Separators are 1 px of `--border` across the menu. It appears at once.
+  On touch screens rows are 36 px and keys hide.
 - `.toast` is a `--popover` surface with a border, `--radius-xl`,
   `--shadow-md`, and 13 px text. One toast shows at a time, at the bottom
   centre of the canvas, clear of the floating controls, with at most one

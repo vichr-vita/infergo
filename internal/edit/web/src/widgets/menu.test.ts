@@ -35,6 +35,9 @@ test('under a box, a menu opens 4 px below it, or above it when there is no room
   assert.deepEqual(placeMenu(menu, near, desktop), { left: 300, top: 244, maxHeight: 784 });
   const low = { left: 300, top: 700, right: 400, bottom: 740 };
   assert.equal(placeMenu(menu, low, desktop).top, 700 - 4 - 150);
+  // A DOMRect carries x and y too; it is still a box.
+  const domRect = { ...near, x: 300, y: 200, width: 100, height: 40 };
+  assert.equal(placeMenu(menu, domRect, desktop).top, 244);
 });
 
 const row = (id: string, disabled?: string): MenuItem => ({ kind: 'item', id, label: id, icon: 'plus', disabled, run() {} });
