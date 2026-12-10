@@ -2036,10 +2036,14 @@ class Canvas implements CanvasCommands {
   /**
    * The menu for a right-click, a long press, or Shift+F10 on the canvas: a
    * node's, a wire's, or the empty canvas's (see menu.ts). The press that
-   * opened it never moves a node or pans. A node is selected and focused
-   * first, and a wire selected, so the menu acts on the selection as Delete
-   * and F2 do. While a fact is held, the request puts it down as Esc does and
-   * opens nothing. Floating controls and forms keep the browser's menu.
+   * opened it never moves a node or pans. A right-click or a key selects the
+   * node or wire first, so the menu acts on the selection as Delete and F2
+   * do. A long press selects nothing, so on a phone the inspector sheet does
+   * not rise behind the menu: the node is only focused and ringed, and a row
+   * selects it when it runs, except Copy name. While a fact is held, the
+   * request puts it down as Esc does and opens nothing. Floating controls and
+   * forms keep the browser's menu. A rule's keyboard menu opens beside it,
+   * clear of the results stacked under it.
    */
   #menu({ target, via, point }: MenuRequest): Menu | undefined {
     if (!this.#viewport.contains(target) || target.closest('.graph-toolbar, .graph-zoom, .graph-minimap, .graph-overlay > *')) return undefined;
@@ -2054,19 +2058,32 @@ class Canvas implements CanvasCommands {
     }
     const element = target.closest<HTMLElement>('[data-node]');
     const key = element?.dataset.node;
+    const touch = via === 'touch';
     if (element && key && this.#positions.has(key)) {
       const name = keyName(key);
       const rule = key.startsWith('rule:');
-      store.select(rule ? { rule: name } : { fact: name });
-      this.#moveTo(key, true);
+      const selection: Selection = rule ? { rule: name } : { fact: name };
+      if (touch) {
+        // The node stays under the finger: focused, not revealed.
+        this.#current = key;
+        this.#syncTabStops();
+        focusQuietly(element);
+      } else {
+        store.select(selection);
+        this.#moveTo(key, true);
+      }
       const state = store.state;
-      return { label: name, items: rule ? ruleItems(state, name, this) : factItems(state, name, this), focus: element };
+      const items = rule ? ruleItems(state, name, this) : factItems(state, name, this);
+      return {
+        label: name, focus: element, side: rule ? 'beside' : 'below',
+        items: touch ? items.map(item => item.kind === 'item' && item.id !== 'copy-name' ? { ...item, run: () => { store.select(selection); item.run(); } } : item) : items,
+      };
     }
     // The keyboard opens the selected wire's menu, as Delete removes a selected wire first.
     const selected = store.state.selection.edge;
     const wire = via === 'keyboard' ? selected && store.state.graph.edges.find(edge => edgeKey(edge) === edgeKey(selected)) : this.#edgeAt(target);
     if (wire) {
-      store.select({ edge: wire });
+      if (!touch) store.select({ edge: wire });
       const [from, to] = wire.kind === 'read' ? [wire.fact, wire.rule] : [wire.rule, wire.fact];
       return { label: `Wire from ${from} to ${to}`, items: edgeItems(store.state, wire, this), anchor: via === 'keyboard' ? this.#wireMiddle(wire) : undefined };
     }

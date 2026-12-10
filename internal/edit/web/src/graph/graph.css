@@ -176,7 +176,7 @@
 /* Dimmed contents, not the node: its surface stays opaque, so no wire shows through. */
 .node.dim > :not(.port) { opacity: 0.4; }
 .node.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-ring); }
-.node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.node:focus-visible, .node.menu-opener { outline: 2px solid var(--ring); outline-offset: 2px; }
 .node.moving { z-index: 2; box-shadow: var(--shadow-md); cursor: grabbing; transition: none; }
 
 /* Overview, from zoom 0.35 up to the detail floor (0.92): the same nodes at a smaller scale. A node keeps its detail
@@ -261,7 +261,7 @@
 .graph-viewport.overview .graph-nodes .node.moving { z-index: 5; }
 /* Rings and outlines keep their screen width. */
 .graph-viewport.overview .graph-nodes .node.selected { box-shadow: 0 0 0 calc(2px / var(--zoom, 1)) var(--primary-ring); }
-.graph-viewport.overview .graph-nodes .node:focus-visible { outline-width: calc(2px / var(--zoom, 1)); outline-offset: calc(2px / var(--zoom, 1)); }
+.graph-viewport.overview .graph-nodes .node:is(:focus-visible, .menu-opener) { outline-width: calc(2px / var(--zoom, 1)); outline-offset: calc(2px / var(--zoom, 1)); }
 .graph-viewport.overview .graph-nodes .node[data-find-current] { outline-width: calc(2px / var(--zoom, 1)); outline-offset: calc(3px / var(--zoom, 1)); }
 /* Ports keep their screen size, so they can be seen and hit. */
 .graph-viewport.overview .graph-nodes .port {

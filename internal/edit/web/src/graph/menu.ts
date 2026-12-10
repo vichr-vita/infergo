@@ -61,8 +61,9 @@ export function ruleItems(state: State, rule: string, commands: CanvasCommands):
   return tidy([
     { kind: 'item', id: 'edit', label: 'Edit', icon: 'code', keys: 'Enter', run: () => commands.edit({ rule }) },
     separator,
-    { kind: 'item', id: 'add-read', label: 'Add read', icon: 'plus', keys: 'A', disabled: info.unsupported, run: () => commands.addRead(rule) },
-    { kind: 'item', id: 'add-result', label: 'Add result', icon: 'plus', disabled: info.unsupported, run: () => commands.addResult(rule) },
+    // A read is a wire into the rule, drawn as Wire to rule draws it; a result is a derived fact, with that kind's icon.
+    { kind: 'item', id: 'add-read', label: 'Add read', icon: 'arrow-right', keys: 'A', disabled: info.unsupported, run: () => commands.addRead(rule) },
+    { kind: 'item', id: 'add-result', label: 'Add result', icon: 'circle-dot', disabled: info.unsupported, run: () => commands.addResult(rule) },
     separator,
     { kind: 'item', id: 'rename', label: 'Rename', icon: 'pencil', keys: 'F2', run: () => commands.rename(key) },
     { kind: 'item', id: 'copy-name', label: 'Copy name', icon: 'copy', run: () => commands.copy(rule) },

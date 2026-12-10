@@ -109,6 +109,21 @@ test('a right-click on a read wire selects it, and Remove wire takes the paramet
   expect(editor.read()).toContain('func ReviewRequired(cappedBonusCents uint64) (reviewRequired *string) {');
 });
 
+test('Shift+F10 on a rule opens its menu beside it, clear of the results stacked under it', async ({ app: page }) => {
+  await showNode(page, 'rule:TenureAward', 0.85);
+  const rule = ruleNode(page, 'TenureAward');
+  await rule.focus();
+  await page.keyboard.press('Shift+F10');
+
+  await expect(menuItem(page, 'edit')).toBeFocused();
+  const node = await rule.boundingBox();
+  const box = await menu(page).boundingBox();
+  expect(Math.abs(box.y - node.y)).toBeLessThan(1);
+  expect(box.x >= node.x + node.width || box.x + box.width <= node.x).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(rule).toBeFocused();
+});
+
 test('on a phone, a menu asked for in the bottom right corner stays inside the window', async ({ app: page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   const spot = await cornerSpot(page);
@@ -147,7 +162,7 @@ test('text fields keep the browser\'s own menu', async ({ app: page }) => {
 test.describe('touch', () => {
   test.use({ hasTouch: true });
 
-  test('a long press on a node opens its menu, and lifting the finger runs no row', async ({ app: page, editor, browserName }) => {
+  test('a long press on a node opens its menu clear of the finger without selecting, and lifting runs no row', async ({ app: page, editor, browserName }) => {
     test.skip(browserName !== 'chromium', 'the touch is sent through the Chromium DevTools protocol');
     const before = editor.read();
     await showNode(page, 'rule:TenureAward', 0.85);
@@ -160,12 +175,25 @@ test.describe('touch', () => {
 
     await expect(menu(page)).toBeVisible();
     await expect(menu(page)).toHaveAttribute('aria-label', 'TenureAward');
-    await expect(ruleNode(page, 'TenureAward')).toHaveClass(/selected/);
-    await expect(inspectorTitle(page)).toHaveText('TenureAward');
+    // Nothing is selected, so no inspector rises behind the menu; the node is ringed instead.
+    await expect(ruleNode(page, 'TenureAward')).not.toHaveClass(/selected/);
+    await expect(ruleNode(page, 'TenureAward')).toHaveClass(/menu-opener/);
+    await expect(inspector(page)).toBeHidden();
+    // The menu keeps clear of the finger.
+    const box = await menu(page).boundingBox();
+    const covered = at.x >= box.x - 8 && at.x <= box.x + box.width + 8 && at.y >= box.y - 8 && at.y <= box.y + box.height + 8;
+    expect(covered).toBe(false);
     // The lift ran nothing: no form opened, nothing was written, and the menu is still open.
     await page.waitForTimeout(200);
     await expect(menu(page)).toBeVisible();
     await expect(page.locator('.placeholder, .graph-confirm')).toHaveCount(0);
     expect(editor.read()).toBe(before);
+
+    // A row selects the node when it runs, so Rename still works.
+    await menuItem(page, 'rename').tap();
+    await expect(menu(page)).toBeHidden();
+    await expect(ruleNode(page, 'TenureAward')).toHaveClass(/selected/);
+    await expect(ruleNode(page, 'TenureAward')).not.toHaveClass(/menu-opener/);
+    await expect(page.getByRole('textbox', { name: 'Rename TenureAward' })).toBeFocused();
   });
 });

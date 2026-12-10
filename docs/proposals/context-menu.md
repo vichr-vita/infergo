@@ -58,8 +58,8 @@ menu and gives its reason as a tooltip. A hidden row is not built.
 | --- | --- | --- | --- | --- |
 | Edit | `code` | `Enter` | `store.openInEditor({ rule })` | |
 | separator | | | | |
-| Add read | `plus` | `A` | Dispatches `infergo:add-read` with `{ rule }`, as the `A` key does. The inspector opens its picker, which sends `add_read`. | Disabled when `rule.unsupported` is set, with that text. |
-| Add result | `plus` | | `Canvas.#openPlaceholder('result', spot, { rule })`, the form a pulled wire opens. `spot` is `freeSpot` from under the rule's stacked results, indented by `spacing.stack`. The form sends `add_produce`. | Disabled when `rule.unsupported` is set, with that text. |
+| Add read | `arrow-right`, as Wire to rule | `A` | Dispatches `infergo:add-read` with `{ rule }`, as the `A` key does. The inspector opens its picker, which sends `add_read`. | Disabled when `rule.unsupported` is set, with that text. |
+| Add result | `circle-dot`, the derived fact's icon | | `Canvas.#openPlaceholder('result', spot, { rule })`, the form a pulled wire opens. `spot` is `freeSpot` from under the rule's stacked results, indented by `spacing.stack`. The form sends `add_produce`. | Disabled when `rule.unsupported` is set, with that text. |
 | separator | | | | |
 | Rename | `pencil` | `F2` | `Canvas.#rename(key)`, which sends `rename_rule` | |
 | Copy name | `copy` (new) | | `copyText(store, rule.id)` (new helper) | |
@@ -218,7 +218,7 @@ Delete key, so a delete that takes more with it still asks in the existing
 | Part | Markup |
 | --- | --- |
 | Menu | `<div class="popover menu" id="menu" role="menu" aria-label="<target name>" tabindex="-1">` |
-| Row | `<button type="button" class="menu-row menu-item" role="menuitem" tabindex="-1" data-menu-item="<id>">`, with `aria-keyshortcuts` when it has a key and `aria-disabled="true"` plus `data-tip` when it cannot run |
+| Row | `<button type="button" class="menu-row menu-item" role="menuitem" tabindex="-1" data-menu-item="<id>">`, with `aria-keyshortcuts` when it has a key, and `aria-disabled="true"` plus `aria-describedby` naming its inline reason (`.menu-reason`) when it cannot run |
 | Separator | `<div class="menu-separator" role="separator">` |
 | Icon, key | `aria-hidden="true"` |
 
@@ -437,7 +437,7 @@ Reads, choose Remove read, and the parameter leaves the file.
 
 ## Decisions
 
-1. A right-click or long press selects its node, on every width. The menu acts on the selection, as Delete and F2 do, and on a phone it sits above the inspector sheet.
+1. A right-click or Shift+F10 selects its node, on every width, and the menu acts on the selection, as Delete and F2 do. A long press selects nothing, so on a phone no inspector sheet rises behind the menu. While the menu is open its node is ringed (`.menu-opener`), and a row selects the node when it runs, except Copy name. The touch menu opens about 12 px from the finger, above it or beside it, so the finger does not cover the first row.
 2. Copy name stays.
 3. History rows get no menu. Their button already does the one thing.
 4. While a fact is held, a right-click puts it down and opens nothing, as Esc does.

@@ -25,7 +25,9 @@ export type Menu = {
   items: MenuItem[];
   /** Keyboard only: the box to open under. Defaults to the focused element's box. */
   anchor?: DOMRect;
-  /** Where focus returns. Defaults to the element that had focus when the menu opened. */
+  /** Keyboard only: which side of the anchor the menu opens on. Below by default; beside keeps a node's neighbours under it in view. */
+  side?: 'below' | 'beside';
+  /** Where focus returns. Defaults to the element that had focus when the menu opened. It is marked with `.menu-opener` while the menu is open. */
   focus?: HTMLElement;
 };
 
@@ -36,16 +38,20 @@ export type Size = { width: number; height: number };
 export type Point = { x: number; y: number };
 /** A box in client coordinates; a DOMRect is one. */
 export type Rect = { left: number; top: number; right: number; bottom: number };
+/** Which side of a box a menu prefers. Each falls back to the next that fits: beside to below, above to beside, below to above. */
+export type Side = 'below' | 'beside' | 'above';
 
-/** The gap between a box and a menu opened under or above it. */
+/** The gap between a box and a menu opened under, over, or beside it. */
 const anchorGap = 4;
+/** How far a touch menu stays from the finger on each side, with the gap: about 12 px, so the finger does not cover its first row. */
+const fingerClearance = 8;
 /** How long a touch must rest before it opens the menu. */
 const longPress = 500;
 
 type Focusable = HTMLElement | SVGElement;
 
-/** The open menu: its rows by index into `items`, and where focus returns. */
-type Open = { items: MenuItem[]; rows: Map<number, HTMLButtonElement>; opener: Focusable | undefined };
+/** The open menu: its rows by index into `items`, where focus returns, and the target marked while it is open. */
+type Open = { items: MenuItem[]; rows: Map<number, HTMLButtonElement>; opener: Focusable | undefined; marked: HTMLElement | undefined };
 
 let element: HTMLDivElement | undefined;
 let open: Open | undefined;
@@ -106,7 +112,8 @@ export function provideMenu(root: HTMLElement, provide: (request: MenuRequest) =
     if (press) { clearTimeout(press.timer); press = undefined; return; } // a second finger
     if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0) return;
     const target = event.target;
-    if (!(target instanceof Element) || typingTarget(target) || target.closest('[data-port]')) return;
+    // A port is included: pulling a wire needs movement, which cancels the timer.
+    if (!(target instanceof Element) || typingTarget(target)) return;
     const start = { x: event.clientX, y: event.clientY };
     const current = { id: event.pointerId, start, opened: false, timer: setTimeout(() => {
       current.opened = true;
@@ -214,20 +221,27 @@ function show(menu: Menu, via: MenuRequest['via'], point?: Point) {
   const rows = new Map<number, HTMLButtonElement>();
   container.replaceChildren(...items.map((item, index) => {
     if (item.kind === 'separator') return h('div', { class: 'menu-separator', role: 'separator' });
-    const row = menuRow(item);
+    const row = menuRow(item, index);
     rows.set(index, row);
     return row;
   }));
   container.setAttribute('aria-label', menu.label);
-  open = { items, rows, opener };
+  const marked = menu.focus;
+  marked?.classList.add('menu-opener');
+  open = { items, rows, opener, marked };
 
   container.style.left = '0px';
   container.style.top = '0px';
   container.style.maxHeight = '';
   container.hidden = false;
   const box = container.getBoundingClientRect();
-  const at = via === 'keyboard' || !point ? menu.anchor ?? opener?.getBoundingClientRect() ?? { left: 8, top: 8, right: 8, bottom: 8 } : point;
-  const place = placeMenu({ width: box.width, height: box.height }, at, { width: document.documentElement.clientWidth, height: innerHeight });
+  // A pointer opens at its point. A finger gets a box around its point, and the menu opens above or beside it so
+  // the finger does not cover the first row. The keyboard opens against the anchor, on the menu's side.
+  const reach = fingerClearance;
+  const [at, side]: [Point | Rect, Side] = via === 'touch' && point ? [{ left: point.x - reach, right: point.x + reach, top: point.y - reach, bottom: point.y + reach }, 'above']
+    : via === 'keyboard' || !point ? [menu.anchor ?? opener?.getBoundingClientRect() ?? { left: 8, top: 8, right: 8, bottom: 8 }, menu.side ?? 'below']
+    : [point, 'below'];
+  const place = placeMenu({ width: box.width, height: box.height }, at, { width: document.documentElement.clientWidth, height: innerHeight }, 8, side);
   container.style.left = `${Math.round(place.left)}px`;
   container.style.top = `${Math.round(place.top)}px`;
   container.style.maxHeight = `${place.maxHeight}px`;
@@ -236,19 +250,26 @@ function show(menu: Menu, via: MenuRequest['via'], point?: Point) {
   else container.focus({ preventScroll: true });
 }
 
-/** One row: icon, label, and the row's keys as `.kbd`, with its reason as a tooltip when it cannot run. */
-function menuRow(item: Extract<MenuItem, { kind: 'item' }>): HTMLButtonElement {
+/**
+ * One row: icon, label, and the row's keys as `.kbd`. A row that cannot run
+ * shows its reason as a muted second line, which also describes it to a
+ * screen reader, so touch, mouse, and keyboard users all read it.
+ */
+function menuRow(item: Extract<MenuItem, { kind: 'item' }>, index: number): HTMLButtonElement {
   const keys = item.keys?.split(' ').filter(Boolean) ?? [];
+  const reasonId = item.disabled ? `menu-reason-${index}` : undefined;
   const row = h('button', {
     type: 'button', class: `menu-row menu-item${item.danger ? ' danger' : ''}`, role: 'menuitem', tabindex: -1, 'data-menu-item': item.id,
     'aria-keyshortcuts': keys.length ? keys.map(key => key === 'Ctrl' ? 'Control' : key).join('+') : undefined,
-    'aria-disabled': item.disabled ? 'true' : undefined, 'data-tip': item.disabled,
-  }, icon(item.icon), h('span', { class: 'menu-label' }, item.label));
+    'aria-disabled': item.disabled ? 'true' : undefined, 'aria-describedby': reasonId,
+  }, icon(item.icon), h('span', { class: 'menu-text' },
+    h('span', { class: 'menu-label' }, item.label),
+    item.disabled && h('span', { class: 'menu-reason', id: reasonId }, item.disabled)));
   if (keys.length) row.append(h('span', { class: 'menu-keys', 'aria-hidden': 'true' }, ...keys.map(key => h('kbd', { class: 'kbd' }, key))));
   return row;
 }
 
-/** Lights a row by focusing it. Keys move this focus, so a disabled row's tooltip gives its reason. */
+/** Lights a row by focusing it. */
 function light(index: number) {
   open?.rows.get(index)?.focus();
 }
@@ -271,8 +292,9 @@ function choose(index: number) {
 
 function close(returnFocus: boolean) {
   if (!open || !element) return;
-  const { opener } = open;
+  const { opener, marked } = open;
   open = undefined;
+  marked?.classList.remove('menu-opener');
   element.hidden = true;
   element.replaceChildren();
   if (returnFocus && opener?.isConnected) focusQuietly(opener);
@@ -297,11 +319,13 @@ function typeahead(items: readonly MenuItem[], from: number, key: string): numbe
 
 /**
  * Where a menu of `size` goes: with its top-left corner at a point, flipped
- * left or up where it would pass the viewport's edge, or under a box, above it
- * when there is no room below. The result is clamped `margin` px inside the
- * viewport, and a menu taller than the viewport starts at the top and scrolls.
+ * left or up where it would pass the viewport's edge, or against a box on
+ * `side`: under it (or over it when there is no room), beside it top-aligned
+ * (right, else left, else under), or over it (else beside, else under). The
+ * result is clamped `margin` px inside the viewport, and a menu taller than
+ * the viewport starts at the top and scrolls.
  */
-export function placeMenu(size: Size, at: Point | Rect, viewport: Size, margin = 8): { left: number; top: number; maxHeight: number } {
+export function placeMenu(size: Size, at: Point | Rect, viewport: Size, margin = 8, side: Side = 'below'): { left: number; top: number; maxHeight: number } {
   const maxHeight = Math.max(0, viewport.height - 2 * margin);
   const height = Math.min(size.height, maxHeight);
   const right = viewport.width - margin;
@@ -310,9 +334,21 @@ export function placeMenu(size: Size, at: Point | Rect, viewport: Size, margin =
   let top: number;
   // A DOMRect also has x and y, so a box is told apart by its edges.
   if ('bottom' in at) {
-    left = at.left;
-    const below = at.bottom + anchorGap;
-    top = below + height > bottom ? at.top - anchorGap - height : below;
+    const roomRight = at.right + anchorGap + size.width <= right;
+    const roomLeft = at.left - anchorGap - size.width >= margin;
+    const roomAbove = at.top - anchorGap - height >= margin;
+    const roomBelow = at.bottom + anchorGap + height <= bottom;
+    const beside = (side === 'beside' || (side === 'above' && !roomAbove)) && (roomRight || roomLeft);
+    if (beside) {
+      left = roomRight ? at.right + anchorGap : at.left - anchorGap - size.width;
+      top = at.top;
+    } else if (side === 'above' && roomAbove) {
+      left = at.left;
+      top = at.top - anchorGap - height;
+    } else {
+      left = at.left;
+      top = roomBelow || side === 'above' ? at.bottom + anchorGap : at.top - anchorGap - height;
+    }
   } else {
     left = at.x + size.width > right ? at.x - size.width : at.x;
     top = at.y + height > bottom ? at.y - height : at.y;
@@ -341,7 +377,7 @@ export function tidy(items: MenuItem[]): MenuItem[] {
 /**
  * The index of the row a key moves to from `from`, which is -1 when no row is
  * lit. Down and Up wrap and skip separators; disabled rows are landed on, so
- * their tooltip can give the reason. Returns -1 when there is no row.
+ * a screen reader reads their reason. Returns -1 when there is no row.
  */
 export function step(items: readonly MenuItem[], from: number, key: 'ArrowDown' | 'ArrowUp' | 'Home' | 'End'): number {
   const rows = items.flatMap((item, index) => item.kind === 'item' ? [index] : []);
