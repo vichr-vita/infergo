@@ -37,12 +37,13 @@ export const springs = {
    */
   hops: [1, 0.33, 0.1],
   /**
-   * Light mode is calmer: a weaker pull, a spring that returns without overshooting, this share of every kick, and
-   * nothing steps aside for the held body.
+   * Light mode is calmer: a weaker pull, a spring that returns without overshooting, a glide that is over in a third
+   * of a second, no kicks, and nothing steps aside for the held body.
    */
   calmCoupling: 40,
   calmDamping: 30,
-  calmKick: 0.5,
+  calmGlideStiffness: 1600,
+  calmGlideDamping: 80,
   /** Bodies make room for the held one while their boxes are closer than this, */
   margin: 10,
   /** giving way by this share of the way out each step, */
@@ -51,7 +52,10 @@ export const springs = {
   sideHold: 16,
   /** A wire that runs left to right at rest keeps at least this gap between its ends, or its resting gap if smaller. */
   flowGap: 8,
-  /** The spring of a glide (Organize, its Undo, the first draw): close to critically damped. */
+  /**
+   * The spring of a glide (Organize, its Undo, the first draw) and of a body the author has just let go of: close to
+   * critically damped, so neither passes its anchor.
+   */
   glideStiffness: 150,
   glideDamping: 23,
   /** A body closer than this to its anchor and slower than this is at rest. */
@@ -85,6 +89,13 @@ export class Simulation {
   #shares: number[] = [];
   /** The nodes the motion under way started from: the held body's, and those kicked or displaced since the last rest. */
   #sources = new Set<string>();
+  /**
+   * The nodes the author let go of since the last rest. No wire pulls them and the flow does not move them, so a node
+   * stays where it was put while what it disturbed settles around it.
+   */
+  #placed = new Set<string>();
+  /** For each body, whether it holds a placed node. */
+  #fixed: boolean[] = [];
   #states: State[] = [];
   #index = new Map<string, number>();
   /** Pairs of bodies, as `low * count + high`, whose anchors already overlap: the author put them so, and they never push each other. */
@@ -147,6 +158,7 @@ export class Simulation {
       return gap >= 0 ? gap - Math.min(gap, springs.flowGap) : undefined;
     });
     if (held >= 0) this.#sources = new Set(bodies[held]!.keys);
+    this.#fixed = bodies.map(body => body.keys.some(key => this.#placed.has(key)));
     this.#share();
     this.#stir();
   }
@@ -192,6 +204,10 @@ export class Simulation {
   release(back: boolean) {
     const state = this.#states[this.#held];
     if (state && !back) Object.assign(state, still());
+    if (state) {
+      for (const key of this.#bodies[this.#held]!.keys) this.#placed.add(key);
+      this.#fixed[this.#held] = true;
+    }
     this.#held = -1;
     this.#stir();
   }
@@ -209,6 +225,8 @@ export class Simulation {
     this.#room = [];
     this.#shares = [];
     this.#together = new Set();
+    this.#placed.clear();
+    this.#fixed = [];
     this.#held = -1;
     this.#gliding = true;
     this.#index = new Map(this.#bodies.map((body, index) => [body.keys[0]!, index]));
@@ -218,14 +236,13 @@ export class Simulation {
     this.#gliding = this.#awake;
   }
 
-  /** Adds `velocity` to the body holding node `key`: the tug of a new wire, the shock of a node landing. */
+  /** Adds `velocity` to the body holding node `key`: the tug of a new wire, the shock of a node landing. Nothing in Light. */
   kick(key: string, velocity: Point) {
     const index = this.#index.get(key);
-    const state = index === undefined || index === this.#held ? undefined : this.#states[index];
+    const state = index === undefined || index === this.#held || this.calm ? undefined : this.#states[index];
     if (!state) return;
-    const share = this.calm ? springs.calmKick : 1;
-    state.vx += velocity.x * share;
-    state.vy += velocity.y * share;
+    state.vx += velocity.x;
+    state.vy += velocity.y;
     this.#startFrom(index!);
     this.#stir();
   }
@@ -244,7 +261,11 @@ export class Simulation {
   /** Puts every body on its anchor at once and sleeps. */
   rest() {
     for (const [index, state] of this.#states.entries()) if (index !== this.#held) Object.assign(state, still());
-    if (this.#held < 0) this.#sources.clear();
+    if (this.#held < 0) {
+      this.#sources.clear();
+      this.#placed.clear();
+      this.#fixed.fill(false);
+    }
     this.#gliding = false;
     this.#awake = false;
   }
@@ -301,10 +322,12 @@ export class Simulation {
   #step(h: number) {
     const states = this.#states, held = this.#held;
     const ax = new Float64Array(states.length), ay = new Float64Array(states.length);
-    const stiffness = this.#gliding ? springs.glideStiffness : springs.stiffness;
-    const damping = this.#gliding ? springs.glideDamping : this.calm ? springs.calmDamping : springs.damping;
-    const coupling = this.calm ? springs.calmCoupling : springs.coupling;
+    const fixed = this.#fixed, calm = this.calm;
+    const coupling = calm ? springs.calmCoupling : springs.coupling;
     for (const [index, state] of states.entries()) {
+      const glide = this.#gliding || fixed[index];
+      const stiffness = !glide ? springs.stiffness : calm ? springs.calmGlideStiffness : springs.glideStiffness;
+      const damping = glide ? (calm ? springs.calmGlideDamping : springs.glideDamping) : calm ? springs.calmDamping : springs.damping;
       ax[index] = -stiffness * state.x - damping * state.vx;
       ay[index] = -stiffness * state.y - damping * state.vy;
     }
@@ -313,8 +336,8 @@ export class Simulation {
       if (!strength) continue;
       const a = states[from]!, b = states[to]!;
       const towards = pull(b.x - a.x, b.y - a.y);
-      ax[from]! += strength * towards.x; ay[from]! += strength * towards.y;
-      ax[to]! -= strength * towards.x; ay[to]! -= strength * towards.y;
+      if (!fixed[from]) { ax[from]! += strength * towards.x; ay[from]! += strength * towards.y; }
+      if (!fixed[to]) { ax[to]! -= strength * towards.x; ay[to]! -= strength * towards.y; }
     }
     for (const [index, state] of states.entries()) {
       if (index === held) continue;
@@ -397,6 +420,9 @@ export class Simulation {
    * moving outward. Backing up only shortens an offset, so it pushes nothing
    * on and cannot keep the graph awake. Bodies that made room for the held
    * one (`parted`) stay where that put them; the other of the pair backs up.
+   * A body just let go of that is on its way to its anchor (a slide off the
+   * node it was set down on, a cancelled move) passes over whatever lies
+   * between, as a glide does: stopping it short would throw it there at once.
    */
   // shortcut: every pair is looked at on every step, here and in #makeRoom and setWorld, which is a few thousand
   // box tests for the tens of nodes a ruleset has; bucket the bodies in a grid when rulesets reach a thousand nodes.
@@ -406,6 +432,7 @@ export class Simulation {
       for (let high = low + 1; high < count; high++) {
         const a = states[low]!, b = states[high]!;
         if (!(a.x || a.y || b.x || b.y) || this.#together.has(low * count + high)) continue;
+        if ((this.#fixed[low] && (a.x || a.y)) || (this.#fixed[high] && (b.x || b.y))) continue;
         const further = Math.hypot(a.x, a.y) >= Math.hypot(b.x, b.y) ? low : high;
         const mover = !parted?.has(further) ? further : further === low ? high : low;
         if (parted?.has(mover)) continue;
@@ -439,15 +466,15 @@ export class Simulation {
    * source gains on the target by at most the wire's room. A pair that would
    * break that is moved apart equally and shares its speed along x; a last
    * pass, sources from left to right, moves only targets, which leaves no
-   * wire short however they chain. The held body is exempt: where it goes is
-   * the author's decision.
+   * wire short however they chain. The held body and one just let go of are
+   * exempt: where they go is the author's decision.
    */
   #keepFlow() {
     const states = this.#states;
     for (const share of [0.5, 0.5, 0]) {
       for (const [index, { from, to }] of this.#links.entries()) {
         const room = this.#room[index];
-        if (room === undefined || from === this.#held || to === this.#held) continue;
+        if (room === undefined || from === this.#held || to === this.#held || this.#fixed[from] || this.#fixed[to]) continue;
         const a = states[from]!, b = states[to]!;
         const excess = a.x - b.x - room;
         if (excess <= 0) continue;

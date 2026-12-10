@@ -637,18 +637,28 @@ export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly
 }
 
 /**
- * The wire of a node while it is dragged: the elbow of a docked result as
- * ever, and otherwise one plain curve from port to port, which loops back
- * when the target is left of the source. It goes around nothing, so it
- * changes only as smoothly as the pointer moves; `wireRoute` draws the wire
- * again when the node is let go. A forward wire with nothing in its way is
- * the same curve in both.
+ * One plain curve from port to port, which loops back when the target is left
+ * of the source; the elbow of a docked result as ever. It goes around nothing,
+ * so it changes only as smoothly as its ends move: the wire of every node
+ * during a glide. A forward wire with nothing in its way is the same curve in
+ * `wireRoute`.
  */
-export function heldRoute(from: Rect, to: Rect, produce = false): Route {
+export function looseRoute(from: Rect, to: Rect, produce = false): Route {
   if (produce && stacked(from, to)) return wireRoute(from, to, produce);
   const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   const bend = Math.max(24, Math.min(160, Math.abs(end.x - start.x) / 2));
   return { d: curvePath({ start, segments: [[{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end]] }), crosses: false };
+}
+
+/**
+ * The wire of a node while it is dragged. It goes around no node but its own
+ * two, so nothing else the pointer passes changes its shape: the plain curve
+ * when it runs forward, and `wireRoute`'s way around its two nodes when it
+ * runs backward, where one curve would lie across both names. `wireRoute`
+ * draws it again, around the others, when the node is let go.
+ */
+export function heldRoute(from: Rect, to: Rect, produce = false): Route {
+  return to.x - arrow.length < from.x + from.width ? wireRoute(from, to, produce) : looseRoute(from, to, produce);
 }
 
 /** The SVG path of `wireRoute`. */

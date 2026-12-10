@@ -1,5 +1,6 @@
-// The sky behind the graph in Space mode. The canvas inserts `element` as the
-// viewport's first child and calls `view` whenever the pan, the zoom, or the
+// The sky behind the graph in Space mode. The canvas inserts `element` and
+// then `veil` (an unseen sheet that keeps motion over the sky cheap: see
+// graph/space.css) as the viewport's first children and calls `view` whenever the pan, the zoom, or the
 // canvas size changes. Besides that, the sky redraws only when the mode
 // changes to Space or the device pixel ratio changes: no animation loop, no
 // timers. In Light mode the element is hidden (graph/space.css) and `view`
@@ -106,6 +107,7 @@ function halo(colour: string): HTMLCanvasElement {
 
 export class Starfield {
   readonly element = document.createElement('canvas');
+  readonly veil = document.createElement('div');
   readonly #stars = generateSky();
   #last: { transform: Transform; size: Size } | undefined;
   #colours: Record<Tint, string> | undefined;
@@ -114,6 +116,8 @@ export class Starfield {
   constructor() {
     this.element.className = 'graph-sky';
     this.element.setAttribute('aria-hidden', 'true');
+    this.veil.className = 'graph-veil';
+    this.veil.setAttribute('aria-hidden', 'true');
     window.infergoSky = { draws: () => draws };
     document.addEventListener('infergo:theme', () => {
       this.#colours = this.#halos = undefined;

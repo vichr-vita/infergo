@@ -190,10 +190,22 @@ async function wireAndPlace(page) {
   await atRest(page);
 }
 
-test('a new wire carries one spark along it and a placed rule sends out one ripple, and each is gone when it ends', async ({ app: page }) => {
+test('in Space a new wire carries one spark along it and a placed rule sends out one ripple, and each is gone when it ends', async ({ page, editor }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(editor.url);
+  await ready(page);
   await atRest(page);
   await watchEffects(page);
   await wireAndPlace(page);
   await expect.poll(() => page.locator('.wire-spark, .graph-ripple').count()).toBe(0);
   expect(await page.evaluate(() => window.effects)).toEqual(['wire-spark', 'graph-ripple']);
+});
+
+test('in Light a new wire and a placed rule spark nothing, ripple nothing, and move nothing', async ({ app: page }) => {
+  await atRest(page);
+  const frames = (await motion(page)).frames;
+  await watchEffects(page);
+  await wireAndPlace(page);
+  expect(await page.evaluate(() => window.effects)).toEqual([]);
+  expect((await motion(page)).frames).toBe(frames);
 });

@@ -28,6 +28,14 @@
 // (#shown). A wire is routed between anchors and bent to follow its two nodes
 // (#bend). The frame loop (#tick) runs only while the simulation is awake,
 // and never under prefers-reduced-motion.
+//
+// What a frame draws depends on these fields:
+//   #anchorsMoved  an anchor changed since the last frame (a drag, a glide's start): the frame draws everything
+//                  that hangs on anchors (#drawPositions); otherwise only the nodes adrift and their wires (#drawMotion)
+//   #adrift        the nodes the last frame drew off their anchors, so the next can put them back exactly
+//   #onFrame       what moves the view in step with a glide (Organize keeps a node still on screen); dropped as
+//                  soon as the author moves the view, which #following tells from the glide's own view changes
+//   #fresh         wires and nodes just made, lit for 700 ms; not tied to the loop
 import { deleteNote, edgeKey, factKey, factKind, nodeKeys, ruleKey, verdictMessage, type Edge, type FactInfo, type Graph, type Removal, type Verdict } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
@@ -41,7 +49,7 @@ import { Forms, type Place, type PlaceholderKind } from './forms';
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
+  arrowPath, bentPath, boundsOf, dockedResults, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, spacing, trunks, wireRoute,
   type Measure, type NodeContent, type Rect, type Size,
 } from './layout';
 import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize, type Overview, type OverviewFact, type OverviewRule } from './overview';
@@ -447,7 +455,7 @@ class Canvas {
     this.#scene.append(this.#svg, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
     this.#chrome.append(this.#toolbar, this.#zoom, this.#minimap.element);
-    this.#viewport.append(this.#sky.element, this.#scene, this.#overlay, this.#chrome);
+    this.#viewport.append(this.#sky.element, this.#sky.veil, this.#scene, this.#overlay, this.#chrome);
     this.#root.classList.add('graph');
     this.#root.append(this.#viewport, h('p', { id: 'graph-help', class: 'sr-only' },
       'Arrow keys move between nodes along wires. Alt with an arrow moves the node. Enter opens a rule in the code editor. '
@@ -829,11 +837,15 @@ class Canvas {
     this.#wake();
   }
 
-  /** A wire that has just joined two nodes tugs them toward each other, is lit for a moment, and carries a spark from its source to its target. */
+  /**
+   * A wire that has just joined two nodes is lit for a moment. In Space it
+   * also tugs them toward each other and carries a spark from its source to
+   * its target.
+   */
   #snap(edge: Edge) {
     this.#freshen(edgeKey(edge));
     const rule = this.#rect(ruleKey(edge.rule)), fact = this.#rect(factKey(edge.fact));
-    if (!rule || !fact || !this.#lively()) return;
+    if (!rule || !fact || !this.#lively() || this.#sim.calm) return;
     // The wire is drawn by the render this model change is part of; the spark follows it on the next frame.
     requestAnimationFrame(() => this.#spark(edgeKey(edge)));
     const dx = fact.x + fact.width / 2 - rule.x - rule.width / 2, dy = fact.y + fact.height / 2 - rule.y - rule.height / 2;
@@ -859,11 +871,15 @@ class Canvas {
     this.#topSvg.append(spark);
   }
 
-  /** A node that has just been placed pops in, sends one ripple outward, and pushes the nodes around it away for a moment. */
+  /**
+   * A node that has just been placed is lit for a moment. In Space it also
+   * pops in, sends one ripple outward, and pushes the nodes around it away
+   * for a moment.
+   */
   #land(key: string) {
     this.#freshen(key);
     const rect = this.#rect(key);
-    if (!rect || !this.#lively()) return;
+    if (!rect || !this.#lively() || this.#sim.calm) return;
     const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     const ripple = h('div', { class: 'graph-ripple', 'aria-hidden': 'true' });
     const reach = { width: rect.width + 48, height: rect.height + 48 };
@@ -1481,10 +1497,11 @@ class Canvas {
    * boxes the others drew before. A wire is routed between its nodes' anchors
    * and then bent to where they are drawn now (#bend), so its shape holds
    * while the simulation moves them: only a move of an anchor routes it anew.
-   * The wires of a node under the pointer are plain curves until it is let go
-   * (`heldRoute`), so none of them changes route in the middle of a drag, and
-   * so is every wire during a glide, where a route bent across the distance
-   * the nodes travel would not be one.
+   * The wires of a node under the pointer go around nothing but their own two
+   * nodes until it is let go (`heldRoute`), so none of them changes route for
+   * what the pointer passes, and every wire during a glide is one plain curve
+   * (`looseRoute`), where a route bent across the distance the nodes travel
+   * would not be one.
    */
   #drawWires(state: State, only?: ReadonlySet<string>) {
     const { graph } = state;
@@ -1515,7 +1532,8 @@ class Canvas {
       const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
       const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
       const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
-      const route = gliding || held.has(from) || held.has(to) ? heldRoute(source, target, edge.kind === 'produce') : wireRoute(source, target, edge.kind === 'produce', nodes, others);
+      const produce = edge.kind === 'produce';
+      const route = gliding ? looseRoute(source, target, produce) : held.has(from) || held.has(to) ? heldRoute(source, target, produce) : wireRoute(source, target, produce, nodes, others);
       this.#routes.set(key, { d: route.d, head: arrowPath(target), from, to });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);

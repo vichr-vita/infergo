@@ -4,7 +4,7 @@ import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, bentPath, besideNeighbours, detourAround, heldRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  avoidSpacing, bentPath, besideNeighbours, detourAround, heldRoute, looseRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
   spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
@@ -396,12 +396,17 @@ test('a bent path moves with its two ends and keeps its first and last stretch l
   assert.equal(bentPath('M-6,-3.5 L0,0 L-6,3.5 Z', { x: 2, y: 1 }, { x: 2, y: 1 }), 'M-4,-2.5 L2,1 L-4,4.5 Z');
 });
 
-test('a held wire is one curve whichever way it runs, and the routed curve when it runs forward with nothing in its way', () => {
+test('a loose wire is one curve whichever way it runs; a held one runs backward around its two nodes', () => {
   const left = { x: 0, y: 0, width: 100, height: 36 }, right = { x: 300, y: 80, width: 100, height: 36 };
+  assert.equal(looseRoute(left, right).d, wireRoute(left, right).d);
   assert.equal(heldRoute(left, right).d, wireRoute(left, right).d);
-  const back = heldRoute(right, left).d;
-  assert.match(back, /^M400,98 C[^CLQ]+$/, 'a backward one loops round in a single curve');
-  assert.ok(wireRoute(right, left).d.includes('L'), 'where the route takes a detour of straight runs');
+  assert.match(looseRoute(right, left).d, /^M400,98 C[^CLQ]+$/, 'a backward loose one loops round in a single curve');
+  // Level with each other, that curve would be a line through both names.
+  const level = { ...right, y: 0 };
+  assert.equal(heldRoute(level, left).d, wireRoute(level, left).d, 'held, it takes the detour');
+  // Nothing but its own two nodes shapes it.
+  const between = { x: 150, y: 40, width: 100, height: 36 };
+  assert.notEqual(wireRoute(level, left, false, [between]).d, heldRoute(level, left).d);
 });
 
 test('the nearest free spot is the least move out of the way, sideways when the column is full', () => {

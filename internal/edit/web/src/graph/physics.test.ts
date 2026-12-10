@@ -293,3 +293,49 @@ test('a body pulled against one that made room stops a margin from it and hangs 
   assert.ok(aside >= 130 + 36, `aside has stepped down from under the held body: ${aside}`);
   assert.ok(Math.abs(aside - (pulled + 36) - springs.margin) < 1, `pulled hangs a margin above it: ${pulled + 36} against ${aside}`);
 });
+
+test('a body the author let go of stays where it was put while its neighbours settle, and a slide to it does not overshoot', () => {
+  const simulation = new Simulation();
+  const { bodies, links } = chain(3);
+  simulation.setWorld(bodies, links, 1);
+  simulation.drag({ x: 0, y: 300 });
+  settle(simulation);
+  assert.ok(simulation.offset('n0')!.y > 20, 'its neighbours trail it');
+  simulation.release(false);
+  const placed = [bodies[0]!, { keys: ['n1'], rect: { ...bodies[1]!.rect, y: 300 } }, bodies[2]!];
+  simulation.setWorld(placed, links);
+  let strayed = 0;
+  settle(simulation, 6, () => { const at = simulation.offset('n1'); strayed = Math.max(strayed, Math.hypot(at?.x ?? 0, at?.y ?? 0)); });
+  assert.equal(strayed, 0, 'no wire moves it');
+  assert.equal(simulation.awake, false);
+
+  // Set down on another node, it slides to the free spot from where it was dropped, over that node.
+  const under = [...placed, { keys: ['under'], rect: { ...bodies[1]!.rect, y: 220 } }];
+  simulation.setWorld(under, links, 1);
+  simulation.release(false);
+  simulation.setWorld(under, links);
+  simulation.displace('n1', { x: 0, y: -80 });
+  let beyond = 0, fastest = 0, last = -80;
+  settle(simulation, 6, () => {
+    const y = simulation.offset('n1')?.y ?? 0;
+    beyond = Math.max(beyond, y);
+    fastest = Math.max(fastest, Math.abs(y - last));
+    last = y;
+  });
+  assert.ok(beyond < 1, `it stops on the spot: ${beyond}`);
+  assert.ok(fastest < 8, `it is never thrown there: ${fastest} in one frame`);
+  assert.equal(simulation.offset('n1'), undefined);
+});
+
+test('in Light a kick moves nothing and a glide is over in a third of a second', () => {
+  const simulation = new Simulation();
+  simulation.calm = true;
+  const { bodies, links } = chain(2);
+  simulation.setWorld(bodies, links);
+  simulation.kick('n0', { x: 0, y: 300 });
+  assert.equal(simulation.awake, false);
+  simulation.glide(new Map([['n0', { x: 300, y: -200 }]]));
+  for (let frames = 0; frames < 20; frames++) simulation.advance(frame);
+  const left = simulation.offset('n0');
+  assert.ok(Math.hypot(left?.x ?? 0, left?.y ?? 0) < 2, `it is there after 20 frames: ${left?.x}, ${left?.y}`);
+});
