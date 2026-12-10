@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addRuleOp, deleteNote, deriveGraph, edgeKey, factKey, factKind, fileScope, hubDegree, hubFoldThreshold, isFoldableHub, lineageOf, nodeKeys, renamedFact, ruleKey, verdict, verdictMessage, verdicts, wirePath } from './derive';
+import { addRuleOp, clusterForNode, compactableFacts, compactOwnerOf, deleteNote, deriveGraph, edgeKey, factKey, factKind, fileClusterMembers, fileScope, hubDegree, hubFoldThreshold, isFoldableHub, lineageOf, nodeKeys, renamedFact, ruleKey, verdict, verdictMessage, verdicts, wirePath } from './derive';
 import { fixtures } from './fixtures.check';
 import { largeModel } from './mock';
 import type { Model } from './protocol';
@@ -208,4 +208,52 @@ test('hubDegree and isFoldableHub identify high-fan-out facts and high-fan-in ru
   assert.equal(isFoldableHub(large, ruleKey('OfferTerms')), true);
   assert.equal(isFoldableHub(large, ruleKey('FinalDecision')), true);
   assert.equal(isFoldableHub(large, ruleKey('DecisionAudit')), false);
+});
+
+test('compactableFacts and compactOwnerOf identify 1:1 derived facts while excluding inputs, requested outputs, and multi-producer facts', () => {
+  const compact = compactableFacts(graph);
+  // Bonus ruleset has 21 non-requested derived facts, 14 inputs, and 5 requested outputs.
+  assert.equal(compact.ownerOf.size, 21);
+  assert.equal(compactOwnerOf(graph, 'cappedBonusCents'), 'CappedBonus');
+  assert.deepEqual(compact.byRule.get('CappedBonus'), ['cappedBonusCents']);
+  // Inputs and requested outputs are never compactable.
+  assert.equal(compactOwnerOf(graph, 'salaryCents'), undefined);
+  assert.equal(compactOwnerOf(graph, 'finalBonusCents'), undefined);
+  assert.equal(compact.byRule.has('FinalBonus'), false);
+
+  // Multi-producer fact is not 1:1 compactable.
+  const multiProducer: Model = structuredClone(fixtures.model);
+  multiProducer.rules.find(rule => rule.id === 'ReviewRequired')!.produces.push({ name: 'cappedBonusCents', type: 'uint64' });
+  const multiGraph = deriveGraph(multiProducer);
+  assert.equal(compactOwnerOf(multiGraph, 'cappedBonusCents'), undefined);
+  assert.equal(compactableFacts(multiGraph).ownerOf.has('cappedBonusCents'), false);
+});
+
+test('fileClusterMembers and clusterForNode group file rules and exclusive derived facts while keeping shared inputs outside', () => {
+  const large = deriveGraph(largeModel());
+  const eligMembers = fileClusterMembers(large, 'eligibility.go');
+  assert.ok(eligMembers.has(ruleKey('AgeEligible')));
+  assert.ok(eligMembers.has(factKey('ageEligible')));
+  // Shared inputs stay outside clusters so they remain visible on the left.
+  assert.equal(eligMembers.has(factKey('applicantRegion')), false);
+  assert.equal(eligMembers.has(factKey('productTier')), false);
+  // Rules from other files stay outside.
+  assert.equal(eligMembers.has(ruleKey('TotalGrossIncome')), false);
+
+  // Non-rule file (facts.go) has no cluster members.
+  assert.equal(fileClusterMembers(large, 'facts.go').size, 0);
+
+  // clusterForNode maps collapsed members back to their file path and ignores uncollapsed files and inputs.
+  const collapsed = new Set(['eligibility.go']);
+  assert.equal(clusterForNode(large, ruleKey('AgeEligible'), collapsed), 'eligibility.go');
+  assert.equal(clusterForNode(large, factKey('ageEligible'), collapsed), 'eligibility.go');
+  assert.equal(clusterForNode(large, factKey('applicantRegion'), collapsed), undefined);
+  assert.equal(clusterForNode(large, ruleKey('TotalGrossIncome'), collapsed), undefined);
+
+  // A fact produced by rules in two different files stays outside either cluster.
+  const split: Model = structuredClone(largeModel());
+  split.rules.find(rule => rule.id === 'TotalGrossIncome')!.produces.push({ name: 'ageEligible', type: 'bool' });
+  const splitGraph = deriveGraph(split);
+  assert.equal(fileClusterMembers(splitGraph, 'eligibility.go').has(factKey('ageEligible')), false);
+  assert.equal(clusterForNode(splitGraph, factKey('ageEligible'), collapsed), undefined);
 });

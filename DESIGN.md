@@ -270,9 +270,28 @@ screen size at any zoom. The delete question opens beside its node.
   never disappear under one.
 - Multi-file rulesets organize each Go file's rules into coherent vertical
   bands and draw whisper-quiet passive frames (`1 px` `--border`, `10 px` mono
-  label in the top-left corner that toggles file scope) beneath the wires. Any
-  frame that overlaps another file's frame or encloses a rule from another file
-  auto-hides, so manual node placement never produces broken boxes.
+  label in the top-left corner that toggles file scope, plus a collapse button
+  beside it) beneath the wires. Any frame that overlaps another file's frame or
+  encloses a rule from another file auto-hides, so manual node placement never
+  produces broken boxes.
+- Collapsing a file in a multi-file ruleset folds its rules and exclusively
+  produced derived facts into one 44 px cluster card (`file-code-2` tile, mono
+  filename, rule count pill, diagnostic badge if any member has problems, and an
+  expand button; double-click also expands). Shared inputs remain outside on the
+  left. External wires touching a collapsed cluster group by endpoint pair into
+  a single port-to-port wire with a midpoint count pill when multiple edges
+  merge, carrying error or cycle styling whenever any member edge does. Dragging
+  a cluster card translates every member's saved layout anchor together, and
+  selecting, finding, or editing a hidden member auto-expands its cluster.
+- Compact results (toolbar toggle `fold-vertical`, shortcut `C`, off by default)
+  is a view-only density toggle that folds 1:1 derived facts (neither inputs nor
+  requested outputs) into an inline strip of mono chips inside their producer
+  rule card (54 px tall), hiding the produce elbows and routing downstream reads
+  from the producer rule's right edge. Clicking a chip opens the Fact inspector
+  and hovering highlights that fact; dragging a compact rule carries its folded
+  facts' layout anchors unchanged. Compact results, collapsed files, and folded
+  hubs persist per ruleset in browser preferences without changing
+  `infergo.layout.json`.
 - A wire under the pointer, touching the selected node, or touching the hovered
   node is `--primary`, and the
   selected wire is `--primary` at 2 px. A wire on a cycle or with a type
@@ -338,7 +357,8 @@ moving. It always comes back to exactly the saved position.
 
 The toolbar floats at the left of the canvas, vertically centred: a `--card`
 surface with a border, `--radius-xl`, `--shadow-md`, and 4 px padding. It
-holds the Rule and Input tiles, a divider, and Organize (`workflow`). A tile is
+holds the Rule and Input tiles, a divider, Organize (`workflow`), and Compact
+results (`fold-vertical`). A tile is
 48 px wide, a miniature rule card or fact pill over a 10 px label, with cursor
 `grab`. Dragging one carries a ghost of its naming form with a dashed
 `--primary` border. Where it cannot drop, the ghost turns

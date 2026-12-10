@@ -3,16 +3,16 @@
 // add its import and its entry below; DESIGN.md says where each one belongs.
 // The keys are the names this page uses; Lucide has renamed some of its own.
 import {
-  ArrowRight, Circle, CodeXml, CircleCheck, CircleDot, CircleExclamationPoint, EyeOff, Files, Flag, Focus, Info, Keyboard, Lock, LogIn, Maximize, Minus, MoonStar, Pencil, SquareArrowOutUpRight,
+  ArrowRight, Circle, CodeXml, CircleCheck, CircleDot, CircleExclamationPoint, EyeOff, FileCode2, Files, Flag, Focus, FoldVertical, Info, Keyboard, Lock, LogIn, Maximize, Maximize2, Minimize2, Minus, MoonStar, Pencil, SquareArrowOutUpRight,
   Plus, Redo2, RotateCcwClock, Search, SquareFunction, SquarePen, Sun, Trash, TriangleExclamationPoint, Undo2, WifiOff, Workflow, X,
 } from 'lucide';
 
 type IconNode = readonly (readonly [tag: string, attributes: Record<string, string | number | undefined>])[];
 
 const icons = {
-  'arrow-right': ArrowRight, circle: Circle, code: CodeXml, 'eye-off': EyeOff, files: Files, focus: Focus, info: Info, lock: Lock,
+  'arrow-right': ArrowRight, circle: Circle, code: CodeXml, 'eye-off': EyeOff, 'file-code-2': FileCode2, files: Files, focus: Focus, 'fold-vertical': FoldVertical, info: Info, lock: Lock,
   'circle-alert': CircleExclamationPoint, 'circle-check': CircleCheck, 'circle-dot': CircleDot, flag: Flag,
-  history: RotateCcwClock, keyboard: Keyboard, 'log-in': LogIn, maximize: Maximize, minus: Minus, 'moon-star': MoonStar, pencil: Pencil,
+  history: RotateCcwClock, keyboard: Keyboard, 'log-in': LogIn, maximize: Maximize, 'maximize-2': Maximize2, 'minimize-2': Minimize2, minus: Minus, 'moon-star': MoonStar, pencil: Pencil,
   plus: Plus, 'redo-2': Redo2, 'square-arrow-out-up-right': SquareArrowOutUpRight, search: Search, 'square-function': SquareFunction, 'square-pen': SquarePen,
   sun: Sun, trash: Trash, 'triangle-alert': TriangleExclamationPoint, 'undo-2': Undo2, 'wifi-off': WifiOff, workflow: Workflow, x: X,
 } satisfies Record<string, IconNode>;

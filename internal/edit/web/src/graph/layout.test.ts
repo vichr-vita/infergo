@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
+import { compactableFacts, deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
 import { largeModel } from '../mock';
 import type { Model } from '../protocol';
@@ -642,4 +642,46 @@ test('A2: busTrunks allocates parallel offset broadcast and aggregator trunks an
   // 3) Unrelated obstacle intersecting the vertical trunk segment.
   const obstacle: Rect = { x: trunkX - 20, y: Math.min(fromRect.y, toRect.y), width: 40, height: Math.abs(toRect.y - fromRect.y) + 40 };
   assert.equal(busWireRoute(fromRect, toRect, trunkX, [obstacle]), undefined);
+});
+
+test('D2: compact mode reduces organized vertical height while preserving valid docked v1 positions for folded facts', () => {
+  const normalPositions = organize(graph, sizes);
+  const normalBounds = boundsOf([...normalPositions].map(([key, at]) => rectAt(at, sizes.get(key)!)))!;
+
+  const compact = compactableFacts(graph);
+  const compactSizes = new Map<string, Size>();
+  for (const id of graph.rules.keys()) {
+    const folded = compact.byRule.get(id);
+    compactSizes.set(ruleKey(id), nodeSize({
+      kind: 'rule', name: id, problems: 0,
+      ...(folded?.length ? { compactResults: folded.map(name => ({ name })) } : {}),
+    }, measure));
+  }
+  for (const info of graph.facts.values()) {
+    compactSizes.set(factKey(info.name), nodeSize({ kind: 'fact', name: info.name, problems: 0 }, measure));
+  }
+
+  const compactPositions = organize(graph, compactSizes, undefined, { compact: true });
+  // Every node in the graph still gets a valid integer v1 coordinate.
+  assert.equal(compactPositions.size, nodeKeys(graph).length);
+  assert.ok([...compactPositions.values()].every(at => Number.isInteger(at.x) && Number.isInteger(at.y)));
+
+  // Visible compact nodes do not overlap and total vertical height shrinks substantially.
+  const visibleCompact = new Map([...compactPositions].filter(([key]) => !key.startsWith('fact:') || !compact.ownerOf.has(key.slice('fact:'.length))));
+  assertNoOverlap(visibleCompact, compactSizes);
+  const compactBounds = boundsOf([...visibleCompact].map(([key, at]) => rectAt(at, compactSizes.get(key)!)))!;
+  assert.ok(compactBounds.height < normalBounds.height, `compact height ${compactBounds.height} < normal height ${normalBounds.height}`);
+
+  // Folded facts receive valid docked v1 positions indented beneath their rule's standard height.
+  const ruleAt = compactPositions.get('rule:CappedBonus')!;
+  const foldedAt = compactPositions.get('fact:cappedBonusCents')!;
+  assert.equal(foldedAt.x, ruleAt.x + spacing.stack.indent);
+  assert.equal(foldedAt.y, ruleAt.y + metrics.rule.height + spacing.stack.gap);
+
+  // Cluster card sizing fits file name, rule count pill, and optional problem badge within bounds.
+  const plainCluster = nodeSize({ kind: 'cluster', file: 'eligibility.go', ruleCount: 5, problems: 0 }, measure);
+  const errorCluster = nodeSize({ kind: 'cluster', file: 'eligibility.go', ruleCount: 5, problems: 2 }, measure);
+  assert.equal(plainCluster.height, metrics.cluster.height);
+  assert.ok(plainCluster.width >= metrics.cluster.minWidth && plainCluster.width <= metrics.cluster.maxWidth);
+  assert.ok(errorCluster.width > plainCluster.width);
 });

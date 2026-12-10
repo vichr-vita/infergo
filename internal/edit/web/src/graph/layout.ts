@@ -7,7 +7,7 @@
 // carries a renamed node's position to its new name. Organize is the one
 // thing that lays out everything, with dagre left to right.
 import { Graph as Dagre, layout as dagreLayout, type EdgeLabel, type GraphLabel, type NodeLabel } from '@dagrejs/dagre';
-import { factKey, hubFoldThreshold, nodeKeys, renamedFact, renamedRule, ruleKey, type Graph } from '../derive';
+import { compactableFacts, factKey, hubFoldThreshold, nodeKeys, renamedFact, renamedRule, ruleKey, type Graph } from '../derive';
 import type { Point } from '../protocol';
 
 export type { Point } from '../protocol';
@@ -15,7 +15,7 @@ export type Size = { width: number; height: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 
 /** The fonts nodes draw their text in. graph.css uses the same sizes. */
-export type Font = 'rule' | 'fact' | 'badge';
+export type Font = 'rule' | 'fact' | 'badge' | 'chip';
 export type Measure = (text: string, font: Font) => number;
 
 /**
@@ -31,6 +31,16 @@ export const metrics = {
     lead: 1 + 8 + 20 + 8,
     /** Right padding and border. The Edit button sits on the card's top edge, so it takes no room. */
     trail: 12 + 1,
+    /** Height of a rule card carrying inline compact result chips. */
+    compactHeight: 54,
+    /** Left/right border + padding enclosing the inline compact result strip (1 + 8 + 12 + 1). */
+    compactPadX: 1 + 8 + 12 + 1,
+    /** Border + horizontal padding of one inline compact result chip (1 + 5 each side). */
+    chipPadX: 12,
+    /** Gap between adjacent inline compact result chips. */
+    chipGap: 4,
+    /** Extra width inside a chip carrying a diagnostic dot (6 px dot + 4 px gap). */
+    chipDot: 10,
   },
   fact: {
     height: 26, minWidth: 72, maxWidth: 320,
@@ -39,6 +49,15 @@ export const metrics = {
     /** Right padding and border. */
     trail: 12 + 1,
   },
+  cluster: {
+    height: 44, minWidth: 168, maxWidth: 320,
+    /** Border (1), left padding (10), 20 px file icon tile, and gap (8). */
+    lead: 1 + 10 + 20 + 8,
+    /** Gap (8), count pill padding+border (14), gap (8), 24 px expand button, right padding (8), border (1), font-weight slack (4). */
+    trail: 8 + 14 + 8 + 24 + 8 + 1 + 4,
+    /** Flex gap before the optional problem badge on a cluster card. */
+    problemGap: 8,
+  },
   /** A problem badge: at least 18 px, 4 px padding each side, and the gap before it (the node's flex gap). */
   badge: { minWidth: 18, pad: 8, gap: 6 },
   slack: 1,
@@ -46,8 +65,9 @@ export const metrics = {
 
 /** What a node's size depends on. */
 export type NodeContent =
-  | { kind: 'rule'; name: string; problems: number }
-  | { kind: 'fact'; name: string; problems: number };
+  | { kind: 'rule'; name: string; problems: number; compactResults?: readonly { name: string; problem?: boolean }[] }
+  | { kind: 'fact'; name: string; problems: number }
+  | { kind: 'cluster'; file: string; ruleCount: number; problems: number };
 
 function badgeWidth(count: string, measure: Measure): number {
   return Math.max(metrics.badge.minWidth, measure(count, 'badge') + metrics.badge.pad);
@@ -59,13 +79,30 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
  * The size of a node: fixed height, width fitted to its whole name between the
  * bounds, rounded up to whole pixels. A rule's problem count is a badge on its
  * corner and its Edit button sits on the card's top edge, so a finding
- * appearing or the pointer arriving never changes its width. A fact makes room
- * for a badge only while it has one.
+ * appearing or the pointer arriving never changes its width. In Compact Results
+ * mode, a rule card carrying inline result chips grows to `compactHeight` and
+ * widens if needed to hold its chips without truncation. A fact makes room for
+ * a badge only while it has one.
  */
 export function nodeSize(content: NodeContent, measure: Measure): Size {
   if (content.kind === 'rule') {
-    const { height, minWidth, maxWidth, lead, trail } = metrics.rule;
-    const width = lead + measure(content.name, 'rule') + trail + metrics.slack;
+    const { height, minWidth, maxWidth, lead, trail, compactHeight, compactPadX, chipPadX, chipGap, chipDot } = metrics.rule;
+    const headWidth = lead + measure(content.name, 'rule') + trail + metrics.slack;
+    if (!content.compactResults?.length) {
+      return { width: Math.ceil(clamp(headWidth, minWidth, maxWidth)), height };
+    }
+    let stripWidth = compactPadX + metrics.slack;
+    content.compactResults.forEach((item, index) => {
+      if (index > 0) stripWidth += chipGap;
+      stripWidth += Math.ceil(measure(item.name, 'chip')) + chipPadX + (item.problem ? chipDot : 0) + metrics.slack;
+    });
+    return { width: Math.ceil(clamp(Math.max(headWidth, stripWidth), minWidth, maxWidth)), height: compactHeight };
+  }
+  if (content.kind === 'cluster') {
+    const { height, minWidth, maxWidth, lead, trail, problemGap } = metrics.cluster;
+    const countLabel = `${content.ruleCount} ${content.ruleCount === 1 ? 'rule' : 'rules'}`;
+    const badge = content.problems ? badgeWidth(String(content.problems), measure) + problemGap : 0;
+    const width = lead + measure(content.file, 'fact') + measure(countLabel, 'badge') + badge + trail + metrics.slack;
     return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
   }
   const { height, minWidth, maxWidth, lead, trail } = metrics.fact;
@@ -306,21 +343,31 @@ function unitsOf(graph: Graph): { units: Unit[]; unitOf: Map<string, string> } {
   return { units, unitOf };
 }
 
-/** Offsets of a unit's members from its top-left corner, and the unit's size. */
-function stackOf(members: readonly string[], sizeOf: (key: string) => Size): { offsets: Map<string, Point>; size: Size } {
+/** Offsets of a unit's members from its top-left corner, and the unit's size. Folded results do not reserve stacked vertical space in `size`, while still receiving valid docked v1 offsets. */
+function stackOf(members: readonly string[], sizeOf: (key: string) => Size, folded?: ReadonlySet<string>): { offsets: Map<string, Point>; size: Size } {
   const offsets = new Map<string, Point>();
   const [head, ...results] = members;
   const first = sizeOf(head!);
   offsets.set(head!, { x: 0, y: 0 });
   let width = first.width, y = first.height;
-  for (const key of results) {
+  const visible = folded?.size ? results.filter(key => !folded.has(key)) : results;
+  const hidden = folded?.size ? results.filter(key => folded.has(key)) : [];
+  for (const key of visible) {
     const size = sizeOf(key);
     y += spacing.stack.gap;
     offsets.set(key, { x: spacing.stack.indent, y });
     width = Math.max(width, spacing.stack.indent + size.width);
     y += size.height;
   }
-  return { offsets, size: { width, height: y } };
+  const size = { width, height: y };
+  let dockedY = visible.length ? y : metrics.rule.height;
+  for (const key of hidden) {
+    const factSize = sizeOf(key);
+    dockedY += spacing.stack.gap;
+    offsets.set(key, { x: spacing.stack.indent, y: dockedY });
+    dockedY += factSize.height;
+  }
+  return { offsets, size };
 }
 
 /**
@@ -577,14 +624,22 @@ function arrangeFileBands(graph: Graph, component: readonly LayoutBox[], wires: 
 /** A whisper-quiet passive frame wrapping one Go file's rules and docked results. */
 export type FileFrame = { file: string; rect: Rect };
 
+export type FileFrameOptions = {
+  collapsedFiles?: ReadonlySet<string>;
+  compactFacts?: ReadonlySet<string>;
+};
+
 /**
  * Passive group frames for a multi-file ruleset: one softly padded bounding box
- * per rule-bearing Go file (covering its rules and their docked results).
- * Returns empty for single-file rulesets, and auto-hides any file whose frame
- * overlaps another file's frame or contains a rule from another file so manual
- * scattering never produces broken overlapping boxes.
+ * per expanded rule-bearing Go file (covering its rules and their visible
+ * docked results). Returns empty for single-file rulesets, and auto-hides any
+ * file whose frame overlaps another expanded file's frame or contains an
+ * expanded rule from another file so manual scattering never produces broken
+ * overlapping boxes.
  */
-export function fileFrames(graph: Graph, positions: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>): FileFrame[] {
+export function fileFrames(graph: Graph, positions: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>, options?: FileFrameOptions): FileFrame[] {
+  const collapsed = options?.collapsedFiles;
+  const compactFacts = options?.compactFacts;
   const byFile = new Map<string, string[]>();
   for (const rule of graph.rules.values()) {
     let list = byFile.get(rule.file);
@@ -601,12 +656,14 @@ export function fileFrames(graph: Graph, positions: ReadonlyMap<string, Point>, 
 
   const raw: FileFrame[] = [];
   for (const [file, ruleIds] of byFile) {
+    if (collapsed?.has(file)) continue;
     const memberRects: Rect[] = [];
     for (const id of ruleIds) {
       const ruleRect = rects.get(ruleKey(id));
       if (!ruleRect) continue;
       memberRects.push(ruleRect);
       for (const resultKey of dockedResults(graph, id, rects)) {
+        if (compactFacts?.has(resultKey)) continue;
         const resultRect = rects.get(resultKey);
         if (resultRect) memberRects.push(resultRect);
       }
@@ -629,13 +686,21 @@ export function fileFrames(graph: Graph, positions: ReadonlyMap<string, Point>, 
       if (other.file !== frame.file && overlaps(frame.rect, other.rect)) return false;
     }
     for (const rule of graph.rules.values()) {
-      if (rule.file === frame.file) continue;
+      if (rule.file === frame.file || collapsed?.has(rule.file)) continue;
       const rect = rects.get(ruleKey(rule.id));
       if (rect && overlaps(frame.rect, rect)) return false;
     }
     return true;
   });
 }
+
+/** Optional layout modifiers for `organize()`. */
+export type OrganizeOptions = {
+  /** When true, 1:1 compactable derived facts do not reserve stacked vertical space in `stackOf`, while still receiving valid docked v1 positions. */
+  compact?: boolean;
+  /** Optional explicit set of folded fact names or `fact:` keys (defaults to `compactableFacts(graph).ownerOf` when `compact` is true). */
+  compactFacts?: ReadonlySet<string>;
+};
 
 /**
  * Lays out every node left to right. A rule and its results are one unit,
@@ -651,10 +716,16 @@ export function fileFrames(graph: Graph, positions: ReadonlyMap<string, Point>, 
  * top-left of the drawing at (0, 0). Throws when dagre returns geometry that
  * cannot be drawn.
  */
-export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, settings: Tuning = tuning): Map<string, Point> {
+export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, settings: Tuning = tuning, options?: OrganizeOptions): Map<string, Point> {
   const sizeOf = (key: string) => sizes.get(key) ?? { width: 120, height: 30 };
+  const folded = new Set<string>();
+  if (options?.compactFacts) {
+    for (const entry of options.compactFacts) folded.add(entry.startsWith('fact:') ? entry : factKey(entry));
+  } else if (options?.compact) {
+    for (const name of compactableFacts(graph).ownerOf.keys()) folded.add(factKey(name));
+  }
   const { units, unitOf } = unitsOf(graph);
-  const stacks = new Map(units.map(unit => [unit.key, stackOf(unit.members, sizeOf)]));
+  const stacks = new Map(units.map(unit => [unit.key, stackOf(unit.members, sizeOf, folded)]));
   const ruleFiles = new Set([...graph.rules.values()].map(rule => rule.file));
   const multiFile = ruleFiles.size >= 2;
   // Wires between units. A rule's own results and a rule reading its own result (a cycle) join nothing.
@@ -1092,9 +1163,11 @@ function verticalClear(x: number, y1: number, y2: number, obstacles: readonly Re
  * broadcast facts (`>= bus.fanOut` forward reads) and high-fan-in aggregator
  * rules (`>= bus.fanIn` forward reads). Parallel trunks sharing a vertical
  * corridor are offset by `bus.laneGap` so adjacent hubs form crisp parallel
- * rails rather than a single overlapping curtain.
+ * rails rather than a single overlapping curtain. When `compactOwners` is
+ * supplied (Compact Results mode), reads of folded facts originate from their
+ * owning producer rule's right edge.
  */
-export function busTrunks(graph: Graph, rects: ReadonlyMap<string, Rect>): BusTrunks {
+export function busTrunks(graph: Graph, rects: ReadonlyMap<string, Rect>, compactOwners?: ReadonlyMap<string, string>): BusTrunks {
   const broadcast = new Map<string, number>();
   const aggregator = new Map<string, number>();
 
@@ -1109,7 +1182,10 @@ export function busTrunks(graph: Graph, rects: ReadonlyMap<string, Rect>): BusTr
   const byTarget = new Map<string, ForwardRead[]>();
   for (const edge of graph.edges) {
     if (edge.kind !== 'read') continue;
-    const from = factKey(edge.fact), to = ruleKey(edge.rule);
+    const owner = compactOwners?.get(edge.fact);
+    const from = owner ? ruleKey(owner) : factKey(edge.fact);
+    const to = ruleKey(edge.rule);
+    if (from === to) continue;
     const source = rects.get(from), target = rects.get(to);
     if (!source || !target) continue;
     if ((target.x - arrow.length) - (source.x + source.width) < 2 * bus.minStub) continue;
@@ -1581,6 +1657,38 @@ export function pullPath(start: Point, end: Point, snapped: boolean): string {
   const bend = Math.max(16, Math.min(96, Math.hypot(end.x - start.x, end.y - start.y) / 3));
   const into = snapped ? { x: end.x - bend, y: end.y } : end;
   return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(into.x)},${r(into.y)} ${r(end.x)},${r(end.y)}`;
+}
+
+/** The midpoint along a wire's drawn `shape` (halfway by arc length), optionally displaced by endpoint drifts `from` and `to`. */
+export function routeMidpoint(shape: Shape, from: Point = { x: 0, y: 0 }, to: Point = { x: 0, y: 0 }): Point {
+  const raw = 'curve' in shape ? [shape.curve.start, ...shape.curve.segments.flat()] : shape.corners;
+  const last = raw.length - 1;
+  const moved = raw.map((point, index) => {
+    const share = last < 3 ? index / Math.max(1, last) : Math.min(1, Math.max(0, (index - 1) / (last - 2)));
+    return { x: point.x + from.x + (to.x - from.x) * share, y: point.y + from.y + (to.y - from.y) * share };
+  });
+  let pts: Point[];
+  if ('curve' in shape) {
+    const segments: [Point, Point, Point][] = [];
+    for (let index = 1; index < moved.length; index += 3) segments.push([moved[index]!, moved[index + 1]!, moved[index + 2]!]);
+    pts = trace({ start: moved[0]!, segments }, 8);
+  } else {
+    pts = moved;
+  }
+  const total = lengthOf(pts);
+  if (total <= 0) return pts[0] ?? { x: 0, y: 0 };
+  const half = total / 2;
+  let walked = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!, b = pts[i]!;
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (walked + seg >= half) {
+      const t = seg > 0 ? (half - walked) / seg : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+    walked += seg;
+  }
+  return pts[pts.length - 1]!;
 }
 
 /** The arrowhead: its length along the wire and its half-width. */

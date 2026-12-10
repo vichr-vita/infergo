@@ -39,6 +39,10 @@
 }
 :root[data-theme="space"] .graph-group.active { border-color: var(--primary-border); }
 :root[data-theme="space"] .node-hub[aria-pressed="true"] { box-shadow: 0 0 10px -2px var(--primary-border); }
+:root[data-theme="space"] .node-cluster { border-color: color-mix(in oklab, var(--border) 90%, var(--primary-border) 10%); }
+:root[data-theme="space"] .node-cluster.active { border-color: var(--primary-border); }
+:root[data-theme="space"] .node-compact-result.selected,
+:root[data-theme="space"] .node-compact-result[aria-pressed="true"] { box-shadow: 0 0 10px -3px var(--primary-border); }
 
 /* A selected node glows a little, and so does the one in hand. The far zoom keeps its own, thinner ring. */
 :root[data-theme="space"] .node.selected { box-shadow: 0 0 0 2px var(--primary-ring), 0 0 22px -2px var(--primary-border); }
