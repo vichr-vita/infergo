@@ -151,22 +151,6 @@ export const spacing = {
 /** Soft padding around a file's rules and docked results for its passive background frame. */
 export const framePadding = { top: 24, right: 14, bottom: 12, left: 14 };
 
-/** Shared-trunk ("bus") orthogonal wire routing thresholds and geometry. */
-export const bus = {
-  /** Minimum forward read wires leaving a fact to route along a shared broadcast trunk. */
-  fanOut: 4,
-  /** Minimum forward read wires entering a rule to route along a shared collector trunk. */
-  fanIn: 5,
-  /** Horizontal offset between parallel trunks sharing a channel. */
-  laneGap: 9,
-  /** Minimum horizontal leg leaving a source port or entering a target arrowhead. */
-  minStub: 14,
-  /** Corner radius of orthogonal bus bends. */
-  radius: 6,
-  /** Minimum clearance a vertical trunk keeps from unrelated obstacle nodes. */
-  margin: 8,
-};
-
 /**
  * Extra spread Organize adds when a layer is wide or many wires cross a rank
  * boundary. Small and narrow graphs keep the base `spacing`; high-breadth,
@@ -981,7 +965,7 @@ function underRule(graph: Graph, key: string, size: Size, rule: string, placed: 
  * drawn as an elbow (see `wirePath`).
  */
 export function stacked(rule: Rect, result: Rect): boolean {
-  const minimum = elbow.trunk + elbow.radius + arrow.length;
+  const minimum = elbow.trunk + elbow.room + arrow.length;
   return result.x >= rule.x + minimum && result.x < rule.x + rule.width
     && (result.y >= rule.y + rule.height || result.y + result.height <= rule.y);
 }
@@ -1080,263 +1064,62 @@ export function reconcile(input: ReconcileInput): { positions: Map<string, Point
   return { positions: next, memory, changed };
 }
 
-/** A wire's geometry: one run of cubic Béziers, or the corners of a line whose corners are rounded off. */
-export type Shape = { curve: Curve } | { corners: Point[]; radius: number };
+/** A run of cubic Béziers: a start point, then each segment's two controls and its end. Every wire is one. */
+export type Curve = { start: Point; segments: [Point, Point, Point][] };
 
-/** A wire as drawn: its shape, that shape's SVG path, and whether it runs under a node it does not connect. */
-export type Route = { shape: Shape; d: string; crosses: boolean };
+/** A wire as drawn: its curve, that curve's SVG path, and whether it runs under one of `nodes`, the nodes it does not connect. */
+export type Route = { curve: Curve; d: string; crosses: boolean };
 
-const curved = (curve: Curve): Route => ({ shape: { curve }, d: curvePath(curve), crosses: false });
-const cornered = (corners: Point[], radius: number): Route => ({ shape: { corners, radius }, d: rounded(corners, radius), crosses: false });
+const curved = (curve: Curve, nodes: readonly Rect[] = []): Route => ({ curve, d: curvePath(curve), crosses: hitCount(trace(curve), nodes) > 0 });
 
 /**
- * The path of `shape` with its start moved by `from` and its end by `to`:
- * what a wire's route becomes while its two nodes are drawn off their
- * anchors. The first two points move with the start and the last two with
- * the end, so the wire still leaves and arrives level, and every point
- * between moves by its share of the way from one to the other. A curve's
- * points are its ends and its controls; a cornered line's are its corners,
- * which are rounded off after they have moved.
+ * `curve` with its start moved by `from` and its end by `to`: what a wire's
+ * route becomes while its two nodes are drawn off their anchors. Each joint
+ * between segments moves together with the two controls beside it, by the
+ * joint's share of the way from the start's shift to the end's: the first
+ * with the start and the last with the end. So the wire still leaves and
+ * arrives as it did (level, or down out of a rule's edge), and every joint
+ * stays as smooth as it was.
  */
-export function bentPath(shape: Shape, from: Point, to: Point): string {
-  const points = 'curve' in shape ? [shape.curve.start, ...shape.curve.segments.flat()] : shape.corners;
-  const last = points.length - 1;
-  const moved = points.map((point, index) => {
-    const share = last < 3 ? index / Math.max(1, last) : Math.min(1, Math.max(0, (index - 1) / (last - 2)));
-    return { x: point.x + from.x + (to.x - from.x) * share, y: point.y + from.y + (to.y - from.y) * share };
-  });
-  if (!('curve' in shape)) return rounded(moved, shape.radius);
-  const segments: [Point, Point, Point][] = [];
-  for (let index = 1; index < moved.length; index += 3) segments.push([moved[index]!, moved[index + 1]!, moved[index + 2]!]);
-  return curvePath({ start: moved[0]!, segments });
+function bent(curve: Curve, from: Point, to: Point): Curve {
+  const count = curve.segments.length;
+  const move = (point: Point, share: number) => ({ x: point.x + from.x + (to.x - from.x) * share, y: point.y + from.y + (to.y - from.y) * share });
+  return {
+    start: move(curve.start, 0),
+    segments: curve.segments.map(([a, b, end], index) => [move(a, index / count), move(b, (index + 1) / count), move(end, (index + 1) / count)]),
+  };
+}
+
+/** The SVG path of a wire's `curve` bent so its start moves by `from` and its end by `to` (see `bent`). */
+export function bentPath(curve: Curve, from: Point, to: Point): string {
+  return curvePath(bent(curve, from, to));
 }
 
 /**
- * The wire between two node rects, from the middle of the source's right edge
- * to just before the middle of the target's left edge, where `arrowPath`
- * draws the head. A produce wire into a result stacked under (or over) its
- * rule is a short elbow out of the rule's bottom (or top) edge, like a branch
- * in a tree view. A forward wire is a horizontal cubic Bézier that bends
- * around `nodes` and `trunks` when it can (`forwardCurve`). A backward
+ * The wire between two node rects: one smooth run of cubic Béziers from the
+ * middle of the source's right edge to just before the middle of the target's
+ * left edge, where `arrowPath` draws the head, arriving level. A produce wire
+ * into a result stacked under (or over) its rule runs down a short trunk out
+ * of the rule's bottom (or top) edge and turns into the port, like a branch
+ * in a tree view (`dockedCurve`). A forward wire is a horizontal S-curve that
+ * bends around `nodes` and `trunks` when it can (`forwardCurve`). A backward
  * produce wire into a result below, above, or left of its rule leaves the
- * rule's bottom or top edge (`branchPoints`). Any other backward wire (target
- * left of source) takes the rounded detour of `detourAround`. `nodes` are the
- * nodes the wire does not connect, `trunks` the elbow trunks of other rules.
+ * rule's bottom or top edge (`branchCurve`). Any other backward wire (target
+ * left of source) sweeps back in one curve when that clears every node, else
+ * turns round along a lane (`backwardCurve`). `nodes` are the nodes the wire
+ * does not connect, `trunks` the elbow trunks of other rules.
  */
 export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly Rect[] = [], trunks: readonly Rect[] = []): Route {
   const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
-  const polyline = (points: Point[]): Route => {
-    return { ...cornered(points, detourSpacing.radius), crosses: hitCount(sample(points), nodes) > 0 };
-  };
-  if (produce && stacked(from, to)) return cornered(elbowPoints(from, end), elbow.radius);
+  if (produce && stacked(from, to)) return curved(dockedCurve(from, end));
   const start = { x: from.x + from.width, y: from.y + from.height / 2 };
-  if (end.x >= start.x) {
-    const curve = forwardCurve(start, end, [...nodes, ...trunks]);
-    return { ...curved(curve), crosses: hitCount(trace(curve), nodes) > 0 };
-  }
-  if (produce) {
-    const points = branchPoints(from, to, end);
-    if (points) return polyline(points);
-  }
-  return polyline(detourAround(start, end, from, to, nodes));
-}
-
-/** Dedicated vertical trunk X coordinates for broadcast fan-out facts and aggregator fan-in rules. */
-export type BusTrunks = {
-  broadcast: ReadonlyMap<string, number>;
-  aggregator: ReadonlyMap<string, number>;
-};
-
-/** Whether a vertical trunk segment at `x` from `y1` to `y2` clears every rect in `obstacles` by `margin`. */
-function verticalClear(x: number, y1: number, y2: number, obstacles: readonly Rect[], margin = 2): boolean {
-  const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
-  for (const rect of obstacles) {
-    if (x > rect.x - margin && x < rect.x + rect.width + margin && bottom > rect.y - margin && top < rect.y + rect.height + margin) {
-      return false;
-    }
-  }
-  return true;
+  if (end.x >= start.x) return curved(forwardCurve(start, end, [...nodes, ...trunks]), nodes);
+  const branch = produce ? branchCurve(from, to, end) : undefined;
+  return curved(branch ?? backwardCurve(start, end, from, to, nodes), nodes);
 }
 
 /**
- * Allocates shared vertical orthogonal trunks ("buses") for high-fan-out
- * broadcast facts (`>= bus.fanOut` forward reads) and high-fan-in aggregator
- * rules (`>= bus.fanIn` forward reads). Parallel trunks sharing a vertical
- * corridor are offset by `bus.laneGap` so adjacent hubs form crisp parallel
- * rails rather than a single overlapping curtain. When `compactOwners` is
- * supplied (Compact Results mode), reads of folded facts originate from their
- * owning producer rule's right edge.
- */
-export function busTrunks(graph: Graph, rects: ReadonlyMap<string, Rect>, compactOwners?: ReadonlyMap<string, string>): BusTrunks {
-  const broadcast = new Map<string, number>();
-  const aggregator = new Map<string, number>();
-
-  // Docked results share their producer's unit, as in #drawWires.
-  const unitOf = new Map<string, string>();
-  for (const id of graph.rules.keys()) {
-    for (const result of dockedResults(graph, id, rects)) unitOf.set(result, ruleKey(id));
-  }
-
-  type ForwardRead = { from: string; to: string; source: Rect; target: Rect };
-  const bySource = new Map<string, ForwardRead[]>();
-  const byTarget = new Map<string, ForwardRead[]>();
-  for (const edge of graph.edges) {
-    if (edge.kind !== 'read') continue;
-    const owner = compactOwners?.get(edge.fact);
-    const from = owner ? ruleKey(owner) : factKey(edge.fact);
-    const to = ruleKey(edge.rule);
-    if (from === to) continue;
-    const source = rects.get(from), target = rects.get(to);
-    if (!source || !target) continue;
-    if ((target.x - arrow.length) - (source.x + source.width) < 2 * bus.minStub) continue;
-    const item: ForwardRead = { from, to, source, target };
-    let out = bySource.get(from);
-    if (!out) bySource.set(from, out = []);
-    out.push(item);
-    let inc = byTarget.get(to);
-    if (!inc) byTarget.set(to, inc = []);
-    inc.push(item);
-  }
-
-  const allEntries = [...rects.entries()];
-  const obstaclesFor = (from: string, to: string) => {
-    const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
-    return allEntries.flatMap(([key, rect]) => own.has(key) ? [] : [rect]);
-  };
-
-  const allocated: { x: number; top: number; bottom: number }[] = [];
-  const overlapsSpan = (aTop: number, aBottom: number, bTop: number, bBottom: number) => aTop <= bBottom && bTop <= aBottom;
-
-  // Broadcast fan-out hubs (sorted deterministically left-to-right, top-to-bottom).
-  const sources = [...bySource.entries()]
-    .filter(([, list]) => list.length >= bus.fanOut)
-    .sort(([aKey, aList], [bKey, bList]) => {
-      const a = aList[0]!.source, b = bList[0]!.source;
-      return (a.x + a.width) - (b.x + b.width) || a.y - b.y || aKey.localeCompare(bKey);
-    });
-
-  for (const [from, list] of sources) {
-    const source = list[0]!.source;
-    const startX = source.x + source.width;
-    const startY = source.y + source.height / 2;
-    const targetKeys = new Set(list.map(item => item.to));
-    const ys = [startY, ...list.map(item => item.target.y + item.target.height / 2)];
-    const top = Math.min(...ys), bottom = Math.max(...ys);
-
-    let x = startX + bus.minStub + 4;
-    for (let step = 0; step < 24; step++) {
-      let moved = false;
-      // Clear any same-column obstacle overlapping the vertical span.
-      for (const [key, rect] of allEntries) {
-        if (key === from || targetKeys.has(key) || unitOf.get(key) === unitOf.get(from)) continue;
-        if (!overlapsSpan(top, bottom, rect.y - bus.margin, rect.y + rect.height + bus.margin)) continue;
-        if (rect.x <= startX + bus.minStub && rect.x + rect.width + bus.margin > x) {
-          x = rect.x + rect.width + bus.margin;
-          moved = true;
-        }
-      }
-      // Offset from any already-allocated trunk sharing this vertical corridor.
-      for (const other of allocated) {
-        if (overlapsSpan(top, bottom, other.top, other.bottom) && Math.abs(x - other.x) < bus.laneGap) {
-          x = other.x + bus.laneGap;
-          moved = true;
-        }
-      }
-      if (!moved) break;
-    }
-
-    const trunkX = Math.round(x * 10) / 10;
-    let valid = 0;
-    for (const item of list) {
-      const endX = item.target.x - arrow.length;
-      const endY = item.target.y + item.target.height / 2;
-      if (trunkX >= startX + bus.minStub && trunkX <= endX - bus.minStub
-        && verticalClear(trunkX, startY, endY, obstaclesFor(item.from, item.to))) {
-        valid++;
-      }
-    }
-    if (valid >= 2) {
-      broadcast.set(from, trunkX);
-      allocated.push({ x: trunkX, top, bottom });
-    }
-  }
-
-  // Aggregator fan-in hubs (sorted deterministically right-to-left, top-to-bottom).
-  const targets = [...byTarget.entries()]
-    .filter(([, list]) => list.length >= bus.fanIn)
-    .sort(([aKey, aList], [bKey, bList]) => {
-      const a = aList[0]!.target, b = bList[0]!.target;
-      return b.x - a.x || a.y - b.y || aKey.localeCompare(bKey);
-    });
-
-  for (const [to, list] of targets) {
-    const target = list[0]!.target;
-    const endX = target.x - arrow.length;
-    const endY = target.y + target.height / 2;
-    const sourceKeys = new Set(list.map(item => item.from));
-    const ys = [endY, ...list.map(item => item.source.y + item.source.height / 2)];
-    const top = Math.min(...ys), bottom = Math.max(...ys);
-
-    let x = endX - bus.minStub - 4;
-    for (let step = 0; step < 24; step++) {
-      let moved = false;
-      for (const [key, rect] of allEntries) {
-        if (key === to || sourceKeys.has(key) || unitOf.get(key) === to) continue;
-        if (!overlapsSpan(top, bottom, rect.y - bus.margin, rect.y + rect.height + bus.margin)) continue;
-        if (rect.x + rect.width >= endX - bus.minStub && rect.x - bus.margin < x) {
-          x = rect.x - bus.margin;
-          moved = true;
-        }
-      }
-      for (const other of allocated) {
-        if (overlapsSpan(top, bottom, other.top, other.bottom) && Math.abs(x - other.x) < bus.laneGap) {
-          x = other.x - bus.laneGap;
-          moved = true;
-        }
-      }
-      if (!moved) break;
-    }
-
-    const trunkX = Math.round(x * 10) / 10;
-    let valid = 0;
-    for (const item of list) {
-      const startX = item.source.x + item.source.width;
-      const startY = item.source.y + item.source.height / 2;
-      if (trunkX >= startX + bus.minStub && trunkX <= endX - bus.minStub
-        && verticalClear(trunkX, startY, endY, obstaclesFor(item.from, item.to))) {
-        valid++;
-      }
-    }
-    if (valid >= 2) {
-      aggregator.set(to, trunkX);
-      allocated.push({ x: trunkX, top, bottom });
-    }
-  }
-
-  return { broadcast, aggregator };
-}
-
-/**
- * Routes a forward read wire orthogonally via vertical trunk `trunkX` as one
- * whole port-to-port cornered `Route`, stopping cleanly at the arrowhead base.
- * Returns undefined so the caller can fall back to `wireRoute()` whenever the
- * span is too narrow, the wire runs backward, or the vertical trunk segment
- * would intersect an unrelated obstacle node.
- */
-export function busWireRoute(from: Rect, to: Rect, trunkX: number, nodes: readonly Rect[] = []): Route | undefined {
-  const start = { x: from.x + from.width, y: from.y + from.height / 2 };
-  const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
-  if (end.x - start.x < 2 * bus.minStub) return undefined;
-  if (trunkX < start.x + bus.minStub || trunkX > end.x - bus.minStub) return undefined;
-  if (!verticalClear(trunkX, start.y, end.y, nodes)) return undefined;
-  const points = Math.abs(start.y - end.y) < 0.5
-    ? [start, end]
-    : [start, { x: trunkX, y: start.y }, { x: trunkX, y: end.y }, end];
-  return { ...cornered(points, bus.radius), crosses: hitCount(sample(points), nodes) > 0 };
-}
-
-/**
- * One plain curve from port to port, which loops back when the target is left
+ * One plain curve from port to port, which sweeps back when the target is left
  * of the source; the elbow of a docked result as ever. It goes around nothing,
  * so it changes only as smoothly as its ends move: the wire of every node
  * during a glide. A forward wire with nothing in its way is the same curve in
@@ -1345,8 +1128,7 @@ export function busWireRoute(from: Rect, to: Rect, trunkX: number, nodes: readon
 export function looseRoute(from: Rect, to: Rect, produce = false): Route {
   if (produce && stacked(from, to)) return wireRoute(from, to, produce);
   const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
-  const bend = Math.max(24, Math.min(160, Math.abs(end.x - start.x) / 2));
-  return curved({ start, segments: [[{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end]] });
+  return curved({ start, segments: [end.x >= start.x ? sCurve(start, end) : sweep(start, end)] });
 }
 
 /** A held node's wire turns round only when it runs at least this far backward: see `heldRoute`. */
@@ -1355,62 +1137,23 @@ export const heldTurn = 48;
 /**
  * The wire of a node while it is dragged. It goes around no node but its own
  * two, so nothing else the pointer passes changes its shape: the plain curve
- * when it runs forward. Backward, one curve would lie across both names, so
- * it turns round out of the source's port, runs back along the lane a
- * `detour` would take (between the two nodes, or above or below both), and
- * turns round again into the target's port: two half turns and a straight,
- * with no corner in it. `wireRoute` draws it again, around the others, when
- * the node is let go.
+ * when it runs forward. Backward, it is the sweep `backwardCurve` takes when
+ * that clears both nodes, else it turns round out of the source's port, runs
+ * back along the lane a detour would take (between the two nodes, or above or
+ * below both), and turns round again into the target's port: the plain
+ * `detourCurve`. With nothing else in the way, `wireRoute` draws the same.
  */
 export function heldRoute(from: Rect, to: Rect, produce = false): Route {
   const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   // Closer than a turn is wide, the two nodes lie over each other: two half turns there would knot, and one short curve passes behind the held node.
   if (start.x - end.x < heldTurn || (produce && stacked(from, to))) return looseRoute(from, to, produce);
-  const lane = detour(start, end, from, to)[2]!.y;
-  // A control point two thirds of the turn's width out makes the turn very nearly half a circle.
-  const out = start.x + Math.abs(lane - start.y) * 2 / 3, into = end.x - Math.abs(lane - end.y) * 2 / 3;
-  const along = (share: number) => ({ x: start.x + (end.x - start.x) * share, y: lane });
-  return curved({ start, segments: [
-    [{ x: out, y: start.y }, { x: out, y: lane }, along(0)],
-    [along(1 / 3), along(2 / 3), along(1)],
-    [{ x: into, y: lane }, { x: into, y: end.y }, end],
-  ] });
+  return curved(backwardCurve(start, end, from, to, []));
 }
 
 /** The SVG path of `wireRoute`. */
 export function wirePath(from: Rect, to: Rect, produce = false, obstacles: readonly Rect[] = []): string {
   return wireRoute(from, to, produce, obstacles).d;
 }
-
-/**
- * The corners of a produce wire from `rule` into a `result` whose in port lies
- * left of the rule's out port but which is not docked (see `stacked`): out of
- * the rule's bottom edge at the elbow trunk (its top edge for a result above),
- * along a lane between the two nodes (below or above both when the result sits
- * beside the rule, on its left), to a stub left of the in port, and right into
- * it. Neither node is crossed. Undefined when the result overlaps the rule's
- * height without lying wholly left of it, for `detour` to route.
- */
-export function branchPoints(rule: Rect, result: Rect, end: Point): Point[] | undefined {
-  const { stub, clearance } = detourSpacing;
-  const bottom = rule.y + rule.height;
-  let lane: number;
-  if (result.y >= bottom) lane = (bottom + result.y) / 2;
-  else if (result.y + result.height <= rule.y) lane = (result.y + result.height + rule.y) / 2;
-  else if (result.x + result.width <= rule.x) {
-    const above = Math.min(rule.y, result.y) - clearance, below = Math.max(bottom, result.y + result.height) + clearance;
-    const travel = (y: number) => Math.abs(rule.y + rule.height / 2 - y) + Math.abs(end.y - y);
-    lane = travel(above) < travel(below) ? above : below;
-  } else return undefined;
-  const x = rule.x + elbow.trunk;
-  // Like the elbow, the wire starts a unit inside the card, which paints over it.
-  const y = lane > bottom ? bottom - 1 : rule.y + 1;
-  const into = end.x - stub;
-  return [{ x, y }, { x, y: lane }, { x: into, y: lane }, { x: into, y: end.y }, end];
-}
-
-/** A run of cubic Béziers: a start point, then each segment's two controls and its end. */
-type Curve = { start: Point; segments: [Point, Point, Point][] };
 
 function curvePath(curve: Curve): string {
   let d = `M${r(curve.start.x)},${r(curve.start.y)}`;
@@ -1422,6 +1165,46 @@ function curvePath(curve: Curve): string {
 function sCurve(start: Point, end: Point): [Point, Point, Point] {
   const bend = Math.max(24, Math.min(160, (end.x - start.x) / 2));
   return [{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end];
+}
+
+/**
+ * One curve from `start` back to `end` left of it, leaving and arriving
+ * level: out to the right, across, and round into the port from its left.
+ * How far it swings past either port grows with both the width and the
+ * height it spans, as a forward S-curve's bend grows with its width.
+ */
+function sweep(start: Point, end: Point): [Point, Point, Point] {
+  const bend = clamp((Math.abs(end.x - start.x) + Math.abs(end.y - start.y)) / 3, 32, 160);
+  return [{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end];
+}
+
+/** A straight stretch from `from` to `to` as a segment of a curve, its controls on the line, so a run stays one kind of path. */
+function line(from: Point, to: Point): [Point, Point, Point] {
+  const at = (share: number) => ({ x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share });
+  return [at(1 / 3), at(2 / 3), to];
+}
+
+/**
+ * How far a half turn's controls reach past its outer side: two thirds of the
+ * height it turns through, which makes it very nearly half a circle, between
+ * `min` and `max`. Past `max` a tall turn grows taller but no wider: its
+ * widest point stays three quarters of `max` out.
+ */
+export const turnReach = { min: 8, max: 48 };
+
+const reachOf = (height: number) => clamp(Math.abs(height) * 2 / 3, turnReach.min, turnReach.max);
+
+/** Controls this share of a quarter turn's width and height out make it very nearly a quarter of an ellipse. */
+const quarter = 0.55;
+
+/**
+ * A half turn from `from`, heading right (`side` 1) or left (-1), round to
+ * `to`, heading back: one cubic whose two controls lie level with its ends,
+ * `reachOf` past the outer of the two.
+ */
+function halfTurn(from: Point, to: Point, side: 1 | -1): [Point, Point, Point] {
+  const x = (side > 0 ? Math.max(from.x, to.x) : Math.min(from.x, to.x)) + side * reachOf(to.y - from.y);
+  return [{ x, y: from.y }, { x, y: to.y }, to];
 }
 
 /** Points along a curve at most about `step` units apart, for testing it against obstacles and measuring it. */
@@ -1492,20 +1275,28 @@ export function forwardCurve(start: Point, end: Point, obstacles: readonly Rect[
   };
   const above = settle(Math.min(...blocking.map(rect => rect.y)) - clearance, true);
   const below = settle(Math.max(...blocking.map(rect => rect.y + rect.height)) + clearance, false);
-  const around = (lane: number): Curve => {
-    const into = { x: Math.max(start.x + run / 2, left - run), y: lane }, out = { x: Math.min(end.x - run / 2, right + run), y: lane };
-    return { start, segments: [sCurve(start, into), [{ x: into.x + (out.x - into.x) / 3, y: lane }, { x: out.x - (out.x - into.x) / 3, y: lane }, out], sCurve(out, end)] };
+  // The climb onto the lane and the descent off it, as wide as the room before and after the nodes allows (`gentle`), or
+  // finishing `run` short of them; each bends by half its width, so it never swings back on itself.
+  const around = (lane: number, gentle: boolean): Curve => {
+    const into = { x: Math.max(start.x + run / 2, gentle ? left : left - run), y: lane };
+    const out = { x: Math.min(end.x - run / 2, gentle ? right : right + run), y: lane };
+    return { start, segments: [climb(start, into), line(into, out), climb(out, end)] };
   };
   const longest = lengthOf(plainPoints) * stretch;
   const travel = (lane: number) => Math.abs(start.y - lane) + Math.abs(end.y - lane);
-  const clean = [above, below]
-    .map(lane => ({ lane, curve: around(lane) }))
+  const clean = [true, false].flatMap(gentle => [above, below].map(lane => ({ lane, curve: around(lane, gentle) })))
     .filter(({ curve }) => {
       const points = trace(curve);
       return lengthOf(points) <= longest && !hitCount(points, obstacles, margin);
     })
     .sort((a, b) => travel(a.lane) - travel(b.lane));
   return clean[0]?.curve ?? plain;
+}
+
+/** A level-to-level change of height from `start` to `end` right of it, its controls half its width out. */
+function climb(start: Point, end: Point): [Point, Point, Point] {
+  const bend = (end.x - start.x) / 2;
+  return [{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end];
 }
 
 /**
@@ -1526,67 +1317,147 @@ export function trunks(graph: Graph, rects: ReadonlyMap<string, Rect>): Map<stri
   return found;
 }
 
-/** The elbow of a stacked result: its trunk this far right of the rule's left edge, and its corner radius. */
-export const elbow = { trunk: 6, radius: 2 };
-
-/** The corners of an elbow from `rule` to `end`: down (or up) the trunk from inside the rule's edge, then right into the port. */
-export function elbowPoints(rule: Rect, end: Point): Point[] {
-  const x = rule.x + elbow.trunk;
-  // The wire starts a unit inside the card, which paints over it, so no gap shows at the edge.
-  const y = end.y > rule.y + rule.height ? rule.y + rule.height - 1 : rule.y + 1;
-  return [{ x, y }, { x, y: end.y }, end];
-}
-
-/** The short leg out of and into a port, the room kept around both nodes, and the corner radius of a backward wire. */
-export const detourSpacing = { stub: 16, clearance: 16, radius: 8 };
+/**
+ * The elbow of a stacked result: its trunk this far right of the rule's left
+ * edge, the height of the turn at its foot that bends it into the result's
+ * port, and the least room the turn needs between the trunk and the arrowhead.
+ */
+export const elbow = { trunk: 6, turn: 12, room: 2 };
 
 /**
- * The corners of a backward wire from `start` on `from` to `end` before `to`:
- * a stub right out of the port, a vertical leg, a horizontal lane, a vertical
- * leg, and a stub right into the port. The lane runs through the gap between
- * the nodes when one is stacked above the other with room for the corners,
- * else above or below both, whichever is shorter. Neither node is crossed.
+ * The wire from `rule` into a result docked under (or over) it, ending at
+ * `end`: straight down (or up) the trunk from a unit inside the rule's edge,
+ * which paints over it so no gap shows, and a smooth quarter turn at its foot
+ * into the port. Every result docked on one rule shares the trunk.
  */
-export function detour(start: Point, end: Point, from: Rect, to: Rect): Point[] {
-  const { stub, clearance, radius } = detourSpacing;
+export function dockedCurve(rule: Rect, end: Point): Curve {
+  const x = rule.x + elbow.trunk;
+  const start = { x, y: end.y > rule.y + rule.height ? rule.y + rule.height - 1 : rule.y + 1 };
+  const turn = Math.sign(end.y - start.y) * Math.min(Math.abs(end.y - start.y), elbow.turn);
+  const foot = { x, y: end.y - turn };
+  const into: [Point, Point, Point] = [{ x, y: foot.y + turn * quarter }, { x: end.x - (end.x - x) * quarter, y: end.y }, end];
+  return foot.y === start.y ? { start: foot, segments: [into] } : { start, segments: [line(start, foot), into] };
+}
+
+/**
+ * The wire from `rule` into a `result` whose in port lies left of the rule's
+ * out port but which is not docked (see `stacked`), ending at `end`. It leaves
+ * the rule's bottom edge a unit inside the card at the elbow trunk (its top
+ * edge for a result above) heading down (up). A result below or above whose
+ * port is right of the trunk takes one quarter turn into the port. Otherwise
+ * the wire turns onto a lane between the two nodes (below or above both when
+ * the result sits beside the rule, on its left), runs along it, and makes a
+ * half turn into the port. Neither node is crossed. Undefined when the result
+ * overlaps the rule's height without lying wholly left of it, for
+ * `backwardCurve` to route.
+ */
+export function branchCurve(rule: Rect, result: Rect, end: Point): Curve | undefined {
+  const bottom = rule.y + rule.height;
+  const under = result.y >= bottom, over = result.y + result.height <= rule.y;
+  let lane: number;
+  if (under) lane = (bottom + result.y) / 2;
+  else if (over) lane = (result.y + result.height + rule.y) / 2;
+  else if (result.x + result.width <= rule.x) {
+    const { clearance } = detourSpacing;
+    const above = Math.min(rule.y, result.y) - clearance, below = Math.max(bottom, result.y + result.height) + clearance;
+    const travel = (y: number) => Math.abs(rule.y + rule.height / 2 - y) + Math.abs(end.y - y);
+    lane = travel(above) < travel(below) ? above : below;
+  } else return undefined;
+  const x = rule.x + elbow.trunk;
+  const start = { x, y: lane >= bottom ? bottom - 1 : rule.y + 1 };
+  if ((under || over) && end.x > x) {
+    return { start, segments: [[{ x, y: start.y + (end.y - start.y) * quarter }, { x: end.x - (end.x - x) * quarter, y: end.y }, end]] };
+  }
+  const width = Math.min(Math.abs(lane - start.y), turnReach.max);
+  const knee = { x: x - width, y: lane };
+  const segments: [Point, Point, Point][] = [[{ x, y: start.y + (lane - start.y) * quarter }, { x: knee.x + width * quarter, y: lane }, knee]];
+  let along = knee;
+  if (end.x < knee.x) segments.push(line(knee, along = { x: end.x, y: lane }));
+  segments.push(halfTurn(along, end, -1));
+  return { start, segments };
+}
+
+/** Backward wires: the room a lane keeps around both nodes, and the least gap between the two nodes a lane runs through. */
+export const detourSpacing = { clearance: 16, gap: 16 };
+
+/**
+ * The lane a backward wire from `start` on `from` to `end` before `to` turns
+ * round on: through the gap between the nodes when one is stacked above the
+ * other with room for the turns, else above or below both, whichever is
+ * shorter.
+ */
+export function detourLane(start: Point, end: Point, from: Rect, to: Rect): number {
+  const { clearance, gap } = detourSpacing;
   const [upper, lower] = from.y <= to.y ? [from, to] : [to, from];
   const gapTop = upper.y + upper.height, gapBottom = lower.y;
-  let lane: number;
-  if (gapBottom - gapTop >= 2 * radius) lane = (gapTop + gapBottom) / 2;
-  else {
-    const above = Math.min(from.y, to.y) - clearance;
-    const below = Math.max(from.y + from.height, to.y + to.height) + clearance;
-    const travel = (y: number) => Math.abs(start.y - y) + Math.abs(end.y - y);
-    lane = travel(above) < travel(below) ? above : below;
-  }
-  const out = start.x + stub, into = end.x - stub;
-  return [start, { x: out, y: start.y }, { x: out, y: lane }, { x: into, y: lane }, { x: into, y: end.y }, end];
+  if (gapBottom - gapTop >= gap) return (gapTop + gapBottom) / 2;
+  const above = Math.min(from.y, to.y) - clearance;
+  const below = Math.max(from.y + from.height, to.y + to.height) + clearance;
+  const travel = (y: number) => Math.abs(start.y - y) + Math.abs(end.y - y);
+  return travel(above) < travel(below) ? above : below;
 }
+
+/**
+ * A backward wire that turns round on `lane`: a half turn out of the source's
+ * port onto the lane, the lane back left, and a half turn into the target's
+ * port, with no corner anywhere. The first turn begins at `out` and the
+ * second ends at `into`, by default the ports themselves; one moved off its
+ * port runs level to or from it. A turn bulges three quarters of
+ * `reachOf` its height past where it begins. Neither node is crossed: the
+ * first turn stays right of the source's port, the second left of the
+ * target's, and the lane clear of both.
+ */
+export function detourCurve(start: Point, end: Point, lane: number, out = start.x, into = end.x): Curve {
+  const turnOut = { x: out, y: start.y }, turnIn = { x: into, y: end.y };
+  return {
+    start,
+    segments: [
+      ...(out > start.x ? [line(start, turnOut)] : []),
+      halfTurn(turnOut, { x: out, y: lane }, 1),
+      line({ x: out, y: lane }, { x: into, y: lane }),
+      halfTurn({ x: into, y: lane }, turnIn, -1),
+      ...(into < end.x ? [line(turnIn, end)] : []),
+    ],
+  };
+}
+
+/** How far a half turn through `height` bulges past where it begins. */
+const bulgeOf = (height: number) => reachOf(height) * 3 / 4;
 
 /** How much longer than the plain backward detour a route around the nodes in its way may be. */
 export const detourStretch = 1.6;
 
 /**
- * A backward wire that keeps off the nodes it does not connect. The plain
- * `detour` when it is clear of `nodes`. Otherwise it tries lanes above and
- * below the nodes in the way, starting from the plain lane and from above and
- * below both ends; for each, the leg out of the source moves right, and the
- * leg into the target left, past the nodes they would cross, and the lane
- * moves again past the nodes on its longer stretch. Like `detour`, the route
- * between its two stubs never crosses the nodes it joins. The shortest route that
- * stays `avoidSpacing.margin` clear of every node and is at most
- * `detourStretch` times as long as the plain detour wins. Failing that, the
- * plain detour, which then runs under a node.
+ * A backward wire from `start` on `from` to `end` before `to` that keeps off
+ * the nodes it does not connect. One `sweep` when that keeps 6 units off both
+ * of its nodes (but at their ports) and off every node in `nodes`: a node
+ * well above or below the other. Else the plain `detourCurve` on
+ * `detourLane` when it is clear of `nodes`. Otherwise it tries lanes above
+ * and below the nodes in the way, starting from the plain lane and from above
+ * and below both ends; for each, the turn out of the source moves right, and
+ * the turn into the target left, past the nodes they would cross (running
+ * level to and from their ports), and the lane moves again past the nodes on
+ * its longer stretch. The shortest curve
+ * that stays `avoidSpacing.margin` clear of every node, crosses neither of
+ * its own, and is at most `detourStretch` times as long as the plain detour
+ * wins. Failing that, the plain detour, which then runs under a node.
  */
-export function detourAround(start: Point, end: Point, from: Rect, to: Rect, nodes: readonly Rect[]): Point[] {
-  const plain = detour(start, end, from, to);
-  if (!nodes.length || !hitCount(sample(plain), nodes)) return plain;
-  const { stub, clearance } = detourSpacing;
+export function backwardCurve(start: Point, end: Point, from: Rect, to: Rect, nodes: readonly Rect[]): Curve {
+  const direct: Curve = { start, segments: [sweep(start, end)] };
+  const margin = 6;
+  const points = trace(direct);
+  const awayFrom = (port: Point) => points.filter(p => Math.hypot(p.x - port.x, p.y - port.y) > 2 * margin);
+  if (!hitCount(points, [from, to]) && !hitCount(awayFrom(start), [from], margin) && !hitCount(awayFrom(end), [to], margin) && !hitCount(points, nodes, margin)) return direct;
+  const plainLane = detourLane(start, end, from, to);
+  const plain = detourCurve(start, end, plainLane);
+  const plainPoints = trace(plain);
+  if (!hitCount(plainPoints, nodes)) return plain;
+  const { clearance } = detourSpacing;
   const span = (a: number, b: number, rect: Rect, low: number, high: number) =>
     rect.y - clearance < Math.max(a, b) && rect.y + rect.height + clearance > Math.min(a, b) && rect.x - clearance < high && rect.x + rect.width + clearance > low;
   const ends = [...nodes, from, to];
-  const around = (first: number, up: boolean): Point[] => {
-    let lane = first, out = start.x + stub, into = end.x - stub;
+  const around = (first: number, up: boolean): Curve => {
+    let lane = first, out = start.x, into = end.x;
     for (let round = 0; round < 4; round++) {
       // The lane, past every node on its stretch (the two it joins too), away from where it started.
       for (let step = 0; step <= ends.length; step++) {
@@ -1594,53 +1465,22 @@ export function detourAround(start: Point, end: Point, from: Rect, to: Rect, nod
         if (!inWay.length) break;
         lane = up ? Math.min(...inWay.map(rect => rect.y)) - clearance : Math.max(...inWay.map(rect => rect.y + rect.height)) + clearance;
       }
-      // The legs, right of the nodes the out leg crosses and left of those the in leg crosses.
-      const outWay = nodes.filter(rect => span(start.y, lane, rect, out, out));
-      const inWay = nodes.filter(rect => span(lane, end.y, rect, into, into));
+      // The turns, right of the nodes the turn out would cross and left of those the turn in would.
+      const outWay = nodes.filter(rect => span(start.y, lane, rect, out, out + bulgeOf(lane - start.y)));
+      const inWay = nodes.filter(rect => span(lane, end.y, rect, into - bulgeOf(end.y - lane), into));
       if (!outWay.length && !inWay.length) break;
       if (outWay.length) out = Math.max(...outWay.map(rect => rect.x + rect.width)) + clearance;
       if (inWay.length) into = Math.min(...inWay.map(rect => rect.x)) - clearance;
     }
-    return [start, { x: out, y: start.y }, { x: out, y: lane }, { x: into, y: lane }, { x: into, y: end.y }, end];
+    return detourCurve(start, end, lane, out, into);
   };
-  const plainLane = plain[2]!.y;
   const top = Math.min(from.y, to.y) - clearance, bottom = Math.max(from.y + from.height, to.y + to.height) + clearance;
-  const routes = [around(plainLane, true), around(plainLane, false), around(top, true), around(bottom, false)];
-  const longest = lengthOf(sample(plain)) * detourStretch;
-  const clean = routes
-    .map(points => ({ points, samples: sample(points) }))
-    .filter(({ points, samples }) => lengthOf(samples) <= longest && !hitCount(samples, nodes, avoidSpacing.margin)
-      && !hitCount(sample(points.slice(1, -1)), [from, to]))
-    .sort((a, b) => lengthOf(a.samples) - lengthOf(b.samples));
-  return clean[0]?.points ?? plain;
-}
-
-/** Points along a polyline at most about `step` units apart, for testing it against nodes. */
-function sample(points: readonly Point[], step = 4): Point[] {
-  const out = [points[0]!];
-  for (let index = 1; index < points.length; index++) {
-    const a = points[index - 1]!, b = points[index]!;
-    const count = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / step));
-    for (let part = 1; part <= count; part++) out.push({ x: a.x + (b.x - a.x) * part / count, y: a.y + (b.y - a.y) * part / count });
-  }
-  return out;
-}
-
-/** An SVG path through `points` with each corner rounded to at most `radius`, less where a leg is too short for it. */
-function rounded(points: Point[], radius: number): string {
-  let d = `M${r(points[0]!.x)},${r(points[0]!.y)}`;
-  for (let index = 1; index < points.length - 1; index++) {
-    const before = points[index - 1]!, corner = points[index]!, after = points[index + 1]!;
-    const inLength = Math.hypot(corner.x - before.x, corner.y - before.y);
-    const outLength = Math.hypot(after.x - corner.x, after.y - corner.y);
-    const cut = Math.min(radius, inLength / 2, outLength / 2);
-    if (cut === 0) continue;
-    const entry = { x: corner.x - (corner.x - before.x) / inLength * cut, y: corner.y - (corner.y - before.y) / inLength * cut };
-    const exit = { x: corner.x + (after.x - corner.x) / outLength * cut, y: corner.y + (after.y - corner.y) / outLength * cut };
-    d += ` L${r(entry.x)},${r(entry.y)} Q${r(corner.x)},${r(corner.y)} ${r(exit.x)},${r(exit.y)}`;
-  }
-  const last = points[points.length - 1]!;
-  return `${d} L${r(last.x)},${r(last.y)}`;
+  const longest = lengthOf(plainPoints) * detourStretch;
+  const clean = [around(plainLane, true), around(plainLane, false), around(top, true), around(bottom, false)]
+    .map(curve => ({ curve, points: trace(curve) }))
+    .filter(({ points }) => lengthOf(points) <= longest && !hitCount(points, nodes, avoidSpacing.margin) && !hitCount(points, [from, to]))
+    .sort((a, b) => lengthOf(a.points) - lengthOf(b.points));
+  return clean[0]?.curve ?? plain;
 }
 
 /** Rounds a coordinate to a tenth, which keeps path strings short. */
@@ -1659,36 +1499,21 @@ export function pullPath(start: Point, end: Point, snapped: boolean): string {
   return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(into.x)},${r(into.y)} ${r(end.x)},${r(end.y)}`;
 }
 
-/** The midpoint along a wire's drawn `shape` (halfway by arc length), optionally displaced by endpoint drifts `from` and `to`. */
-export function routeMidpoint(shape: Shape, from: Point = { x: 0, y: 0 }, to: Point = { x: 0, y: 0 }): Point {
-  const raw = 'curve' in shape ? [shape.curve.start, ...shape.curve.segments.flat()] : shape.corners;
-  const last = raw.length - 1;
-  const moved = raw.map((point, index) => {
-    const share = last < 3 ? index / Math.max(1, last) : Math.min(1, Math.max(0, (index - 1) / (last - 2)));
-    return { x: point.x + from.x + (to.x - from.x) * share, y: point.y + from.y + (to.y - from.y) * share };
-  });
-  let pts: Point[];
-  if ('curve' in shape) {
-    const segments: [Point, Point, Point][] = [];
-    for (let index = 1; index < moved.length; index += 3) segments.push([moved[index]!, moved[index + 1]!, moved[index + 2]!]);
-    pts = trace({ start: moved[0]!, segments }, 8);
-  } else {
-    pts = moved;
-  }
-  const total = lengthOf(pts);
-  if (total <= 0) return pts[0] ?? { x: 0, y: 0 };
-  const half = total / 2;
+/** The midpoint along a wire's `curve` (halfway by arc length), bent by endpoint drifts `from` and `to` as `bentPath` bends it. */
+export function routeMidpoint(curve: Curve, from: Point = { x: 0, y: 0 }, to: Point = { x: 0, y: 0 }): Point {
+  const points = trace(bent(curve, from, to), 8);
+  const half = lengthOf(points) / 2;
   let walked = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1]!, b = pts[i]!;
-    const seg = Math.hypot(b.x - a.x, b.y - a.y);
-    if (walked + seg >= half) {
-      const t = seg > 0 ? (half - walked) / seg : 0;
+  for (let index = 1; index < points.length; index++) {
+    const a = points[index - 1]!, b = points[index]!;
+    const step = Math.hypot(b.x - a.x, b.y - a.y);
+    if (walked + step >= half) {
+      const t = step > 0 ? (half - walked) / step : 0;
       return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
     }
-    walked += seg;
+    walked += step;
   }
-  return pts[pts.length - 1]!;
+  return points.at(-1)!;
 }
 
 /** The arrowhead: its length along the wire and its half-width. */

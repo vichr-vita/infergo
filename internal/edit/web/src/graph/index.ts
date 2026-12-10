@@ -44,7 +44,7 @@ import { canvasItems, edgeItems, factGlyph, factItems, ruleItems, type CanvasCom
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
-  arrowPath, bentPath, boundsOf, busTrunks, busWireRoute, dockedResults, fileFrames, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, routeMidpoint, spacing, trunks, tuning, wireRoute,
+  arrowPath, bentPath, boundsOf, dockedResults, fileFrames, freeSpot, heldRoute, looseRoute, nearestFree, metrics, nameLines, nodeSize, organize, overlaps, placeAll, pullPath, rectAt, reconcile, routeMidpoint, spacing, trunks, tuning, wireRoute,
   type Measure, type NodeContent, type Rect, type Route, type Size,
 } from './layout';
 import { Dust, type Glow } from './dust';
@@ -1388,10 +1388,7 @@ class Canvas implements CanvasCommands {
    */
   #drawGroups(state: State) {
     const { graph, held, selection, isolated, fileFilter } = state;
-    const collapsed = this.#activeCollapsed(state);
-    const compact = this.#compactMap(state);
-    const compactFacts = compact ? new Set([...compact.ownerOf.keys()].map(factKey)) : undefined;
-    const frames = fileFrames(graph, this.#positions, this.#sizes, { collapsedFiles: collapsed, compactFacts });
+    const frames = this.#frames(state);
     const lineage = !held && hasSelection(selection) ? lineageOf(graph, selection) : undefined;
     const lineageFiles = new Set<string>();
     if (lineage) {
@@ -1772,11 +1769,19 @@ class Canvas implements CanvasCommands {
     this.#dust.changed();
   }
 
+  /** The passive frames of the expanded files, at their nodes' anchors. */
+  #frames(state: State) {
+    const compact = this.#compactMap(state);
+    const compactFacts = compact ? new Set([...compact.ownerOf.keys()].map(factKey)) : undefined;
+    return fileFrames(state.graph, this.#positions, this.#sizes, { collapsedFiles: this.#activeCollapsed(state), compactFacts });
+  }
+
   /**
    * Every wire's path, then its state, between the boxes the nodes draw
    * (#drawnRect). Every wire is drawn whole, from its source's out port to its
    * target's in port. A forward wire bends around the nodes and the elbow
-   * trunks it does not connect when it can do so cleanly, and a backward wire
+   * trunks it does not connect, and the heads of file frames, when it can do
+   * so cleanly, and a backward wire
    * goes around the nodes in its way when it can; one that still runs under a
    * node it does not connect is marked `.crosses` (#drawWireStates). With
    * `only`, just the wires touching those nodes are routed again, against the
@@ -1797,6 +1802,9 @@ class Canvas implements CanvasCommands {
     const rects = new Map<string, Rect>();
     for (const [key, rect] of places) rects.set(key, this.#drawnRect(key, rect)!);
     const trunkOf = trunks(graph, rects);
+    // A frame's head (its file label and collapse button) lies under the wires, so a detour keeps off it as off a trunk
+    // and leaves it to the pointer. Its label is measured in the fact font, a little larger than the label's own.
+    const heads = this.#frames(state).map(({ file, rect }): Rect => ({ x: rect.x + 10, y: rect.y + 4, width: this.#measure(file, 'fact') + 28, height: 16 }));
     // The unit a node belongs to: a docked result belongs to its rule, whose trunk is the wire's own.
     const unitOf = new Map<string, string>();
     for (const rule of graph.rules.keys()) for (const result of dockedResults(graph, rule, places)) unitOf.set(result, ruleKey(rule));
@@ -1806,7 +1814,6 @@ class Canvas implements CanvasCommands {
     const press = this.#press?.moved ? this.#press : undefined;
     const held = new Set(press ? [press.key, ...press.carried.map(result => result.key)] : []);
     const gliding = this.#motion.gliding;
-    const buses = gliding ? undefined : busTrunks(graph, rects, compact?.ownerOf);
     const clusterGroups = new Map<string, { id: string; from: string; to: string; edges: Edge[] }>();
     for (const edge of graph.edges) {
       if (edge.kind === 'produce' && compact?.ownerOf.has(edge.fact)) continue;
@@ -1836,29 +1843,16 @@ class Canvas implements CanvasCommands {
       if (!group) continue;
       const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
       const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
-      const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
+      const others = [...[...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]), ...heads];
       const produce = edge.kind === 'produce';
       const ofHeld = !gliding && (held.has(from) || held.has(to));
-      let route: Route | undefined;
-      let isBus = false;
-      if (gliding) {
-        route = looseRoute(source, target, produce);
-      } else if (ofHeld) {
-        route = heldRoute(source, target, produce);
-      } else if (!produce && buses) {
-        const broadcastX = buses.broadcast.get(from);
-        if (broadcastX !== undefined) route = busWireRoute(source, target, broadcastX, nodes);
-        if (!route) {
-          const aggregatorX = buses.aggregator.get(to);
-          if (aggregatorX !== undefined) route = busWireRoute(source, target, aggregatorX, nodes);
-        }
-        isBus = !!route;
-      }
-      route ??= wireRoute(source, target, produce, nodes, others);
+      const route = gliding ? looseRoute(source, target, produce)
+        : ofHeld ? heldRoute(source, target, produce)
+        : wireRoute(source, target, produce, nodes, others);
       this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
-      setAttributes(group, { 'data-edge': key, 'data-route': isBus ? 'bus' : undefined, 'data-cluster-wire': undefined, 'data-cluster-count': undefined });
+      setAttributes(group, { 'data-edge': key, 'data-cluster-wire': undefined, 'data-cluster-count': undefined });
     }
     if (!only) this.#clusterWires = new Map([...clusterGroups.values()].map(bucket => [`cluster-wire:${bucket.id}`, bucket]));
     for (const bucket of clusterGroups.values()) {
@@ -1883,7 +1877,7 @@ class Canvas implements CanvasCommands {
       if (!group) continue;
       const own = new Set([bucket.from, bucket.to, unitOf.get(bucket.from), unitOf.get(bucket.to)]);
       const nodes = [...rects].flatMap(([node, rect]) => own.has(node) ? [] : [rect]);
-      const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
+      const others = [...[...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]), ...heads];
       const ofHeld = !gliding && (held.has(bucket.from) || held.has(bucket.to));
       const route = gliding ? looseRoute(source, target, false)
         : ofHeld ? heldRoute(source, target, false)
@@ -1895,7 +1889,6 @@ class Canvas implements CanvasCommands {
       const tip = `${plural(count, 'wire')}: ${factNames.slice(0, 5).join(', ')}${factNames.length > 5 ? ', …' : ''}`;
       setAttributes(group, {
         'data-edge': undefined,
-        'data-route': undefined,
         'data-cluster-wire': bucket.id,
         'data-cluster-count': String(count),
         'data-tip': tip,
@@ -1920,7 +1913,7 @@ class Canvas implements CanvasCommands {
     const heldShape = !still && wire.held
       ? heldRoute({ ...wire.source, x: wire.source.x + from.x, y: wire.source.y + from.y }, target, wire.held.produce)
       : undefined;
-    const d = still ? wire.route.d : heldShape ? heldShape.d : bentPath(wire.route.shape, from, to);
+    const d = still ? wire.route.d : heldShape ? heldShape.d : bentPath(wire.route.curve, from, to);
     const [hit, line, head] = group.children;
     setAttributes(hit!, { d });
     setAttributes(line!, { d });
@@ -1928,7 +1921,7 @@ class Canvas implements CanvasCommands {
     if (wire.count && wire.count > 1) {
       const badge = group.querySelector<SVGGElement>('.wire-count');
       if (badge) {
-        const mid = heldShape ? routeMidpoint(heldShape.shape) : routeMidpoint(wire.route.shape, from, to);
+        const mid = heldShape ? routeMidpoint(heldShape.curve) : routeMidpoint(wire.route.curve, from, to);
         const text = String(wire.count);
         const w = Math.max(18, text.length * 6.5 + 10);
         const bg = badge.children[0]!;
