@@ -167,8 +167,10 @@ test('the Undo and Redo buttons are off until there is something to undo or redo
 test('a toast that was told the pointer entered it, and never that it left, still leaves once the pointer is elsewhere', async ({ app: page }) => {
   await page.locator('#graph-root').focus();
   await page.keyboard.press('n');
+  await expect(nameField(page)).toBeFocused();
   await page.keyboard.type('SpareRule');
   await page.keyboard.press('Enter');
+  await expect(ruleNode(page, 'SpareRule')).toBeFocused();
   await settled(page);
   await page.keyboard.press('Delete');
   await expect(toast(page)).toContainText('Deleted rule SpareRule');
