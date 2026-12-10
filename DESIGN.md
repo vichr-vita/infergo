@@ -58,7 +58,7 @@ its component recipes translate directly.
 | `--primary-border` | `--primary` at 32% | `--primary` at 48% | Border of a requested output. |
 | `--ring` | `--primary` | `--primary` | Focus ring. |
 | `--error-surface`, `--warning-surface`, `--success-surface`, `--info-surface` | the colour at 8% | the colour at 16% | Badge fills, danger hover. |
-| `--edge` | `#a1a1aa` | `oklch(0.86 0.07 255)` at 52% | Wires at rest. In Space mode a pale starlight blue. |
+| `--edge` | `#a1a1aa` | `oklch(0.86 0.07 255)` at 38% | Wires at rest. In Space mode a pale starlight blue. |
 | `--canvas-dot` | `#e4e4e7` | white at 9% | The canvas dot grid. Space mode draws no grid. |
 | `--star`, `--star-warm`, `--star-cool` | none | `#fff`, `#ffe3c2`, `#c9dcff` | Stars in the sky, mostly `--star`. |
 | `--nebula-cool`, `--nebula-warm` | none | `oklch(0.3 0.12 264)` at 42%, `oklch(0.3 0.1 318)` at 30% | The two clouds of colour behind the stars. |
@@ -242,8 +242,8 @@ zooming out is one look that loses detail gradually, never a second mode.
   name holds 10 px inside its own pill, which grows where it has room. Where
   the whole name does not fit, the pill shows a shortened name or none, inputs
   and requested outputs first. A pill with no room for a name keeps its
-  detail size and look and shows a `--muted-foreground` ellipsis at 10 px, so
-  it never reads as a placeholder. No two nodes overlap at any zoom, and the
+  detail size and quiet pill look (retaining requested-output tint and finding
+  dots), with no ellipsis noise. No two nodes overlap at any zoom, and the
   looks never change while panning.
   Pointing at, focusing, or selecting a fact shows its whole name at once,
   above its neighbours. Doing so to a rule names those of its facts whose
@@ -268,13 +268,47 @@ screen size at any zoom. The delete question opens beside its node.
   `crosshair`. Its hit area is 20 px.
 - A wire is a 1.5 px `--edge` line from the source's right edge to the target's
   left edge, with a small arrowhead and no label. Forward wires are horizontal
-  curves. A wire into a result stacked under its rule is an elbow, like a
-  branch in a tree view. Backward wires turn with rounded corners. Wires at rest
-  paint under the nodes and never cross the nodes they join.
+  curves; high-fan-out broadcast facts (4+ forward reads) and high-fan-in
+  aggregator rules (5+ forward reads) share parallel orthogonal vertical trunks
+  ("buses") with rounded corners when the corridor is clear, falling back to
+  curves otherwise. A wire into a result stacked under its rule is an elbow,
+  like a branch in a tree view. Backward wires turn with rounded corners. Wires
+  at rest paint under the nodes and never cross the nodes they join.
 - Every wire is drawn whole, from port to port, at every zoom and during every
-  drag: never cut into ends, never hidden. A wire that runs under a node it
-  does not join, and a wire that is lit, selected, pointed at, or in error, is
-  also drawn above the nodes at 60%, so it never disappears under one.
+  drag: never cut into ends, never hidden at rest unless the author explicitly
+  folds a high-degree hub (6+ fan-out or fan-in). A foldable hub carries a
+  corner degree badge (and an inspector header toggle) that hides its resting
+  read wires; error/cycle wires stay visible, and hovering, focusing, or
+  selecting the hub or a connected node (or tracing a lineage through it)
+  immediately unfurls the relevant wires above the nodes. Resting wires
+  (including those that run under a node they do not join) paint beneath the
+  nodes; only active wires (lit, selected, pointed at, in a selected lineage,
+  fresh, in error, or on a cycle) are also drawn above the nodes at 60%, so they
+  never disappear under one.
+- Multi-file rulesets organize each Go file's rules into coherent vertical
+  bands and draw whisper-quiet passive frames (`1 px` `--border`, `10 px` mono
+  label in the top-left corner that toggles file scope, plus a collapse button
+  beside it) beneath the wires. Any frame that overlaps another file's frame or
+  encloses a rule from another file auto-hides, so manual node placement never
+  produces broken boxes.
+- Collapsing a file in a multi-file ruleset folds its rules and exclusively
+  produced derived facts into one 44 px cluster card (`file-code-2` tile, mono
+  filename, rule count pill, diagnostic badge if any member has problems, and an
+  expand button; double-click also expands). Shared inputs remain outside on the
+  left. External wires touching a collapsed cluster group by endpoint pair into
+  a single port-to-port wire with a midpoint count pill when multiple edges
+  merge, carrying error or cycle styling whenever any member edge does. Dragging
+  a cluster card translates every member's saved layout anchor together, and
+  selecting, finding, or editing a hidden member auto-expands its cluster.
+- Compact results (toolbar toggle `fold-vertical`, shortcut `C`, off by default)
+  is a view-only density toggle that folds 1:1 derived facts (neither inputs nor
+  requested outputs) into an inline strip of mono chips inside their producer
+  rule card (54 px tall), hiding the produce elbows and routing downstream reads
+  from the producer rule's right edge. Clicking a chip opens the Fact inspector
+  and hovering highlights that fact; dragging a compact rule carries its folded
+  facts' layout anchors unchanged. Compact results, collapsed files, and folded
+  hubs persist per ruleset in browser preferences without changing
+  `infergo.layout.json`.
 - A wire under the pointer, touching the selected node, or touching the hovered
   node is `--primary`, and the
   selected wire is `--primary` at 2 px. A wire on a cycle or with a type
@@ -341,7 +375,8 @@ moving. It always comes back to exactly the saved position.
 
 The toolbar floats at the left of the canvas, vertically centred: a `--card`
 surface with a border, `--radius-xl`, `--shadow-md`, and 4 px padding. It
-holds the Rule and Input tiles, a divider, and Organize (`workflow`). A tile is
+holds the Rule and Input tiles, a divider, Organize (`workflow`), and Compact
+results (`fold-vertical`). A tile is
 48 px wide, a miniature rule card or fact pill over a 10 px label, with cursor
 `grab`. Dragging one carries a ghost of its naming form with a dashed
 `--primary` border. Where it cannot drop, the ghost turns

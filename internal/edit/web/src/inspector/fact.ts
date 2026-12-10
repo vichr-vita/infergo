@@ -1,7 +1,7 @@
 // The inspector's fact view: the kind icon and name, the type, the Requested
 // output switch, the rules that produce and read the fact, its problems, and
 // Edit, Rename, and (for an input) Delete in the action row at the top.
-import { deleteNote, type FactInfo } from '../derive';
+import { deleteNote, factKey, hubDegree, isFoldableHub, type FactInfo } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
 import type { Shell } from '../region';
 import { diagnosticsFor, type State, type Store } from '../store';
@@ -122,6 +122,9 @@ export function factView(store: Store, shell: Shell): FactView {
 
   function render(state: State, info: FactInfo) {
     current = info;
+    head.setIsolated(state.isolated);
+    const key = factKey(info.name);
+    head.setFoldHub(isFoldableHub(state.graph, key) ? { key, degree: hubDegree(state.graph, key), folded: state.foldedHubs.has(key) } : undefined);
     const glyph = factGlyph(info);
     setGlyph(head.glyph, glyph);
     head.glyph.dataset.tone = glyph === 'flag' ? 'primary' : glyph === 'circle-alert' ? 'error' : '';

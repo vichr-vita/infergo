@@ -2,7 +2,7 @@
 // and the file and line), the requirement (edited in place), the rule's
 // problems, and Reads and Results as chips with the Add read picker and the
 // Add result form.
-import { addReadOp, deleteNote } from '../derive';
+import { addReadOp, deleteNote, hubDegree, isFoldableHub, ruleKey } from '../derive';
 import { h, holdsFocus, setText } from '../dom';
 import { icon } from '../icons';
 import type { Diagnostic, Fix, Op, Rule } from '../protocol';
@@ -343,6 +343,9 @@ export function ruleView(store: Store, shell: Shell): RuleView {
 
   function render(state: State, rule: Rule) {
     current = rule;
+    head.setIsolated(state.isolated);
+    const key = ruleKey(rule.id);
+    head.setFoldHub(isFoldableHub(state.graph, key) ? { key, degree: hubDegree(state.graph, key), folded: state.foldedHubs.has(key) } : undefined);
     types.replaceChildren(...modelTypes(state.model).map(type => h('option', { value: type })));
     setText(head.title, rule.id);
     setText(where, `${rule.file}:${rule.line}`);

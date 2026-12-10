@@ -4,14 +4,14 @@
 // click, keyboard) and every server call. README.md has a worked example.
 import type { Api, Connection, Result } from './api';
 import {
-  addReadOp, deriveGraph, edgeKey, renamedFact, renamedRule, sameOp, verdict, verdictMessage, verdicts,
-  type Edge, type Graph, type Verdict,
+  addReadOp, clusterForNode, deriveGraph, edgeKey, factKey, isFoldableHub, renamedFact, renamedRule, ruleFiles, ruleKey, sameOp, verdict, verdictMessage, verdicts,
+  type Edge, type FactInfo, type Graph, type Verdict,
 } from './derive';
 import type {
-  ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Values,
+  ApplyReply, Change, Check, Diagnostic, Fact, History, Layout, Model, Op, OpenReply, OpenRequest, Receipt, Refusal, Rule, Values,
 } from './protocol';
 
-export type { Edge, Graph, Verdict, Wire } from './derive';
+export type { CompactMap, Edge, FileScope, Graph, Lineage, Verdict, Wire } from './derive';
 
 /**
  * The diff shown before anything is written. `loading` until the server
@@ -86,6 +86,16 @@ export type State = {
   writing: number;
   /** The header's Find text, trimmed and lower-cased. Regions filter with matchesQuery. */
   query: string;
+  /** Whether the selected node's causal lineage is isolated on the canvas (F). Cleared when selection clears. */
+  isolated: boolean;
+  /** Active file scope paths selected in the top bar. Empty means all files. */
+  fileFilter: ReadonlySet<string>;
+  /** Foldable hub node keys (`fact:...` or `rule:...`) whose resting wires are hidden. */
+  foldedHubs: ReadonlySet<string>;
+  /** View-only Compact Results mode: 1:1 derived facts fold into their producer rule cards. */
+  compactResults: boolean;
+  /** View-only collapsed Go source files rendered as cluster meta-nodes (only active with >= 2 rule-bearing files). */
+  collapsedFiles: ReadonlySet<string>;
 };
 
 type Watcher = { run(state: State): void };
@@ -122,7 +132,8 @@ export class Store {
     this.#state = {
       model, graph, valuesEnabled: false, history: { entries: [], cursor: 0 },
       selection: {}, connection: 'connecting', backend: api.kind, writing: 0,
-      query: '',
+      query: '', isolated: false, fileFilter: new Set(), foldedHubs: new Set(),
+      compactResults: false, collapsedFiles: new Set(),
     };
   }
 
@@ -179,7 +190,26 @@ export class Store {
     const current = this.#state.selection;
     const same = current.rule === selection.rule && current.fact === selection.fact
       && (current.edge && selection.edge ? edgeKey(current.edge) === edgeKey(selection.edge) : current.edge === selection.edge);
-    if (!same) this.#set({ selection: { ...selection } });
+    const nextIsolated = hasSelection(selection) ? this.#state.isolated : false;
+    const nextCollapsed = this.#expandForKeys(selectionKeys(selection));
+    if (!same || nextIsolated !== this.#state.isolated || nextCollapsed) {
+      this.#set({
+        selection: same ? current : { ...selection },
+        isolated: nextIsolated,
+        ...(nextCollapsed ? { collapsedFiles: nextCollapsed } : {}),
+      });
+    }
+  }
+
+  /** Turns lineage isolation on or off. Has no effect when nothing is selected. */
+  setIsolated(isolated: boolean) {
+    const next = isolated && hasSelection(this.#state.selection);
+    if (next !== this.#state.isolated) this.#set({ isolated: next });
+  }
+
+  /** Toggles lineage isolation for the current selection. */
+  toggleIsolate() {
+    this.setIsolated(!this.#state.isolated);
   }
 
   /** Lights one fact everywhere, or clears the light. */
@@ -194,7 +224,12 @@ export class Store {
     const info = this.#state.graph.facts.get(fact);
     if (!info) return;
     this.#previewSeq++;
-    this.#set({ held: { fact: { name: info.name, type: info.type }, verdicts: verdicts(this.#state.graph, fact) }, preview: undefined });
+    const nextCollapsed = this.#expandForKeys([factKey(fact)]);
+    this.#set({
+      held: { fact: { name: info.name, type: info.type }, verdicts: verdicts(this.#state.graph, fact) },
+      preview: undefined,
+      ...(nextCollapsed ? { collapsedFiles: nextCollapsed } : {}),
+    });
   }
 
   /** Aims the held fact at a rule, or at nothing. A valid target gets a preview; an invalid one only its verdict. */
@@ -207,7 +242,8 @@ export class Store {
       return;
     }
     const result = held.verdicts.get(rule) ?? verdict(this.#state.graph, held.fact.name, rule);
-    this.#set({ held: { ...held, over: rule, verdict: result } });
+    const nextCollapsed = this.#expandForKeys([ruleKey(rule)]);
+    this.#set({ held: { ...held, over: rule, verdict: result }, ...(nextCollapsed ? { collapsedFiles: nextCollapsed } : {}) });
     if (result.ok) void this.#requestPreview(addReadOp(this.#state.graph, held.fact.name, rule));
     else { this.#previewSeq++; this.#set({ preview: undefined }); }
   }
@@ -333,11 +369,137 @@ export class Store {
     if (query !== this.#state.query) this.#set({ query });
   }
 
+  /**
+   * Toggles `file` in the top-bar file scope. Single click (`multi = false`)
+   * selects just that file, or clears the filter when it is already the only
+   * active file. Multi-select (`multi = true`, Shift/Cmd/Ctrl-click) adds or
+   * removes `file` without disturbing other active files.
+   */
+  toggleFileFilter(file: string, multi = false) {
+    if (!this.#state.model.files.some(entry => entry.path === file)) return;
+    const current = this.#state.fileFilter;
+    const next = new Set<string>(multi ? current : []);
+    if (multi) {
+      if (next.has(file)) next.delete(file);
+      else next.add(file);
+    } else if (!(current.size === 1 && current.has(file))) {
+      next.add(file);
+    }
+    this.#set({ fileFilter: next });
+  }
+
+  /** Replaces the active file scope with `files` (keeping only files present in the model). */
+  setFileFilter(files: Iterable<string>) {
+    const known = new Set(this.#state.model.files.map(entry => entry.path));
+    const next = new Set<string>();
+    for (const file of files) if (known.has(file)) next.add(file);
+    const current = this.#state.fileFilter;
+    if (next.size === current.size && [...next].every(file => current.has(file))) return;
+    this.#set({ fileFilter: next });
+  }
+
+  /** Clears the active file scope. */
+  clearFileFilter() {
+    if (this.#state.fileFilter.size) this.#set({ fileFilter: new Set() });
+  }
+
+  /** Toggles resting-wire folding for hub node `key` (`fact:...` or `rule:...`). */
+  toggleFoldHub(key: string) {
+    const current = this.#state.foldedHubs;
+    if (!current.has(key) && !isFoldableHub(this.#state.graph, key)) return;
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    this.#set({ foldedHubs: next });
+  }
+
+  /** Replaces folded hubs with `keys`, keeping only keys that are foldable hubs in the current graph. */
+  setFoldedHubs(keys: Iterable<string>) {
+    const next = new Set<string>();
+    for (const key of keys) if (isFoldableHub(this.#state.graph, key)) next.add(key);
+    const current = this.#state.foldedHubs;
+    if (next.size === current.size && [...next].every(key => current.has(key))) return;
+    this.#set({ foldedHubs: next });
+  }
+
+  /** Unfolds all folded hub nodes. */
+  unfoldAllHubs() {
+    if (this.#state.foldedHubs.size) this.#set({ foldedHubs: new Set() });
+  }
+
+  /** Toggles view-only Compact Results mode. */
+  toggleCompactResults() {
+    this.setCompactResults(!this.#state.compactResults);
+  }
+
+  /** Sets view-only Compact Results mode on or off. */
+  setCompactResults(on: boolean) {
+    if (this.#state.compactResults !== on) this.#set({ compactResults: on });
+  }
+
+  /** Toggles collapsed file cluster state for `file` (requires >= 2 rule-bearing files to collapse). */
+  toggleCollapseFile(file: string) {
+    const current = this.#state.collapsedFiles;
+    if (current.has(file)) {
+      this.expandFile(file);
+      return;
+    }
+    const activeFiles = ruleFiles(this.#state.graph);
+    if (activeFiles.size < 2 || !activeFiles.has(file)) return;
+    const next = new Set(current);
+    next.add(file);
+    const clearSelection = selectionKeys(this.#state.selection).some(key => clusterForNode(this.#state.graph, key, next) === file);
+    this.#set({
+      collapsedFiles: next,
+      ...(clearSelection ? { selection: {}, isolated: false } : {}),
+    });
+  }
+
+  /** Replaces collapsed files with `files`, keeping only rule-bearing files when >= 2 rule-bearing files exist. */
+  setCollapsedFiles(files: Iterable<string>) {
+    const activeFiles = ruleFiles(this.#state.graph);
+    const next = new Set<string>();
+    if (activeFiles.size >= 2) {
+      for (const file of files) if (activeFiles.has(file)) next.add(file);
+    }
+    const current = this.#state.collapsedFiles;
+    if (next.size === current.size && [...next].every(file => current.has(file))) return;
+    this.#set({ collapsedFiles: next });
+  }
+
+  /** Expands one collapsed file cluster if currently collapsed. */
+  expandFile(file: string) {
+    if (!this.#state.collapsedFiles.has(file)) return;
+    const next = new Set(this.#state.collapsedFiles);
+    next.delete(file);
+    this.#set({ collapsedFiles: next });
+  }
+
+  /** Expands all collapsed file clusters. */
+  expandAllFiles() {
+    if (this.#state.collapsedFiles.size) this.#set({ collapsedFiles: new Set() });
+  }
+
   setScenario(scenario?: string) {
     this.#set({ scenario });
   }
 
   // ---- Internals -----------------------------------------------------------
+
+  /** Returns an updated `collapsedFiles` set with any file containing `keys` expanded, or undefined if none needed expanding. */
+  #expandForKeys(keys: Iterable<string>): ReadonlySet<string> | undefined {
+    const current = this.#state.collapsedFiles;
+    if (!current.size) return undefined;
+    let next: Set<string> | undefined;
+    for (const key of keys) {
+      const file = clusterForNode(this.#state.graph, key, current);
+      if (file) {
+        next ??= new Set(current);
+        next.delete(file);
+      }
+    }
+    return next;
+  }
 
   #set(patch: Partial<State>) {
     this.#state = { ...this.#state, ...patch };
@@ -376,7 +538,12 @@ export class Store {
   // and a redo the one the undo took away, once the model has caught up with the reply.
   async #write(action: 'apply' | 'undo' | 'redo', send: () => Promise<Result<ApplyReply>>, op?: Op): Promise<Result<ApplyReply>> {
     const selection = this.#state.selection;
-    this.#set({ writing: this.#state.writing + 1 });
+    const opKeys = op ? [
+      ...aboutOf(op).flatMap(selectionKeys),
+      ...(op.op === 'add_rule' && op.after ? [ruleKey(op.after)] : []),
+    ] : [];
+    const nextCollapsed = opKeys.length ? this.#expandForKeys(opKeys) : undefined;
+    this.#set({ writing: this.#state.writing + 1, ...(nextCollapsed ? { collapsedFiles: nextCollapsed } : {}) });
     const result = await send();
     if (result.kind !== 'ok') {
       this.#set({ writing: this.#state.writing - 1, notice: noticeFor(result) });
@@ -436,11 +603,23 @@ export class Store {
   // or fact is checked against it, so no region ever sees a dangling name.
   #onModel(model: Model) {
     const graph = deriveGraph(model);
-    const { selection, highlight, held, preview } = this.#state;
+    const { selection, highlight, held, preview, isolated, fileFilter, foldedHubs, collapsedFiles } = this.#state;
+    const nextSelection = followSelection(selection, this.#state.graph, graph);
+    const knownFiles = new Set(model.files.map(entry => entry.path));
+    const activeRuleFiles = ruleFiles(graph);
+    const prunedFiles = [...fileFilter].filter(file => knownFiles.has(file));
+    const prunedHubs = [...foldedHubs].filter(key => isFoldableHub(graph, key));
+    const prunedCollapsed = activeRuleFiles.size >= 2
+      ? [...collapsedFiles].filter(file => activeRuleFiles.has(file))
+      : [];
     const next: Partial<State> = {
       model, graph,
-      selection: followSelection(selection, this.#state.graph, graph),
+      selection: nextSelection,
+      isolated: hasSelection(nextSelection) ? isolated : false,
       highlight: highlight && graph.facts.has(highlight) ? highlight : undefined,
+      ...(prunedFiles.length !== fileFilter.size ? { fileFilter: new Set(prunedFiles) } : {}),
+      ...(prunedHubs.length !== foldedHubs.size ? { foldedHubs: new Set(prunedHubs) } : {}),
+      ...(prunedCollapsed.length !== collapsedFiles.size ? { collapsedFiles: new Set(prunedCollapsed) } : {}),
     };
     let previewOp = preview?.op;
     if (held) {
@@ -472,6 +651,14 @@ type WriteContext = {
   /** The rules and facts the op named, nearest first. */
   about: readonly Selection[];
 };
+
+/** Canvas node keys referenced by a selection. */
+function selectionKeys(selection: Selection): string[] {
+  if (selection.rule) return [ruleKey(selection.rule)];
+  if (selection.fact) return [factKey(selection.fact)];
+  if (selection.edge) return [ruleKey(selection.edge.rule), factKey(selection.edge.fact)];
+  return [];
+}
 
 /** The rules and facts an op is about, nearest first: a renamed thing by its new name, then its old one. */
 function aboutOf(op: Op): Selection[] {
@@ -572,9 +759,38 @@ export function canRedo(state: State): boolean {
   return state.history.cursor < state.history.entries.length;
 }
 
+/** True when any rule, fact, or edge is selected. */
+export function hasSelection(selection: Selection): boolean {
+  return !!(selection.rule || selection.fact || selection.edge);
+}
+
 /** Whether a name or any of the given texts contains the Find query. Empty query matches everything. */
-export function matchesQuery(state: State, ...texts: string[]): boolean {
-  return !state.query || texts.some(text => text.toLocaleLowerCase().includes(state.query));
+export function matchesQuery(state: State, ...texts: (string | undefined)[]): boolean {
+  return !state.query || texts.some(text => !!text && text.toLocaleLowerCase().includes(state.query));
+}
+
+/** Whether a rule matches the Find query by name, source file, or requirement. */
+export function matchesRule(state: State, rule: Rule): boolean {
+  return matchesQuery(state, rule.id, rule.file, rule.requirement);
+}
+
+/** Whether a fact matches the Find query by name or Go type. */
+export function matchesFact(state: State, info: FactInfo): boolean {
+  return matchesQuery(state, info.name, info.type);
+}
+
+/** Whether a canvas node key (`rule:...` or `fact:...`) matches the Find query. */
+export function matchesNode(state: State, key: string): boolean {
+  if (!state.query) return true;
+  if (key.startsWith('rule:')) {
+    const rule = state.graph.rules.get(key.slice('rule:'.length));
+    return rule ? matchesRule(state, rule) : false;
+  }
+  if (key.startsWith('fact:')) {
+    const info = state.graph.facts.get(key.slice('fact:'.length));
+    return info ? matchesFact(state, info) : false;
+  }
+  return matchesQuery(state, key);
 }
 
 /** Rules that can take the held fact, in source order. Keyboard aim steps through these. */

@@ -43,6 +43,16 @@
    shortcut: a layer per node, fine for the tens of nodes a ruleset has; give layers only to the nodes that are
    moving when rulesets reach many hundreds. */
 :root[data-theme="space"] .graph-nodes .node { will-change: transform; }
+:root[data-theme="space"] .graph-group {
+  border-color: color-mix(in oklab, var(--border) 68%, transparent);
+  background: color-mix(in oklab, var(--card) 20%, transparent);
+}
+:root[data-theme="space"] .graph-group.active { border-color: var(--primary-border); }
+:root[data-theme="space"] .node-hub[aria-pressed="true"] { box-shadow: 0 0 10px -2px var(--primary-border); }
+:root[data-theme="space"] .node-cluster { border-color: color-mix(in oklab, var(--border) 90%, var(--primary-border) 10%); }
+:root[data-theme="space"] .node-cluster.active { border-color: var(--primary-border); }
+:root[data-theme="space"] .node-compact-result.selected,
+:root[data-theme="space"] .node-compact-result[aria-pressed="true"] { box-shadow: 0 0 10px -3px var(--primary-border); }
 
 /* A node lights up under the pointer, more in hand, and most when selected; its dust brightens with it (dust.ts,
    glowLight). One ladder of glows: the pointer in --star-glow, the hand in --glow, the selection in --primary-border,
@@ -78,12 +88,23 @@
    point of light, and it grows into the port itself under the pointer, on focus, and on selection. Touch screens
    keep the port, which is their handle. Zoomed out furthest, where a node is only an outline, the outline glows. */
 @media (pointer: fine) {
-  :root[data-theme="space"] .node:not(:hover, :focus-visible, .selected, .source, .dim) .port-out {
+  :root[data-theme="space"] .node:not(:hover, :focus-visible, .selected, .source, .dim, .isolated-out, .scope-boundary) .port-out {
     opacity: 1;
     scale: 0.75;
     border-color: transparent;
     background: var(--star-cool);
     box-shadow: 0 0 9px 2px var(--star-glow);
+  }
+  /* In the overview tier, dim resting stars (especially on unnamed pills) so dense bundles stay calm. */
+  :root[data-theme="space"] .graph-viewport.overview .node:not(:hover, :focus-visible, .selected, .source, .dim, .isolated-out, .scope-boundary, .near, .lineage) .port-out {
+    opacity: 0.45;
+    scale: 0.65;
+    box-shadow: 0 0 4px 1px var(--star-glow);
+  }
+  :root[data-theme="space"] .graph-viewport.overview .node-fact:not(.rest, .named, :hover, :focus-visible, .selected, .source, .dim, .isolated-out, .scope-boundary, .near, .lineage) .port-out {
+    opacity: 0.25;
+    scale: 0.55;
+    box-shadow: none;
   }
 }
 :root[data-theme="space"] .graph-viewport.far .graph-nodes .node:not(.selected) {

@@ -7,7 +7,7 @@
 // carries a renamed node's position to its new name. Organize is the one
 // thing that lays out everything, with dagre left to right.
 import { Graph as Dagre, layout as dagreLayout, type EdgeLabel, type GraphLabel, type NodeLabel } from '@dagrejs/dagre';
-import { factKey, nodeKeys, renamedFact, renamedRule, ruleKey, type Graph } from '../derive';
+import { compactableFacts, factKey, hubFoldThreshold, nodeKeys, renamedFact, renamedRule, ruleKey, type Graph } from '../derive';
 import type { Point } from '../protocol';
 
 export type { Point } from '../protocol';
@@ -15,7 +15,7 @@ export type Size = { width: number; height: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 
 /** The fonts nodes draw their text in. graph.css uses the same sizes. */
-export type Font = 'rule' | 'fact' | 'badge';
+export type Font = 'rule' | 'fact' | 'badge' | 'chip';
 export type Measure = (text: string, font: Font) => number;
 
 /**
@@ -31,6 +31,16 @@ export const metrics = {
     lead: 1 + 8 + 20 + 8,
     /** Right padding and border. The Edit button sits on the card's top edge, so it takes no room. */
     trail: 12 + 1,
+    /** Height of a rule card carrying inline compact result chips. */
+    compactHeight: 54,
+    /** Left/right border + padding enclosing the inline compact result strip (1 + 8 + 12 + 1). */
+    compactPadX: 1 + 8 + 12 + 1,
+    /** Border + horizontal padding of one inline compact result chip (1 + 5 each side). */
+    chipPadX: 12,
+    /** Gap between adjacent inline compact result chips. */
+    chipGap: 4,
+    /** Extra width inside a chip carrying a diagnostic dot (6 px dot + 4 px gap). */
+    chipDot: 10,
   },
   fact: {
     height: 26, minWidth: 72, maxWidth: 320,
@@ -39,6 +49,15 @@ export const metrics = {
     /** Right padding and border. */
     trail: 12 + 1,
   },
+  cluster: {
+    height: 44, minWidth: 168, maxWidth: 320,
+    /** Border (1), left padding (10), 20 px file icon tile, and gap (8). */
+    lead: 1 + 10 + 20 + 8,
+    /** Gap (8), count pill padding+border (14), gap (8), 24 px expand button, right padding (8), border (1), font-weight slack (4). */
+    trail: 8 + 14 + 8 + 24 + 8 + 1 + 4,
+    /** Flex gap before the optional problem badge on a cluster card. */
+    problemGap: 8,
+  },
   /** A problem badge: at least 18 px, 4 px padding each side, and the gap before it (the node's flex gap). */
   badge: { minWidth: 18, pad: 8, gap: 6 },
   slack: 1,
@@ -46,8 +65,9 @@ export const metrics = {
 
 /** What a node's size depends on. */
 export type NodeContent =
-  | { kind: 'rule'; name: string; problems: number }
-  | { kind: 'fact'; name: string; problems: number };
+  | { kind: 'rule'; name: string; problems: number; compactResults?: readonly { name: string; problem?: boolean }[] }
+  | { kind: 'fact'; name: string; problems: number }
+  | { kind: 'cluster'; file: string; ruleCount: number; problems: number };
 
 function badgeWidth(count: string, measure: Measure): number {
   return Math.max(metrics.badge.minWidth, measure(count, 'badge') + metrics.badge.pad);
@@ -59,13 +79,30 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
  * The size of a node: fixed height, width fitted to its whole name between the
  * bounds, rounded up to whole pixels. A rule's problem count is a badge on its
  * corner and its Edit button sits on the card's top edge, so a finding
- * appearing or the pointer arriving never changes its width. A fact makes room
- * for a badge only while it has one.
+ * appearing or the pointer arriving never changes its width. In Compact Results
+ * mode, a rule card carrying inline result chips grows to `compactHeight` and
+ * widens if needed to hold its chips without truncation. A fact makes room for
+ * a badge only while it has one.
  */
 export function nodeSize(content: NodeContent, measure: Measure): Size {
   if (content.kind === 'rule') {
-    const { height, minWidth, maxWidth, lead, trail } = metrics.rule;
-    const width = lead + measure(content.name, 'rule') + trail + metrics.slack;
+    const { height, minWidth, maxWidth, lead, trail, compactHeight, compactPadX, chipPadX, chipGap, chipDot } = metrics.rule;
+    const headWidth = lead + measure(content.name, 'rule') + trail + metrics.slack;
+    if (!content.compactResults?.length) {
+      return { width: Math.ceil(clamp(headWidth, minWidth, maxWidth)), height };
+    }
+    let stripWidth = compactPadX + metrics.slack;
+    content.compactResults.forEach((item, index) => {
+      if (index > 0) stripWidth += chipGap;
+      stripWidth += Math.ceil(measure(item.name, 'chip')) + chipPadX + (item.problem ? chipDot : 0) + metrics.slack;
+    });
+    return { width: Math.ceil(clamp(Math.max(headWidth, stripWidth), minWidth, maxWidth)), height: compactHeight };
+  }
+  if (content.kind === 'cluster') {
+    const { height, minWidth, maxWidth, lead, trail, problemGap } = metrics.cluster;
+    const countLabel = `${content.ruleCount} ${content.ruleCount === 1 ? 'rule' : 'rules'}`;
+    const badge = content.problems ? badgeWidth(String(content.problems), measure) + problemGap : 0;
+    const width = lead + measure(content.file, 'fact') + measure(countLabel, 'badge') + badge + trail + metrics.slack;
     return { width: Math.ceil(clamp(width, minWidth, maxWidth)), height };
   }
   const { height, minWidth, maxWidth, lead, trail } = metrics.fact;
@@ -94,15 +131,62 @@ export function nameLines(name: string): [string] | [string, string] {
 /** Spacing of Organize and of placing a new node beside its neighbours, in canvas units. */
 export const spacing = {
   /** Gap between a rule and a fact it produces that is not stacked under it (a second producer's result). */
-  produce: 24,
-  /** Gap between a fact and a rule that reads it: where one step hands over to the next. */
-  read: 40,
-  /** Vertical gap between units stacked in one column. */
-  node: 16,
+  produce: 36,
+  /** Base gap between a fact and a rule that reads it: where one step hands over to the next. */
+  read: 56,
+  /** Base vertical gap between units stacked in one column. */
+  node: 32,
+  /** Base vertical gap between parallel wire lanes dagre reserves inside a column. */
+  edge: 16,
+  /** Minimum vertical gap kept between disconnected components of the graph. */
+  component: 64,
+  /** Minimum vertical gap kept between file bands in a multi-file ruleset. */
+  band: 48,
   /** Clear space kept around a placed node, and between nodes Organize packs side by side. */
   clearance: 12,
   /** A rule's results stack under it: indented this far from the rule's left edge, `gap` apart. */
   stack: { indent: 16, gap: 6 },
+};
+
+/** Soft padding around a file's rules and docked results for its passive background frame. */
+export const framePadding = { top: 24, right: 14, bottom: 12, left: 14 };
+
+/** Shared-trunk ("bus") orthogonal wire routing thresholds and geometry. */
+export const bus = {
+  /** Minimum forward read wires leaving a fact to route along a shared broadcast trunk. */
+  fanOut: 4,
+  /** Minimum forward read wires entering a rule to route along a shared collector trunk. */
+  fanIn: 5,
+  /** Horizontal offset between parallel trunks sharing a channel. */
+  laneGap: 9,
+  /** Minimum horizontal leg leaving a source port or entering a target arrowhead. */
+  minStub: 14,
+  /** Corner radius of orthogonal bus bends. */
+  radius: 6,
+  /** Minimum clearance a vertical trunk keeps from unrelated obstacle nodes. */
+  margin: 8,
+};
+
+/**
+ * Extra spread Organize adds when a layer is wide or many wires cross a rank
+ * boundary. Small and narrow graphs keep the base `spacing`; high-breadth,
+ * high-fan-out graphs open wider corridors so curves clear adjacent cards.
+ */
+export const spread = {
+  /** Forward wires crossing a rank boundary before horizontal spread grows past `spacing.read`. */
+  wireThreshold: 10,
+  /** Units in a rank before breadth adds extra horizontal and vertical spread. */
+  breadthThreshold: 7,
+  /** Extra horizontal gap per unit of boundary pressure. */
+  readPerWire: 3.5,
+  /** Maximum extra horizontal gap added to `spacing.read` (at most 56 + 124 = 180). */
+  maxExtraRead: 124,
+  /** Extra vertical unit gap per unit of vertical crowding (at most 32 + 16 = 48). */
+  nodePerUnit: 2,
+  maxExtraNode: 16,
+  /** Extra vertical edge-lane gap per unit of vertical crowding (at most 16 + 8 = 24). */
+  edgePerUnit: 1,
+  maxExtraEdge: 8,
 };
 
 /** The rect of a node at a position. */
@@ -125,14 +209,14 @@ export function boundsOf(rects: Iterable<Rect>): Rect | undefined {
 }
 
 /** A wire of the canvas as a directed pair of node keys, and whether it is a produce (rule to its result). */
-type Wire = { from: string; to: string; produce: boolean };
+type Wire = { from: string; to: string; produce: boolean; weight?: number };
 
-/** Wires of the canvas: rule to each fact it produces, fact to each rule that reads it. */
-function wiresOf(graph: Graph): Wire[] {
-  return graph.edges.map(edge => edge.kind === 'produce'
-    ? { from: ruleKey(edge.rule), to: factKey(edge.fact), produce: true }
-    : { from: factKey(edge.fact), to: ruleKey(edge.rule), produce: false });
-}
+/** Dagre edge weights used by Organize to favour local domain chains over broadcast/sink hubs. */
+export const orderingWeights = {
+  hub: 0.15,
+  crossFile: 1,
+  sameFile: 3,
+};
 
 /** The dagre settings Organize orders nodes with. Exported so experiments can compare settings. */
 export type Tuning = {
@@ -178,9 +262,10 @@ export type Tuning = {
  * But longest-path puts every unit nothing reads in the last column, so a rule
  * just added after CompanyBonus landed at the far right with a wire across the
  * canvas. `sinksAfterReads` puts such a unit one step after what it reads.
- * Units holding a requested output stay in the last column: pulling them back
- * too gives network-simplex's layout here (the third row), chain and all. On
- * the bonus ruleset nothing else changes.
+ * With the wider base spacing (56 read gap, 32 node gap, 16 edge gap) the bonus
+ * ruleset measures 3,337 x 956 with Fit at 0.399 (0.383 grown, comfortably in
+ * the overview tier), and wide, high-fan-out rulesets expand further across
+ * busy rank boundaries (`spread`).
  */
 export const tuning: Tuning = { ranker: 'sinks-after-reads', produceWeight: 8 };
 
@@ -258,52 +343,425 @@ function unitsOf(graph: Graph): { units: Unit[]; unitOf: Map<string, string> } {
   return { units, unitOf };
 }
 
-/** Offsets of a unit's members from its top-left corner, and the unit's size. */
-function stackOf(members: readonly string[], sizeOf: (key: string) => Size): { offsets: Map<string, Point>; size: Size } {
+/** Offsets of a unit's members from its top-left corner, and the unit's size. Folded results do not reserve stacked vertical space in `size`, while still receiving valid docked v1 offsets. */
+function stackOf(members: readonly string[], sizeOf: (key: string) => Size, folded?: ReadonlySet<string>): { offsets: Map<string, Point>; size: Size } {
   const offsets = new Map<string, Point>();
   const [head, ...results] = members;
   const first = sizeOf(head!);
   offsets.set(head!, { x: 0, y: 0 });
   let width = first.width, y = first.height;
-  for (const key of results) {
+  const visible = folded?.size ? results.filter(key => !folded.has(key)) : results;
+  const hidden = folded?.size ? results.filter(key => folded.has(key)) : [];
+  for (const key of visible) {
     const size = sizeOf(key);
     y += spacing.stack.gap;
     offsets.set(key, { x: spacing.stack.indent, y });
     width = Math.max(width, spacing.stack.indent + size.width);
     y += size.height;
   }
-  return { offsets, size: { width, height: y } };
+  const size = { width, height: y };
+  let dockedY = visible.length ? y : metrics.rule.height;
+  for (const key of hidden) {
+    const factSize = sizeOf(key);
+    dockedY += spacing.stack.gap;
+    offsets.set(key, { x: spacing.stack.indent, y: dockedY });
+    dockedY += factSize.height;
+  }
+  return { offsets, size };
 }
+
+/**
+ * Estimates peak rank breadth and peak inter-rank wire crossings before dagre
+ * runs, using the same reverse-longest-path ranking as `sinksAfterReads` (with
+ * cycles broken during DFS). Used to scale dagre's vertical `nodesep`/`edgesep`
+ * in a single pass on wide, dense graphs without slowing down layout.
+ */
+function estimateCrowding(units: readonly Unit[], wires: readonly Wire[], outputs: ReadonlySet<string>): { maxBreadth: number; maxCrossings: number } {
+  const out = new Map<string, string[]>(units.map(unit => [unit.key, []]));
+  const inc = new Map<string, string[]>(units.map(unit => [unit.key, []]));
+  for (const wire of wires) {
+    out.get(wire.from)?.push(wire.to);
+    inc.get(wire.to)?.push(wire.from);
+  }
+  const late = new Map<string, number>();
+  const state = new Map<string, 1 | 2>();
+  const rankOf = (v: string): number => {
+    const cached = late.get(v);
+    if (cached !== undefined) return cached;
+    if (state.get(v) === 1) return 0;
+    state.set(v, 1);
+    let rank = Infinity;
+    for (const w of out.get(v) ?? []) {
+      if (state.get(w) === 1) continue;
+      rank = Math.min(rank, rankOf(w) - 1);
+    }
+    if (rank === Infinity) rank = 0;
+    state.set(v, 2);
+    late.set(v, rank);
+    return rank;
+  };
+  for (const unit of units) rankOf(unit.key);
+  const rank = new Map(late);
+  const isSource = (v: string) => !(inc.get(v)?.length);
+  for (const unit of units) {
+    if (out.get(unit.key)?.length || outputs.has(unit.key)) continue;
+    const after = (inc.get(unit.key) ?? []).filter(v => !isSource(v)).map(v => late.get(v)! + 1);
+    if (after.length) rank.set(unit.key, Math.max(...after));
+  }
+  for (const unit of units) {
+    const outs = out.get(unit.key) ?? [];
+    if (isSource(unit.key) && outs.length) rank.set(unit.key, Math.min(...outs.map(w => rank.get(w)! - 1)));
+  }
+  const levels = [...new Set(rank.values())].sort((a, b) => a - b);
+  const indexOf = new Map(levels.map((level, index) => [level, index]));
+  const counts = new Array<number>(levels.length).fill(0);
+  for (const unit of units) counts[indexOf.get(rank.get(unit.key)!)!]!++;
+  const crossings = new Array<number>(Math.max(0, levels.length - 1)).fill(0);
+  for (const wire of wires) {
+    const a = indexOf.get(rank.get(wire.from)!)!, b = indexOf.get(rank.get(wire.to)!)!;
+    for (let r = a; r < b; r++) crossings[r]!++;
+  }
+  return { maxBreadth: Math.max(1, ...counts), maxCrossings: Math.max(0, ...crossings) };
+}
+
+/** Undirected connected components of `units` along `wires`. */
+function componentsOf(units: readonly Unit[], wires: readonly Wire[]): string[][] {
+  const adjacent = new Map<string, string[]>(units.map(unit => [unit.key, []]));
+  for (const wire of wires) {
+    adjacent.get(wire.from)?.push(wire.to);
+    adjacent.get(wire.to)?.push(wire.from);
+  }
+  const seen = new Set<string>();
+  const components: string[][] = [];
+  for (const unit of units) {
+    if (seen.has(unit.key)) continue;
+    const members: string[] = [];
+    const queue = [unit.key];
+    seen.add(unit.key);
+    while (queue.length) {
+      const current = queue.pop()!;
+      members.push(current);
+      for (const next of adjacent.get(current) ?? []) {
+        if (seen.has(next)) continue;
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+    components.push(members);
+  }
+  return components;
+}
+
+type LayoutBox = { key: string; rank: number; x: number; y: number; width: number; height: number };
+
+/**
+ * Groups rule units of one connected component into coherent vertical bands by
+ * Go source file while keeping every rule at its topological Dagre rank.
+ * Single-file inputs travel with their file's band; multi-file inputs settle
+ * near their readers' vertical centre in a clear slot of their own rank.
+ */
+function arrangeFileBands(graph: Graph, component: readonly LayoutBox[], wires: readonly Wire[], nodeGap: number) {
+  const byKey = new Map(component.map(box => [box.key, box]));
+  const adjacent = new Map<string, string[]>(component.map(box => [box.key, []]));
+  for (const wire of wires) {
+    if (!byKey.has(wire.from) || !byKey.has(wire.to)) continue;
+    adjacent.get(wire.from)!.push(wire.to);
+    adjacent.get(wire.to)!.push(wire.from);
+  }
+
+  const ruleFileOf = (key: string) => key.startsWith('rule:') ? graph.rules.get(key.slice('rule:'.length))?.file : undefined;
+  const groups = new Map<string, LayoutBox[]>();
+  const ruleUnitsByFile = new Map<string, LayoutBox[]>();
+  const sharedFacts: LayoutBox[] = [];
+
+  for (const box of component) {
+    const file = ruleFileOf(box.key);
+    if (file) {
+      let list = groups.get(file);
+      if (!list) groups.set(file, list = []);
+      list.push(box);
+      let rules = ruleUnitsByFile.get(file);
+      if (!rules) ruleUnitsByFile.set(file, rules = []);
+      rules.push(box);
+      continue;
+    }
+    const neighbourFiles = new Set<string>();
+    for (const other of adjacent.get(box.key) ?? []) {
+      const otherFile = ruleFileOf(other);
+      if (otherFile) neighbourFiles.add(otherFile);
+    }
+    if (neighbourFiles.size === 1) {
+      const [only] = neighbourFiles;
+      let list = groups.get(only!);
+      if (!list) groups.set(only!, list = []);
+      list.push(box);
+    } else {
+      sharedFacts.push(box);
+    }
+  }
+  if (ruleUnitsByFile.size < 2) return;
+
+  // Order files by their Dagre median vertical centre (preserving crossing-minimized file order),
+  // tie-breaking by file path for full determinism.
+  const medianY = (list: readonly LayoutBox[]) => {
+    const ys = list.map(box => box.y + box.height / 2).sort((a, b) => a - b);
+    const mid = Math.floor(ys.length / 2);
+    return ys.length % 2 ? ys[mid]! : (ys[mid - 1]! + ys[mid]!) / 2;
+  };
+  const files = [...ruleUnitsByFile.keys()].sort((a, b) => medianY(ruleUnitsByFile.get(a)!) - medianY(ruleUnitsByFile.get(b)!) || a.localeCompare(b));
+
+  const bandGap = Math.max(spacing.band, nodeGap + 20);
+  const placedByRank = new Map<number, LayoutBox[]>();
+  const bandSpans: { top: number; bottom: number; minRank: number; maxRank: number }[] = [];
+  let cursor = 0;
+
+  for (const file of files) {
+    const members = groups.get(file)!;
+    const memberSet = new Set(members.map(box => box.key));
+    const byRank = new Map<number, LayoutBox[]>();
+    for (const box of members) {
+      let col = byRank.get(box.rank);
+      if (!col) byRank.set(box.rank, col = []);
+      col.push(box);
+    }
+    const rankHeights = new Map<number, number>();
+    const localY = new Map<string, number>();
+    for (const [rank, col] of byRank) {
+      col.sort((a, b) => a.y - b.y || a.key.localeCompare(b.key));
+      let y = 0;
+      for (const box of col) {
+        localY.set(box.key, y);
+        y += box.height + nodeGap;
+      }
+      rankHeights.set(rank, Math.max(0, y - nodeGap));
+    }
+    const bandHeight = Math.max(0, ...rankHeights.values());
+    // Vertically centre each rank's stack inside the band first.
+    for (const [rank, col] of byRank) {
+      const offset = (bandHeight - rankHeights.get(rank)!) / 2;
+      for (const box of col) localY.set(box.key, localY.get(box.key)! + offset);
+    }
+    // Refine shorter ranks toward the mean centre Y of their intra-file neighbours in adjacent ranks.
+    const sortedRanks = [...byRank.keys()].sort((a, b) => a - b);
+    for (const rank of sortedRanks) {
+      const height = rankHeights.get(rank)!;
+      if (height >= bandHeight) continue;
+      const col = byRank.get(rank)!;
+      const centres: number[] = [];
+      for (const box of col) {
+        for (const other of adjacent.get(box.key) ?? []) {
+          if (!memberSet.has(other)) continue;
+          const nb = byKey.get(other)!;
+          if (nb.rank === rank) continue;
+          centres.push(localY.get(other)! + nb.height / 2);
+        }
+      }
+      if (!centres.length) continue;
+      const mean = centres.reduce((sum, v) => sum + v, 0) / centres.length;
+      const offset = clamp(mean - height / 2, 0, bandHeight - height);
+      let y = offset;
+      for (const box of col) {
+        localY.set(box.key, y);
+        y += box.height + nodeGap;
+      }
+    }
+
+    for (const box of members) {
+      box.y = cursor + localY.get(box.key)!;
+      let col = placedByRank.get(box.rank);
+      if (!col) placedByRank.set(box.rank, col = []);
+      col.push(box);
+    }
+    const fileRules = ruleUnitsByFile.get(file)!;
+    const minRank = Math.min(...fileRules.map(box => box.rank));
+    const maxRank = Math.max(...fileRules.map(box => box.rank));
+    const top = Math.min(...fileRules.map(box => box.y));
+    const bottom = Math.max(...fileRules.map(box => box.y + box.height));
+    bandSpans.push({ top, bottom, minRank, maxRank });
+    cursor += bandHeight + bandGap;
+  }
+
+  // Place multi-file / broadcast non-rule units near their neighbours' vertical centre,
+  // clearing every unit in the same rank by at least `nodeGap` (and preferring slots clear of file frames).
+  sharedFacts.sort((a, b) => a.rank - b.rank || a.y - b.y || a.key.localeCompare(b.key));
+  for (const box of sharedFacts) {
+    const neighbours = (adjacent.get(box.key) ?? []).map(key => byKey.get(key)!).filter(other => !sharedFacts.includes(other));
+    const targetY = neighbours.length
+      ? neighbours.reduce((sum, nb) => sum + nb.y + nb.height / 2, 0) / neighbours.length - box.height / 2
+      : box.y;
+    const col = placedByRank.get(box.rank) ?? [];
+    const straddling = bandSpans.filter(span => span.minRank <= box.rank && box.rank <= span.maxRank);
+    const candidates = [
+      targetY,
+      ...col.flatMap(other => [other.y - box.height - nodeGap, other.y + other.height + nodeGap]),
+      ...straddling.flatMap(span => [
+        span.top - framePadding.top - box.height - spacing.clearance,
+        span.bottom + framePadding.bottom + spacing.clearance,
+      ]),
+    ];
+    const clearsCol = (y: number) => col.every(other => y + box.height + nodeGap <= other.y || other.y + other.height + nodeGap <= y);
+    const clearsFrames = (y: number) => straddling.every(span =>
+      y + box.height + spacing.clearance <= span.top - framePadding.top || span.bottom + framePadding.bottom + spacing.clearance <= y);
+
+    let bestY: number | undefined;
+    let bestDist = Infinity;
+    for (const y of candidates) {
+      const dist = Math.abs(y - targetY);
+      if (dist < bestDist && clearsCol(y) && clearsFrames(y)) { bestY = y; bestDist = dist; }
+    }
+    if (bestY === undefined) {
+      for (const y of candidates) {
+        const dist = Math.abs(y - targetY);
+        if (dist < bestDist && clearsCol(y)) { bestY = y; bestDist = dist; }
+      }
+    }
+    box.y = bestY ?? targetY;
+    col.push(box);
+    placedByRank.set(box.rank, col);
+  }
+}
+
+/** A whisper-quiet passive frame wrapping one Go file's rules and docked results. */
+export type FileFrame = { file: string; rect: Rect };
+
+export type FileFrameOptions = {
+  collapsedFiles?: ReadonlySet<string>;
+  compactFacts?: ReadonlySet<string>;
+};
+
+/**
+ * Passive group frames for a multi-file ruleset: one softly padded bounding box
+ * per expanded rule-bearing Go file (covering its rules and their visible
+ * docked results). Returns empty for single-file rulesets, and auto-hides any
+ * file whose frame overlaps another expanded file's frame or contains an
+ * expanded rule from another file so manual scattering never produces broken
+ * overlapping boxes.
+ */
+export function fileFrames(graph: Graph, positions: ReadonlyMap<string, Point>, sizes: ReadonlyMap<string, Size>, options?: FileFrameOptions): FileFrame[] {
+  const collapsed = options?.collapsedFiles;
+  const compactFacts = options?.compactFacts;
+  const byFile = new Map<string, string[]>();
+  for (const rule of graph.rules.values()) {
+    let list = byFile.get(rule.file);
+    if (!list) byFile.set(rule.file, list = []);
+    list.push(rule.id);
+  }
+  if (byFile.size < 2) return [];
+
+  const rects = new Map<string, Rect>();
+  for (const [key, at] of positions) {
+    const size = sizes.get(key);
+    if (size) rects.set(key, rectAt(at, size));
+  }
+
+  const raw: FileFrame[] = [];
+  for (const [file, ruleIds] of byFile) {
+    if (collapsed?.has(file)) continue;
+    const memberRects: Rect[] = [];
+    for (const id of ruleIds) {
+      const ruleRect = rects.get(ruleKey(id));
+      if (!ruleRect) continue;
+      memberRects.push(ruleRect);
+      for (const resultKey of dockedResults(graph, id, rects)) {
+        if (compactFacts?.has(resultKey)) continue;
+        const resultRect = rects.get(resultKey);
+        if (resultRect) memberRects.push(resultRect);
+      }
+    }
+    const inner = boundsOf(memberRects);
+    if (!inner) continue;
+    raw.push({
+      file,
+      rect: {
+        x: Math.round(inner.x - framePadding.left),
+        y: Math.round(inner.y - framePadding.top),
+        width: Math.round(inner.width + framePadding.left + framePadding.right),
+        height: Math.round(inner.height + framePadding.top + framePadding.bottom),
+      },
+    });
+  }
+
+  return raw.filter(frame => {
+    for (const other of raw) {
+      if (other.file !== frame.file && overlaps(frame.rect, other.rect)) return false;
+    }
+    for (const rule of graph.rules.values()) {
+      if (rule.file === frame.file || collapsed?.has(rule.file)) continue;
+      const rect = rects.get(ruleKey(rule.id));
+      if (rect && overlaps(frame.rect, rect)) return false;
+    }
+    return true;
+  });
+}
+
+/** Optional layout modifiers for `organize()`. */
+export type OrganizeOptions = {
+  /** When true, 1:1 compactable derived facts do not reserve stacked vertical space in `stackOf`, while still receiving valid docked v1 positions. */
+  compact?: boolean;
+  /** Optional explicit set of folded fact names or `fact:` keys (defaults to `compactableFacts(graph).ownerOf` when `compact` is true). */
+  compactFacts?: ReadonlySet<string>;
+};
 
 /**
  * Lays out every node left to right. A rule and its results are one unit,
  * the results stacked under the rule (see `stackOf`). Dagre ranks and orders
  * the units (each one column after what it reads) and sets their vertical
- * positions. Then the columns are packed: a unit starts right after the units
- * before it that it is wired to (40 units after a fact it reads) or that share
- * its height band, not after the widest unit of the column before. Last, a
+ * positions, scaling vertical separation when layers are wide or wire-dense,
+ * and separating disconnected components into distinct vertical bands. Then
+ * the columns are packed: a unit starts after the units before it that it is
+ * wired to or that share its height band, with wider horizontal channels across
+ * busy rank boundaries, not after the widest unit of the column before. Last, a
  * fact nothing produces (an input) moves right until it sits just before its
  * first reader. Returns top-left corners in whole canvas units, with the
  * top-left of the drawing at (0, 0). Throws when dagre returns geometry that
  * cannot be drawn.
  */
-export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, settings: Tuning = tuning): Map<string, Point> {
+export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, settings: Tuning = tuning, options?: OrganizeOptions): Map<string, Point> {
   const sizeOf = (key: string) => sizes.get(key) ?? { width: 120, height: 30 };
+  const folded = new Set<string>();
+  if (options?.compactFacts) {
+    for (const entry of options.compactFacts) folded.add(entry.startsWith('fact:') ? entry : factKey(entry));
+  } else if (options?.compact) {
+    for (const name of compactableFacts(graph).ownerOf.keys()) folded.add(factKey(name));
+  }
   const { units, unitOf } = unitsOf(graph);
-  const stacks = new Map(units.map(unit => [unit.key, stackOf(unit.members, sizeOf)]));
+  const stacks = new Map(units.map(unit => [unit.key, stackOf(unit.members, sizeOf, folded)]));
+  const ruleFiles = new Set([...graph.rules.values()].map(rule => rule.file));
+  const multiFile = ruleFiles.size >= 2;
   // Wires between units. A rule's own results and a rule reading its own result (a cycle) join nothing.
+  // High-fan-out/fan-in hub reads are deweighted so broadcast/sink edges do not outvote local chains;
+  // in multi-file rulesets, intra-file reads get higher affinity than cross-file reads.
   const wires: Wire[] = [];
-  for (const wire of wiresOf(graph)) {
-    const from = unitOf.get(wire.from), to = unitOf.get(wire.to);
-    if (from && to && from !== to) wires.push({ from, to, produce: wire.produce });
+  for (const edge of graph.edges) {
+    const produce = edge.kind === 'produce';
+    const rawFrom = produce ? ruleKey(edge.rule) : factKey(edge.fact);
+    const rawTo = produce ? factKey(edge.fact) : ruleKey(edge.rule);
+    const from = unitOf.get(rawFrom), to = unitOf.get(rawTo);
+    if (!from || !to || from === to) continue;
+    let weight: number;
+    if (produce) {
+      weight = settings.produceWeight;
+    } else {
+      const factInfo = graph.facts.get(edge.fact);
+      const ruleInfo = graph.rules.get(edge.rule);
+      const isHub = (factInfo?.readers.length ?? 0) >= hubFoldThreshold || (ruleInfo?.reads.length ?? 0) >= hubFoldThreshold;
+      const sameFile = multiFile && from.startsWith('rule:') && to.startsWith('rule:')
+        && graph.rules.get(from.slice('rule:'.length))?.file === ruleInfo?.file;
+      weight = isHub ? orderingWeights.hub : sameFile ? orderingWeights.sameFile : orderingWeights.crossFile;
+    }
+    wires.push({ from, to, produce, weight });
   }
   const dagre = new Dagre<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
   const outputs = new Set(units.filter(unit => unit.members.some(key => key.startsWith('fact:') && graph.facts.get(key.slice('fact:'.length))?.requested)).map(unit => unit.key));
+  const { maxBreadth, maxCrossings } = estimateCrowding(units, wires, outputs);
+  const verticalPressure = Math.max(0, maxBreadth - spread.breadthThreshold, Math.floor((maxCrossings - spread.wireThreshold) / 3));
+  const nodeGap = spacing.node + Math.min(spread.maxExtraNode, verticalPressure * spread.nodePerUnit);
+  const edgeGap = spacing.edge + Math.min(spread.maxExtraEdge, verticalPressure * spread.edgePerUnit);
   // Dagre takes a function as its ranker, though its types name only strings.
   const ranker = (settings.ranker === 'sinks-after-reads' ? (of: RankGraph) => sinksAfterReads(of, outputs) : settings.ranker) as 'longest-path';
-  dagre.setGraph({ rankdir: 'LR', ranker, align: settings.align, ranksep: spacing.read, nodesep: spacing.node, edgesep: 8, marginx: 0, marginy: 0 });
+  dagre.setGraph({ rankdir: 'LR', ranker, align: settings.align, ranksep: spacing.read, nodesep: nodeGap, edgesep: edgeGap, marginx: 0, marginy: 0 });
   for (const unit of units) dagre.setNode(unit.key, { ...stacks.get(unit.key)!.size });
-  wires.forEach((wire, index) => dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.produce ? settings.produceWeight : 1 }, `${index}`));
+  wires.forEach((wire, index) => dagre.setEdge(wire.from, wire.to, { minlen: 1, weight: wire.weight ?? 1 }, `${index}`));
   dagreLayout(dagre);
 
   // Dagre puts every node of a rank on one vertical line, so the line is the rank.
@@ -321,13 +779,56 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
   const ranks = [...new Set(lines)].sort((a, b) => a - b);
   for (const box of boxes.values()) box.rank = ranks.indexOf(box.rank);
 
+  // In multi-file rulesets, group each file's rule units into coherent vertical bands while keeping every rule at its
+  // natural topological rank. Cross-cutting downstream files stay on the right and all nodes stay overlap-free.
+  const components = componentsOf(units, wires);
+  if (multiFile) {
+    for (const keys of components) arrangeFileBands(graph, keys.map(key => boxes.get(key)!), wires, nodeGap);
+  }
+
+  // Separate disconnected components into clear vertical bands, preserving dagre's top-to-bottom order.
+  if (components.length > 1) {
+    const componentGap = Math.max(spacing.component, Math.round(nodeGap * 1.5));
+    const spans = components.map(keys => {
+      const members = keys.map(key => boxes.get(key)!);
+      const top = Math.min(...members.map(box => box.y));
+      const bottom = Math.max(...members.map(box => box.y + box.height));
+      return { members, top, bottom };
+    }).sort((a, b) => a.top - b.top);
+    let cursor = spans[0]!.bottom;
+    for (const span of spans.slice(1)) {
+      const shift = Math.max(0, cursor + componentGap - span.top);
+      if (shift > 0) for (const box of span.members) box.y += shift;
+      cursor = Math.max(cursor, span.bottom + shift);
+    }
+  }
+
+  // Per-boundary horizontal gaps: widen boundaries crossed by many wires or flanked by wide ranks.
+  const rankCounts = new Array<number>(ranks.length).fill(0);
+  for (const box of boxes.values()) rankCounts[box.rank]!++;
+  const crossings = new Array<number>(Math.max(0, ranks.length - 1)).fill(0);
+  for (const wire of wires) {
+    const from = boxes.get(wire.from)!, to = boxes.get(wire.to)!;
+    for (let r = from.rank; r < to.rank; r++) crossings[r]!++;
+  }
+  const boundaryGaps = crossings.map((count, r) => {
+    const layerBreadth = Math.max(rankCounts[r]!, rankCounts[r + 1]!);
+    const pressure = Math.max(0, count - spread.wireThreshold, (layerBreadth - spread.breadthThreshold) * 3);
+    return spacing.read + Math.min(spread.maxExtraRead, Math.round(pressure * spread.readPerWire));
+  });
+  const layerGap = (fromRank: number, toRank: number) => {
+    let widest = spacing.read;
+    for (let r = fromRank; r < toRank; r++) widest = Math.max(widest, boundaryGaps[r] ?? spacing.read);
+    return widest;
+  };
+
   const before = new Map<string, Wire[]>(), after = new Map<string, Wire[]>();
   for (const wire of wires) {
     before.set(wire.to, [...before.get(wire.to) ?? [], wire]);
     after.set(wire.from, [...after.get(wire.from) ?? [], wire]);
   }
-  const gap = (wire: Wire) => wire.produce ? spacing.produce : spacing.read;
-  const sameBand = (a: Box, b: Box) => a.y < b.y + b.height + spacing.clearance && b.y < a.y + a.height + spacing.clearance;
+  const gap = (wire: Wire, fromRank: number, toRank: number) => wire.produce ? spacing.produce : layerGap(fromRank, toRank);
+  const sameBand = (a: Box, b: Box) => a.y < b.y + b.height + nodeGap && b.y < a.y + a.height + nodeGap;
   const ordered = [...boxes.values()].sort((a, b) => a.rank - b.rank);
 
   // Pack left to right. A wire against the rank order (a cycle dagre broke) constrains nothing.
@@ -335,11 +836,11 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
     let x = 0;
     for (const wire of before.get(box.key) ?? []) {
       const from = boxes.get(wire.from)!;
-      if (from.rank < box.rank) x = Math.max(x, from.x + from.width + gap(wire));
+      if (from.rank < box.rank) x = Math.max(x, from.x + from.width + gap(wire, from.rank, box.rank));
     }
     for (const other of ordered) {
       if (other.rank >= box.rank) break;
-      if (sameBand(other, box)) x = Math.max(x, other.x + other.width + spacing.produce);
+      if (sameBand(other, box)) x = Math.max(x, other.x + other.width + layerGap(other.rank, box.rank));
     }
     box.x = x;
   }
@@ -349,10 +850,10 @@ export function organize(graph: Graph, sizes: ReadonlyMap<string, Size>, setting
     let limit = Infinity;
     for (const wire of after.get(box.key) ?? []) {
       const to = boxes.get(wire.to)!;
-      if (to.rank > box.rank) limit = Math.min(limit, to.x - gap(wire) - box.width);
+      if (to.rank > box.rank) limit = Math.min(limit, to.x - gap(wire, box.rank, to.rank) - box.width);
     }
     for (const other of ordered) {
-      if (other.rank > box.rank && sameBand(other, box)) limit = Math.min(limit, other.x - spacing.produce - box.width);
+      if (other.rank > box.rank && sameBand(other, box)) limit = Math.min(limit, other.x - layerGap(box.rank, other.rank) - box.width);
     }
     if (Number.isFinite(limit) && limit > box.x) box.x = limit;
   }
@@ -517,7 +1018,7 @@ export function placeAll(graph: Graph, keys: readonly string[], placed: Map<stri
       index = 0;
       const bounds = boundsOf(allRects(placed, sizes));
       const size = sizes.get(remaining[0]!) ?? { width: 0, height: 0 };
-      at = freeSpot(bounds ? { x: bounds.x, y: bounds.y + bounds.height + 40 } : { x: 0, y: 0 }, size, allRects(placed, sizes));
+      at = freeSpot(bounds ? { x: bounds.x, y: bounds.y + bounds.height + spacing.component } : { x: 0, y: 0 }, size, allRects(placed, sizes));
     }
     placed.set(remaining[index]!, at!);
     remaining.splice(index, 1);
@@ -638,6 +1139,200 @@ export function wireRoute(from: Rect, to: Rect, produce = false, nodes: readonly
     if (points) return polyline(points);
   }
   return polyline(detourAround(start, end, from, to, nodes));
+}
+
+/** Dedicated vertical trunk X coordinates for broadcast fan-out facts and aggregator fan-in rules. */
+export type BusTrunks = {
+  broadcast: ReadonlyMap<string, number>;
+  aggregator: ReadonlyMap<string, number>;
+};
+
+/** Whether a vertical trunk segment at `x` from `y1` to `y2` clears every rect in `obstacles` by `margin`. */
+function verticalClear(x: number, y1: number, y2: number, obstacles: readonly Rect[], margin = 2): boolean {
+  const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
+  for (const rect of obstacles) {
+    if (x > rect.x - margin && x < rect.x + rect.width + margin && bottom > rect.y - margin && top < rect.y + rect.height + margin) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Allocates shared vertical orthogonal trunks ("buses") for high-fan-out
+ * broadcast facts (`>= bus.fanOut` forward reads) and high-fan-in aggregator
+ * rules (`>= bus.fanIn` forward reads). Parallel trunks sharing a vertical
+ * corridor are offset by `bus.laneGap` so adjacent hubs form crisp parallel
+ * rails rather than a single overlapping curtain. When `compactOwners` is
+ * supplied (Compact Results mode), reads of folded facts originate from their
+ * owning producer rule's right edge.
+ */
+export function busTrunks(graph: Graph, rects: ReadonlyMap<string, Rect>, compactOwners?: ReadonlyMap<string, string>): BusTrunks {
+  const broadcast = new Map<string, number>();
+  const aggregator = new Map<string, number>();
+
+  // Docked results share their producer's unit, as in #drawWires.
+  const unitOf = new Map<string, string>();
+  for (const id of graph.rules.keys()) {
+    for (const result of dockedResults(graph, id, rects)) unitOf.set(result, ruleKey(id));
+  }
+
+  type ForwardRead = { from: string; to: string; source: Rect; target: Rect };
+  const bySource = new Map<string, ForwardRead[]>();
+  const byTarget = new Map<string, ForwardRead[]>();
+  for (const edge of graph.edges) {
+    if (edge.kind !== 'read') continue;
+    const owner = compactOwners?.get(edge.fact);
+    const from = owner ? ruleKey(owner) : factKey(edge.fact);
+    const to = ruleKey(edge.rule);
+    if (from === to) continue;
+    const source = rects.get(from), target = rects.get(to);
+    if (!source || !target) continue;
+    if ((target.x - arrow.length) - (source.x + source.width) < 2 * bus.minStub) continue;
+    const item: ForwardRead = { from, to, source, target };
+    let out = bySource.get(from);
+    if (!out) bySource.set(from, out = []);
+    out.push(item);
+    let inc = byTarget.get(to);
+    if (!inc) byTarget.set(to, inc = []);
+    inc.push(item);
+  }
+
+  const allEntries = [...rects.entries()];
+  const obstaclesFor = (from: string, to: string) => {
+    const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
+    return allEntries.flatMap(([key, rect]) => own.has(key) ? [] : [rect]);
+  };
+
+  const allocated: { x: number; top: number; bottom: number }[] = [];
+  const overlapsSpan = (aTop: number, aBottom: number, bTop: number, bBottom: number) => aTop <= bBottom && bTop <= aBottom;
+
+  // Broadcast fan-out hubs (sorted deterministically left-to-right, top-to-bottom).
+  const sources = [...bySource.entries()]
+    .filter(([, list]) => list.length >= bus.fanOut)
+    .sort(([aKey, aList], [bKey, bList]) => {
+      const a = aList[0]!.source, b = bList[0]!.source;
+      return (a.x + a.width) - (b.x + b.width) || a.y - b.y || aKey.localeCompare(bKey);
+    });
+
+  for (const [from, list] of sources) {
+    const source = list[0]!.source;
+    const startX = source.x + source.width;
+    const startY = source.y + source.height / 2;
+    const targetKeys = new Set(list.map(item => item.to));
+    const ys = [startY, ...list.map(item => item.target.y + item.target.height / 2)];
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+
+    let x = startX + bus.minStub + 4;
+    for (let step = 0; step < 24; step++) {
+      let moved = false;
+      // Clear any same-column obstacle overlapping the vertical span.
+      for (const [key, rect] of allEntries) {
+        if (key === from || targetKeys.has(key) || unitOf.get(key) === unitOf.get(from)) continue;
+        if (!overlapsSpan(top, bottom, rect.y - bus.margin, rect.y + rect.height + bus.margin)) continue;
+        if (rect.x <= startX + bus.minStub && rect.x + rect.width + bus.margin > x) {
+          x = rect.x + rect.width + bus.margin;
+          moved = true;
+        }
+      }
+      // Offset from any already-allocated trunk sharing this vertical corridor.
+      for (const other of allocated) {
+        if (overlapsSpan(top, bottom, other.top, other.bottom) && Math.abs(x - other.x) < bus.laneGap) {
+          x = other.x + bus.laneGap;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+
+    const trunkX = Math.round(x * 10) / 10;
+    let valid = 0;
+    for (const item of list) {
+      const endX = item.target.x - arrow.length;
+      const endY = item.target.y + item.target.height / 2;
+      if (trunkX >= startX + bus.minStub && trunkX <= endX - bus.minStub
+        && verticalClear(trunkX, startY, endY, obstaclesFor(item.from, item.to))) {
+        valid++;
+      }
+    }
+    if (valid >= 2) {
+      broadcast.set(from, trunkX);
+      allocated.push({ x: trunkX, top, bottom });
+    }
+  }
+
+  // Aggregator fan-in hubs (sorted deterministically right-to-left, top-to-bottom).
+  const targets = [...byTarget.entries()]
+    .filter(([, list]) => list.length >= bus.fanIn)
+    .sort(([aKey, aList], [bKey, bList]) => {
+      const a = aList[0]!.target, b = bList[0]!.target;
+      return b.x - a.x || a.y - b.y || aKey.localeCompare(bKey);
+    });
+
+  for (const [to, list] of targets) {
+    const target = list[0]!.target;
+    const endX = target.x - arrow.length;
+    const endY = target.y + target.height / 2;
+    const sourceKeys = new Set(list.map(item => item.from));
+    const ys = [endY, ...list.map(item => item.source.y + item.source.height / 2)];
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+
+    let x = endX - bus.minStub - 4;
+    for (let step = 0; step < 24; step++) {
+      let moved = false;
+      for (const [key, rect] of allEntries) {
+        if (key === to || sourceKeys.has(key) || unitOf.get(key) === to) continue;
+        if (!overlapsSpan(top, bottom, rect.y - bus.margin, rect.y + rect.height + bus.margin)) continue;
+        if (rect.x + rect.width >= endX - bus.minStub && rect.x - bus.margin < x) {
+          x = rect.x - bus.margin;
+          moved = true;
+        }
+      }
+      for (const other of allocated) {
+        if (overlapsSpan(top, bottom, other.top, other.bottom) && Math.abs(x - other.x) < bus.laneGap) {
+          x = other.x - bus.laneGap;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+
+    const trunkX = Math.round(x * 10) / 10;
+    let valid = 0;
+    for (const item of list) {
+      const startX = item.source.x + item.source.width;
+      const startY = item.source.y + item.source.height / 2;
+      if (trunkX >= startX + bus.minStub && trunkX <= endX - bus.minStub
+        && verticalClear(trunkX, startY, endY, obstaclesFor(item.from, item.to))) {
+        valid++;
+      }
+    }
+    if (valid >= 2) {
+      aggregator.set(to, trunkX);
+      allocated.push({ x: trunkX, top, bottom });
+    }
+  }
+
+  return { broadcast, aggregator };
+}
+
+/**
+ * Routes a forward read wire orthogonally via vertical trunk `trunkX` as one
+ * whole port-to-port cornered `Route`, stopping cleanly at the arrowhead base.
+ * Returns undefined so the caller can fall back to `wireRoute()` whenever the
+ * span is too narrow, the wire runs backward, or the vertical trunk segment
+ * would intersect an unrelated obstacle node.
+ */
+export function busWireRoute(from: Rect, to: Rect, trunkX: number, nodes: readonly Rect[] = []): Route | undefined {
+  const start = { x: from.x + from.width, y: from.y + from.height / 2 };
+  const end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
+  if (end.x - start.x < 2 * bus.minStub) return undefined;
+  if (trunkX < start.x + bus.minStub || trunkX > end.x - bus.minStub) return undefined;
+  if (!verticalClear(trunkX, start.y, end.y, nodes)) return undefined;
+  const points = Math.abs(start.y - end.y) < 0.5
+    ? [start, end]
+    : [start, { x: trunkX, y: start.y }, { x: trunkX, y: end.y }, end];
+  return { ...cornered(points, bus.radius), crosses: hitCount(sample(points), nodes) > 0 };
 }
 
 /**
@@ -962,6 +1657,38 @@ export function pullPath(start: Point, end: Point, snapped: boolean): string {
   const bend = Math.max(16, Math.min(96, Math.hypot(end.x - start.x, end.y - start.y) / 3));
   const into = snapped ? { x: end.x - bend, y: end.y } : end;
   return `M${r(start.x)},${r(start.y)} C${r(start.x + bend)},${r(start.y)} ${r(into.x)},${r(into.y)} ${r(end.x)},${r(end.y)}`;
+}
+
+/** The midpoint along a wire's drawn `shape` (halfway by arc length), optionally displaced by endpoint drifts `from` and `to`. */
+export function routeMidpoint(shape: Shape, from: Point = { x: 0, y: 0 }, to: Point = { x: 0, y: 0 }): Point {
+  const raw = 'curve' in shape ? [shape.curve.start, ...shape.curve.segments.flat()] : shape.corners;
+  const last = raw.length - 1;
+  const moved = raw.map((point, index) => {
+    const share = last < 3 ? index / Math.max(1, last) : Math.min(1, Math.max(0, (index - 1) / (last - 2)));
+    return { x: point.x + from.x + (to.x - from.x) * share, y: point.y + from.y + (to.y - from.y) * share };
+  });
+  let pts: Point[];
+  if ('curve' in shape) {
+    const segments: [Point, Point, Point][] = [];
+    for (let index = 1; index < moved.length; index += 3) segments.push([moved[index]!, moved[index + 1]!, moved[index + 2]!]);
+    pts = trace({ start: moved[0]!, segments }, 8);
+  } else {
+    pts = moved;
+  }
+  const total = lengthOf(pts);
+  if (total <= 0) return pts[0] ?? { x: 0, y: 0 };
+  const half = total / 2;
+  let walked = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!, b = pts[i]!;
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (walked + seg >= half) {
+      const t = seg > 0 ? (half - walked) / seg : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+    walked += seg;
+  }
+  return pts[pts.length - 1]!;
 }
 
 /** The arrowhead: its length along the wire and its half-width. */

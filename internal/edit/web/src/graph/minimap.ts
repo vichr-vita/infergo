@@ -11,26 +11,40 @@ import type { Transform } from './view';
 
 type Size = { width: number; height: number };
 
-/** The map's width in screen pixels, its height bounds, and the graph units of margin around the nodes. */
-export const minimapSize = { width: 180, minHeight: 48, maxHeight: 100, margin: 40, minCanvas: 720 };
+/** The map's width and height bounds in screen pixels, and the graph units of margin around the nodes. */
+export const minimapSize = { minWidth: 84, maxWidth: 180, minHeight: 48, maxHeight: 180, margin: 40, minCanvas: 720 };
 
 /**
- * The part of the graph the map draws, in graph units, and the map's height in
- * screen pixels: the graph's bounds plus a margin, widened or heightened
- * about its centre to the map's proportions, so a map pixel is the same
- * distance across and down.
+ * The part of the graph the map draws, in graph units, and the map's aspect-adaptive
+ * width and height in screen pixels: landscape graphs stay wide and compact,
+ * portrait graphs become tall and readable, and the frame widens or heightens
+ * about its centre so a map pixel is the same distance across and down.
  */
-export function minimapFrame(bounds: Rect): { frame: Rect; height: number } {
-  const { width, minHeight, maxHeight, margin } = minimapSize;
+export function minimapFrame(bounds: Rect): { frame: Rect; width: number; height: number } {
+  const { minWidth, maxWidth, minHeight, maxHeight, margin } = minimapSize;
   const padded = { x: bounds.x - margin, y: bounds.y - margin, width: bounds.width + 2 * margin, height: bounds.height + 2 * margin };
-  const height = Math.round(Math.max(minHeight, Math.min(maxHeight, width * padded.height / padded.width)));
+  const portrait = padded.height > padded.width;
+  const width = portrait ? Math.round(Math.max(minWidth, Math.min(maxWidth, maxHeight * padded.width / padded.height))) : maxWidth;
+  const height = portrait ? maxHeight : Math.round(Math.max(minHeight, Math.min(maxHeight, maxWidth * padded.height / padded.width)));
   const scale = Math.min(width / padded.width, height / padded.height);
   const frameWidth = width / scale, frameHeight = height / scale;
   return {
     frame: { x: padded.x - (frameWidth - padded.width) / 2, y: padded.y - (frameHeight - padded.height) / 2, width: frameWidth, height: frameHeight },
+    width,
     height,
   };
 }
+
+/** Grouped node rectangles painted onto the minimap. */
+export type MinimapNodes = {
+  rules: Iterable<Rect>;
+  facts: Iterable<Rect>;
+  outputs?: Iterable<Rect>;
+  errors?: Iterable<Rect>;
+  dimRules?: Iterable<Rect>;
+  dimFacts?: Iterable<Rect>;
+  selected?: Rect;
+};
 
 /** The graph rect a viewport of `size` shows under `transform`. */
 export function visibleRect(transform: Transform, size: Size): Rect {
@@ -51,11 +65,16 @@ function intersect(a: Rect, b: Rect): Rect | undefined {
 export class Minimap {
   readonly element = document.createElement('div');
   #svg = svg('svg', { preserveAspectRatio: 'none' });
+  #dimRules = svg('path', { class: 'minimap-rules minimap-dim' });
+  #dimFacts = svg('path', { class: 'minimap-facts minimap-dim' });
   #rules = svg('path', { class: 'minimap-rules' });
   #facts = svg('path', { class: 'minimap-facts' });
+  #outputs = svg('path', { class: 'minimap-outputs' });
+  #errors = svg('path', { class: 'minimap-errors' });
   #selected = svg('path', { class: 'minimap-selected' });
   #view = svg('rect', { class: 'minimap-view' });
   #frame?: Rect;
+  #size: Size = { width: minimapSize.maxWidth, height: minimapSize.minHeight };
   #bounds?: Rect;
   #pointer?: number;
 
@@ -63,7 +82,7 @@ export class Minimap {
   constructor(pan: (centre: { x: number; y: number }) => void) {
     this.element.className = 'graph-minimap';
     setAttributes(this.element, { 'aria-hidden': 'true', 'data-no-pan': true, hidden: true });
-    this.#svg.append(this.#rules, this.#facts, this.#selected, this.#view);
+    this.#svg.append(this.#dimRules, this.#dimFacts, this.#rules, this.#facts, this.#outputs, this.#errors, this.#selected, this.#view);
     this.element.append(this.#svg);
     const follow = (event: PointerEvent) => {
       const frame = this.#frame;
@@ -89,26 +108,36 @@ export class Minimap {
     this.element.addEventListener('click', event => event.stopPropagation());
   }
 
-  /** Redraws every node. `rules` and `facts` are node rects in graph units; `selected` is the selected node's. */
-  nodes(rules: Iterable<Rect>, facts: Iterable<Rect>, selected: Rect | undefined, bounds: Rect) {
-    const { frame, height } = minimapFrame(bounds);
+  /** Redraws every node group in graph units, sized adaptively to `bounds`. */
+  nodes(data: MinimapNodes, bounds: Rect) {
+    const { frame, width, height } = minimapFrame(bounds);
     this.#bounds = bounds;
     this.#frame = frame;
+    this.#size = { width, height };
+    this.element.style.width = `${width}px`;
     this.element.style.height = `${height}px`;
     setAttributes(this.#svg, { viewBox: `${frame.x} ${frame.y} ${frame.width} ${frame.height}` });
-    // At least a pixel and a half tall on the map, so a fact pill does not vanish.
+    // At least a pixel and a half across and tall on the map, so no pill vanishes.
+    const minWidth = 1.5 * frame.width / width;
     const minHeight = 1.5 * frame.height / height;
-    const path = (rects: Iterable<Rect>) => {
+    const path = (rects: Iterable<Rect> | undefined) => {
+      if (!rects) return '';
       let d = '';
       for (const rect of rects) {
+        const wide = Math.max(rect.width, minWidth);
         const tall = Math.max(rect.height, minHeight);
-        d += `M${Math.round(rect.x)},${Math.round(rect.y + (rect.height - tall) / 2)}h${Math.round(rect.width)}v${Math.round(tall)}h${-Math.round(rect.width)}z`;
+        const rw = Math.round(wide), rh = Math.round(tall);
+        d += `M${Math.round(rect.x + (rect.width - wide) / 2)},${Math.round(rect.y + (rect.height - tall) / 2)}h${rw}v${rh}h${-rw}z`;
       }
       return d;
     };
-    setAttributes(this.#rules, { d: path(rules) || false });
-    setAttributes(this.#facts, { d: path(facts) || false });
-    setAttributes(this.#selected, { d: selected ? path([selected]) : false });
+    setAttributes(this.#dimRules, { d: path(data.dimRules) || false });
+    setAttributes(this.#dimFacts, { d: path(data.dimFacts) || false });
+    setAttributes(this.#rules, { d: path(data.rules) || false });
+    setAttributes(this.#facts, { d: path(data.facts) || false });
+    setAttributes(this.#outputs, { d: path(data.outputs) || false });
+    setAttributes(this.#errors, { d: path(data.errors) || false });
+    setAttributes(this.#selected, { d: data.selected ? path([data.selected]) : false });
   }
 
   /** Redraws the outline of what is in view, and shows the map only while part of the graph is outside it. */
@@ -119,7 +148,7 @@ export class Minimap {
     if (this.element.hidden === show) this.element.hidden = !show;
     if (!show) return;
     // Inside the frame by half the outline's stroke, so no side of it is cut off.
-    const inset = 0.75 * frame.width / minimapSize.width;
+    const inset = 0.75 * frame.width / this.#size.width;
     const outline = intersect(visible, { x: frame.x + inset, y: frame.y + inset, width: frame.width - 2 * inset, height: frame.height - 2 * inset });
     setAttributes(this.#view, outline
       ? { x: outline.x, y: outline.y, width: outline.width, height: outline.height, visibility: undefined }

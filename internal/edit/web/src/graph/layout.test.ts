@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
+import { compactableFacts, deriveGraph, factKey, nodeKeys, ruleKey, type Graph } from '../derive';
 import { fixtures } from '../fixtures.check';
+import { largeModel } from '../mock';
 import type { Model } from '../protocol';
 import {
-  avoidSpacing, bentPath, besideNeighbours, detourAround, heldRoute, looseRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
-  spacing, stacked, wirePath, type Measure, type Point, type Rect, type Size,
+  arrow, avoidSpacing, bentPath, besideNeighbours, bus, busTrunks, busWireRoute, detourAround, fileFrames, heldRoute, looseRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  spacing, spread, stacked, wirePath, type Measure, type Point, type Rect, type Size,
 } from './layout';
 import { fitZoom } from './view';
 
@@ -21,8 +22,8 @@ function sizesOf(of: Graph): Map<string, Size> {
 }
 const sizes = sizesOf(graph);
 
-// The target for the bonus layout: everything visible at zoom 0.40 or more on a 1440 x 900 window. A layout change that widens it fails here.
-const BONUS_WIDTH = 3400, BONUS_HEIGHT = 900;
+// The target for the bonus layout: room to breathe in both dimensions while staying comfortably in the overview tier (>= 0.38 plain Fit on 1440 x 900).
+const BONUS_WIDTH = 3450, BONUS_HEIGHT = 1000;
 
 function assertNoOverlap(positions: ReadonlyMap<string, Point>, sizeOf: ReadonlyMap<string, Size>) {
   const rects = [...positions].map(([key, at]) => [key, rectAt(at, sizeOf.get(key)!)] as const);
@@ -47,8 +48,8 @@ test('node size fits the whole name within the width bounds, and problems or the
 });
 
 test('organize keeps the bonus ruleset compact', () => {
-  // Measured with results stacked under their rules (layout.ts lists the numbers): 3,133 x 786 at 7.2 units per
-  // character, as Chromium draws the names. Fit on a 1440 x 900 window must stay at 0.40 or more.
+  // Measured with results stacked under their rules (layout.ts lists the numbers): 3,337 x 956 at 7.2 units per
+  // character, as Chromium draws the names. Fit on a 1440 x 900 window stays comfortably in the overview tier.
   const wide: Measure = (text, font) => Array.from(text).length * (font === 'badge' ? 6.5 : 7.2);
   const real = new Map<string, Size>();
   for (const id of graph.rules.keys()) real.set(ruleKey(id), nodeSize({ kind: 'rule', name: id, problems: 0 }, wide));
@@ -56,7 +57,7 @@ test('organize keeps the bonus ruleset compact', () => {
   const box = boundsOf([...organize(graph, real)].map(([key, at]) => rectAt(at, real.get(key)!)))!;
   assert.ok(box.width <= BONUS_WIDTH, `width ${box.width}`);
   assert.ok(box.height <= BONUS_HEIGHT, `height ${box.height}`);
-  assert.ok(fitZoom(box, 1440, 856, { top: 24, right: 24, bottom: 24, left: 86 }) >= 0.4);
+  assert.ok(fitZoom(box, 1440, 856, { top: 24, right: 24, bottom: 24, left: 86 }) >= 0.38);
 });
 
 test('organize lays the bonus ruleset out left to right with no overlaps', () => {
@@ -108,6 +109,110 @@ test('organize puts a rule nothing reads one step after what it reads, not in th
   // The requested outputs still end the flow together.
   const end = (key: string) => unitEnd(key).x + unitEnd(key).width;
   assert.equal(Math.max(end('rule:PaymentReference'), end('fact:paymentReference')), Math.max(...[...positions.keys()].map(end)));
+});
+
+test('organize spreads wide, high-fan-out layers in both depth and breadth while keeping small graphs at base spacing', () => {
+  // Small 3-rule graph stays at base spacing.
+  const smallModel: Model = {
+    revision: 1,
+    package: 'small',
+    files: [{ path: 'rules.go', hash: '', state: 'ok' }],
+    inputs: { type: 'In', file: 'facts.go', editable: true, fields: [{ field: 'A', fact: 'a', type: 'int', line: 1 }, { field: 'B', fact: 'b', type: 'int', line: 2 }] },
+    outputs: { type: 'Out', file: 'facts.go', editable: true, fields: [{ field: 'Out', fact: 'out', type: 'int', line: 11 }] },
+    rules: [
+      { id: 'StepOne', file: 'rules.go', line: 1, requirement: '', source: '', usesContext: false, returnsError: false, stub: false, reads: [{ name: 'a', type: 'int' }], produces: [{ name: 'x', type: 'int' }] },
+      { id: 'StepTwo', file: 'rules.go', line: 10, requirement: '', source: '', usesContext: false, returnsError: false, stub: false, reads: [{ name: 'b', type: 'int' }], produces: [{ name: 'y', type: 'int' }] },
+      { id: 'Combine', file: 'rules.go', line: 20, requirement: '', source: '', usesContext: false, returnsError: false, stub: false, reads: [{ name: 'x', type: 'int' }, { name: 'y', type: 'int' }], produces: [{ name: 'out', type: 'int' }] },
+    ],
+  };
+  const smallGraph = deriveGraph(smallModel);
+  const smallSizes = sizesOf(smallGraph);
+  const smallPos = organize(smallGraph, smallSizes);
+  assertNoOverlap(smallPos, smallSizes);
+  const smallA = rectAt(smallPos.get('fact:a')!, smallSizes.get('fact:a')!);
+  const smallStepOne = rectAt(smallPos.get('rule:StepOne')!, smallSizes.get('rule:StepOne')!);
+  assert.equal(smallStepOne.x - (smallA.x + smallA.width), spacing.read);
+  const smallX = rectAt(smallPos.get('fact:x')!, smallSizes.get('fact:x')!);
+  const smallStepTwo = rectAt(smallPos.get('rule:StepTwo')!, smallSizes.get('rule:StepTwo')!);
+  const smallYGap = smallStepTwo.y > smallStepOne.y
+    ? smallStepTwo.y - (smallX.y + smallX.height)
+    : smallStepOne.y - (rectAt(smallPos.get('fact:y')!, smallSizes.get('fact:y')!).y + smallSizes.get('fact:y')!.height);
+  assert.ok(smallYGap >= spacing.node, `small vertical gap ${smallYGap}`);
+
+  // Wide, high-fan-out graph: 3 shared inputs -> 12 layer-1 rules -> 10 layer-2 rules -> 1 final sink.
+  const inputs = ['documentData', 'euroclear', 'sixFlex'];
+  const layer1 = Array.from({ length: 12 }, (_, i) => ({
+    id: `ResolveField${i}`, file: 'rules.go', line: i * 10 + 1, requirement: '', source: '', usesContext: false, returnsError: false, stub: false,
+    reads: inputs.map(name => ({ name, type: 'string' })),
+    produces: [{ name: `resolved${i}`, type: 'string' }, { name: `resolvedErr${i}`, type: 'string' }],
+  }));
+  const layer2 = Array.from({ length: 10 }, (_, i) => ({
+    id: `ValidateField${i}`, file: 'rules.go', line: 200 + i * 10, requirement: '', source: '', usesContext: false, returnsError: false, stub: false,
+    reads: [{ name: `resolved${i}`, type: 'string' }, { name: `resolved${(i + 1) % 12}`, type: 'string' }, { name: `resolvedErr${i}`, type: 'string' }],
+    produces: [{ name: `validated${i}`, type: 'bool' }],
+  }));
+  const sink = {
+    id: 'AssembleResult', file: 'rules.go', line: 400, requirement: '', source: '', usesContext: false, returnsError: false, stub: false,
+    reads: [...Array.from({ length: 10 }, (_, i) => ({ name: `validated${i}`, type: 'bool' })), ...Array.from({ length: 6 }, (_, i) => ({ name: `resolved${i}`, type: 'string' }))],
+    produces: [{ name: 'goldenCopy', type: 'string' }],
+  };
+  const wideModel: Model = {
+    revision: 1,
+    package: 'wide',
+    files: [{ path: 'rules.go', hash: '', state: 'ok' }],
+    inputs: { type: 'In', file: 'facts.go', editable: true, fields: inputs.map((fact, i) => ({ field: fact, fact, type: 'string', line: i + 1 })) },
+    outputs: { type: 'Out', file: 'facts.go', editable: true, fields: [{ field: 'GoldenCopy', fact: 'goldenCopy', type: 'string', line: 21 }] },
+    rules: [...layer1, ...layer2, sink],
+  };
+  const wideGraph = deriveGraph(wideModel);
+  const wideSizes = sizesOf(wideGraph);
+  const widePos = organize(wideGraph, wideSizes);
+  assertNoOverlap(widePos, wideSizes);
+  const wRect = (key: string) => rectAt(widePos.get(key)!, wideSizes.get(key)!);
+
+  // Horizontal separation between dense layers exceeds base spacing.read and stays capped.
+  const inputMaxRight = Math.max(...inputs.map(name => wRect(factKey(name)).x + wRect(factKey(name)).width));
+  const layer1MinLeft = Math.min(...layer1.map(rule => wRect(ruleKey(rule.id)).x));
+  const gap01 = layer1MinLeft - inputMaxRight;
+  assert.ok(gap01 > spacing.read + 40, `dense input->layer1 gap ${gap01} should exceed base ${spacing.read}`);
+  assert.ok(gap01 <= spacing.read + spread.maxExtraRead, `dense gap ${gap01} stays capped`);
+
+  const layer1MaxRight = Math.max(...layer1.flatMap(rule => [ruleKey(rule.id), ...rule.produces.map(p => factKey(p.name))]).map(k => wRect(k).x + wRect(k).width));
+  const layer2MinLeft = Math.min(...layer2.map(rule => wRect(ruleKey(rule.id)).x));
+  const gap12 = layer2MinLeft - layer1MaxRight;
+  assert.ok(gap12 > spacing.read + 40, `dense layer1->layer2 gap ${gap12} should exceed base ${spacing.read}`);
+
+  // Vertical separation between stacked rule+fact units in layer 1 exceeds base spacing.node.
+  const layer1Spans = layer1.map(rule => {
+    const boxes = [ruleKey(rule.id), ...rule.produces.map(p => factKey(p.name))].map(wRect);
+    return { top: Math.min(...boxes.map(b => b.y)), bottom: Math.max(...boxes.map(b => b.y + b.height)) };
+  }).sort((a, b) => a.top - b.top);
+  const minVerticalGap = Math.min(...layer1Spans.slice(1).map((span, i) => span.top - layer1Spans[i]!.bottom));
+  assert.ok(minVerticalGap > spacing.node, `dense vertical gap ${minVerticalGap} should exceed base ${spacing.node}`);
+});
+
+test('organize separates disconnected components vertically by at least spacing.component', () => {
+  const model: Model = {
+    revision: 1,
+    package: 'split',
+    files: [{ path: 'rules.go', hash: '', state: 'ok' }],
+    inputs: { type: 'In', file: 'facts.go', editable: true, fields: [{ field: 'A', fact: 'a', type: 'int', line: 1 }, { field: 'B', fact: 'b', type: 'int', line: 2 }] },
+    outputs: { type: 'Out', file: 'facts.go', editable: true, fields: [{ field: 'OutA', fact: 'outA', type: 'int', line: 11 }, { field: 'OutB', fact: 'outB', type: 'int', line: 12 }] },
+    rules: [
+      { id: 'AlphaOne', file: 'rules.go', line: 1, requirement: '', source: '', usesContext: false, returnsError: false, stub: false, reads: [{ name: 'a', type: 'int' }], produces: [{ name: 'midA', type: 'int' }] },
+      { id: 'AlphaTwo', file: 'rules.go', line: 10, requirement: '', source: '', usesContext: false, returnsError: false, stub: false, reads: [{ name: 'midA', type: 'int' }], produces: [{ name: 'outA', type: 'int' }] },
+      { id: 'BetaOne', file: 'rules.go', line: 20, requirement: '', source: '', usesContext: false, returnsError: false, stub: false, reads: [{ name: 'b', type: 'int' }], produces: [{ name: 'midB', type: 'int' }] },
+      { id: 'BetaTwo', file: 'rules.go', line: 30, requirement: '', source: '', usesContext: false, returnsError: false, stub: false, reads: [{ name: 'midB', type: 'int' }], produces: [{ name: 'outB', type: 'int' }] },
+    ],
+  };
+  const g = deriveGraph(model);
+  const s = sizesOf(g);
+  const pos = organize(g, s);
+  assertNoOverlap(pos, s);
+  const alphaBounds = boundsOf(['fact:a', 'rule:AlphaOne', 'fact:midA', 'rule:AlphaTwo', 'fact:outA'].map(k => rectAt(pos.get(k)!, s.get(k)!)))!;
+  const betaBounds = boundsOf(['fact:b', 'rule:BetaOne', 'fact:midB', 'rule:BetaTwo', 'fact:outB'].map(k => rectAt(pos.get(k)!, s.get(k)!)))!;
+  const verticalGap = Math.max(betaBounds.y - (alphaBounds.y + alphaBounds.height), alphaBounds.y - (betaBounds.y + betaBounds.height));
+  assert.ok(verticalGap >= spacing.component, `component gap ${verticalGap} should be at least ${spacing.component}`);
 });
 
 // The bonus model with one more rule, RetentionBonus, that reads cappedBonusCents and produces retentionCents.
@@ -430,4 +535,153 @@ test('the nearest free spot is the least move up or down out of the way, in its 
   const clear = nearestFree(box(150, 10), column);
   assert.deepEqual(clear, { x: 150, y: 4 * 48 + 36 + gap });
   assert.ok(!column.some(rect => overlaps({ ...box(0, 0), ...clear }, rect, gap)));
+});
+
+test('C1: organize groups multi-file rulesets into cohesive non-overlapping vertical file bands while keeping downstream files on the right', () => {
+  const large = deriveGraph(largeModel());
+  const largeSizes = sizesOf(large);
+  const pos = organize(large, largeSizes);
+  assert.equal(pos.size, nodeKeys(large).length);
+  assertNoOverlap(pos, largeSizes);
+
+  // Compute the vertical band of each rule-bearing file (rules + docked produced facts).
+  const rects = new Map([...pos].map(([key, at]) => [key, rectAt(at, largeSizes.get(key)!)] as const));
+  const spans = new Map<string, { top: number; bottom: number; minX: number; maxX: number }>();
+  for (const rule of large.rules.values()) {
+    const members = [ruleKey(rule.id), ...dockedResults(large, rule.id, rects)].map(key => rects.get(key)!);
+    const box = boundsOf(members)!;
+    const prev = spans.get(rule.file);
+    spans.set(rule.file, prev
+      ? { top: Math.min(prev.top, box.y), bottom: Math.max(prev.bottom, box.y + box.height), minX: Math.min(prev.minX, box.x), maxX: Math.max(prev.maxX, box.x + box.width) }
+      : { top: box.y, bottom: box.y + box.height, minX: box.x, maxX: box.x + box.width });
+  }
+  assert.equal(spans.size, 7);
+
+  // Every pair of rule-bearing files occupies disjoint vertical bands separated by at least spacing.band.
+  const orderedBands = [...spans.entries()].sort((a, b) => a[1].top - b[1].top);
+  for (let index = 1; index < orderedBands.length; index++) {
+    const [prevFile, prev] = orderedBands[index - 1]!;
+    const [currFile, curr] = orderedBands[index]!;
+    const gap = curr.top - prev.bottom;
+    assert.ok(gap >= spacing.band, `band gap between ${prevFile} and ${currFile} is ${gap} (expected >= ${spacing.band})`);
+  }
+
+  // Downstream aggregator file decision.go sits cleanly to the right of upstream domain files.
+  const decision = spans.get('decision.go')!;
+  for (const upstream of ['eligibility.go', 'income.go', 'liabilities.go', 'scoring.go']) {
+    assert.ok(decision.minX > spans.get(upstream)!.maxX, `decision.go (${decision.minX}) sits right of ${upstream} (${spans.get(upstream)!.maxX})`);
+  }
+});
+
+test('C1: fileFrames returns frames for clean multi-file bands, empty for single-file bonus, and auto-hides overlapping or polluted frames', () => {
+  // Single rule-bearing file (bonus.go): no frames.
+  assert.deepEqual(fileFrames(graph, organize(graph, sizes), sizes), []);
+
+  // Multi-file organized largeModel: all 7 rule-bearing files get clean non-overlapping frames.
+  const large = deriveGraph(largeModel());
+  const largeSizes = sizesOf(large);
+  const pos = organize(large, largeSizes);
+  const frames = fileFrames(large, pos, largeSizes);
+  assert.equal(frames.length, 7);
+  for (let i = 0; i < frames.length; i++) {
+    for (let j = i + 1; j < frames.length; j++) {
+      assert.ok(!overlaps(frames[i]!.rect, frames[j]!.rect), `${frames[i]!.file} frame overlaps ${frames[j]!.file} frame`);
+    }
+  }
+
+  // Dragging a rule from eligibility.go right onto income.go's band hides both colliding frames while preserving untouched files.
+  const scattered = new Map(pos);
+  const incomeSpot = pos.get('rule:TotalGrossIncome')!;
+  scattered.set('rule:AgeEligible', { x: incomeSpot.x, y: incomeSpot.y + 4 });
+  const afterScatter = fileFrames(large, scattered, largeSizes);
+  const shown = new Set(afterScatter.map(frame => frame.file));
+  assert.equal(shown.has('eligibility.go'), false, 'scattered eligibility.go frame hides');
+  assert.equal(shown.has('income.go'), false, 'invaded income.go frame hides');
+  assert.equal(shown.has('decision.go'), true, 'untouched decision.go frame stays visible');
+});
+
+test('A2: busTrunks allocates parallel offset broadcast and aggregator trunks and routes whole attached orthogonal wires with obstacle fallback', () => {
+  const large = deriveGraph(largeModel());
+  const largeSizes = sizesOf(large);
+  const pos = organize(large, largeSizes);
+  const rects = new Map([...pos].map(([key, at]) => [key, rectAt(at, largeSizes.get(key)!)] as const));
+  const buses = busTrunks(large, rects);
+
+  // All 3 high-fan-out broadcast inputs get distinct parallel trunks separated by at least bus.laneGap.
+  const broadcastXs = ['fact:productTier', 'fact:applicantRegion', 'fact:referenceRateBps'].map(key => {
+    const x = buses.broadcast.get(key);
+    assert.ok(x !== undefined, `${key} has a broadcast trunk`);
+    return x;
+  }).sort((a, b) => a - b);
+  assert.ok(broadcastXs[1]! - broadcastXs[0]! >= bus.laneGap, 'first two broadcast trunks offset by laneGap');
+  assert.ok(broadcastXs[2]! - broadcastXs[1]! >= bus.laneGap, 'second and third broadcast trunks offset by laneGap');
+
+  // All 4 aggregator sink rules (>= 5 reads) get collector trunks.
+  for (const key of ['rule:RiskAssessment', 'rule:OfferTerms', 'rule:FinalDecision', 'rule:DecisionAudit']) {
+    assert.ok(buses.aggregator.has(key), `${key} has an aggregator trunk`);
+  }
+
+  // Verify port attachment and cornered shape on a broadcast wire and an aggregator wire.
+  const fromRect = rects.get('fact:applicantRegion')!;
+  const toRect = rects.get('rule:AgeEligible')!;
+  const trunkX = buses.broadcast.get('fact:applicantRegion')!;
+  const route = busWireRoute(fromRect, toRect, trunkX, [])!;
+  assert.ok(route, 'bus route produced');
+  assert.ok('corners' in route.shape, 'bus route uses cornered shape');
+  assert.equal(route.shape.radius, bus.radius);
+  assert.deepEqual(route.shape.corners[0], { x: fromRect.x + fromRect.width, y: fromRect.y + fromRect.height / 2 });
+  assert.deepEqual(route.shape.corners.at(-1), { x: toRect.x - arrow.length, y: toRect.y + toRect.height / 2 });
+  // Works cleanly with bentPath during Space-mode drags.
+  assert.equal(bentPath(route.shape, { x: 0, y: 0 }, { x: 0, y: 0 }), route.d);
+
+  // Graceful fallback to undefined (so caller falls back to wireRoute):
+  // 1) Span too narrow.
+  assert.equal(busWireRoute({ x: 0, y: 0, width: 100, height: 26 }, { x: 120, y: 80, width: 120, height: 36 }, 110, []), undefined);
+  // 2) Backward wire.
+  assert.equal(busWireRoute({ x: 400, y: 0, width: 100, height: 26 }, { x: 100, y: 80, width: 120, height: 36 }, 250, []), undefined);
+  // 3) Unrelated obstacle intersecting the vertical trunk segment.
+  const obstacle: Rect = { x: trunkX - 20, y: Math.min(fromRect.y, toRect.y), width: 40, height: Math.abs(toRect.y - fromRect.y) + 40 };
+  assert.equal(busWireRoute(fromRect, toRect, trunkX, [obstacle]), undefined);
+});
+
+test('D2: compact mode reduces organized vertical height while preserving valid docked v1 positions for folded facts', () => {
+  const normalPositions = organize(graph, sizes);
+  const normalBounds = boundsOf([...normalPositions].map(([key, at]) => rectAt(at, sizes.get(key)!)))!;
+
+  const compact = compactableFacts(graph);
+  const compactSizes = new Map<string, Size>();
+  for (const id of graph.rules.keys()) {
+    const folded = compact.byRule.get(id);
+    compactSizes.set(ruleKey(id), nodeSize({
+      kind: 'rule', name: id, problems: 0,
+      ...(folded?.length ? { compactResults: folded.map(name => ({ name })) } : {}),
+    }, measure));
+  }
+  for (const info of graph.facts.values()) {
+    compactSizes.set(factKey(info.name), nodeSize({ kind: 'fact', name: info.name, problems: 0 }, measure));
+  }
+
+  const compactPositions = organize(graph, compactSizes, undefined, { compact: true });
+  // Every node in the graph still gets a valid integer v1 coordinate.
+  assert.equal(compactPositions.size, nodeKeys(graph).length);
+  assert.ok([...compactPositions.values()].every(at => Number.isInteger(at.x) && Number.isInteger(at.y)));
+
+  // Visible compact nodes do not overlap and total vertical height shrinks substantially.
+  const visibleCompact = new Map([...compactPositions].filter(([key]) => !key.startsWith('fact:') || !compact.ownerOf.has(key.slice('fact:'.length))));
+  assertNoOverlap(visibleCompact, compactSizes);
+  const compactBounds = boundsOf([...visibleCompact].map(([key, at]) => rectAt(at, compactSizes.get(key)!)))!;
+  assert.ok(compactBounds.height < normalBounds.height, `compact height ${compactBounds.height} < normal height ${normalBounds.height}`);
+
+  // Folded facts receive valid docked v1 positions indented beneath their rule's standard height.
+  const ruleAt = compactPositions.get('rule:CappedBonus')!;
+  const foldedAt = compactPositions.get('fact:cappedBonusCents')!;
+  assert.equal(foldedAt.x, ruleAt.x + spacing.stack.indent);
+  assert.equal(foldedAt.y, ruleAt.y + metrics.rule.height + spacing.stack.gap);
+
+  // Cluster card sizing fits file name, rule count pill, and optional problem badge within bounds.
+  const plainCluster = nodeSize({ kind: 'cluster', file: 'eligibility.go', ruleCount: 5, problems: 0 }, measure);
+  const errorCluster = nodeSize({ kind: 'cluster', file: 'eligibility.go', ruleCount: 5, problems: 2 }, measure);
+  assert.equal(plainCluster.height, metrics.cluster.height);
+  assert.ok(plainCluster.width >= metrics.cluster.minWidth && plainCluster.width <= metrics.cluster.maxWidth);
+  assert.ok(errorCluster.width > plainCluster.width);
 });

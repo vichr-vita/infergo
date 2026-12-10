@@ -5,7 +5,7 @@
 // always show their name, shortened with an ellipsis only as the last resort;
 // a fact shows its name inside its own pill where the grown pill fits, as a
 // map declutters its labels, else as much of it as fits with an ellipsis, and
-// shows only an ellipsis when even that does not fit. While the rules grow,
+// stays a quiet compact pill when even that does not fit. While the rules grow,
 // inputs and requested outputs hold the room their shortest name needs.
 // Pure, so overview.test.ts runs it under Node. index.ts decides
 // the looks when the view settles, and graph.css draws the same boxes from
@@ -55,7 +55,8 @@ export function ruleSize(size: Size, text: number, lines: 1 | 2, k: number, tile
   const lead = Math.max(8, pad / k) + (tile ? 28 : 0);
   const trail = Math.max(12, pad / k);
   const width = 2 * border + lead + text * ruleTextScale(k) + trail + metrics.slack;
-  const height = (2 + 2 * pad) / k + lines * Math.max(16, ruleLine / k);
+  const extraHeight = Math.max(0, size.height - metrics.rule.height);
+  const height = (2 + 2 * pad) / k + lines * Math.max(16, ruleLine / k) + extraHeight;
   return { width: Math.max(size.width, width), height: Math.max(size.height, height) };
 }
 
