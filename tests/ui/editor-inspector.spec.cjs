@@ -192,6 +192,28 @@ test('a read chip\'s remove button takes the parameter out again', async ({ app:
   await expect(chip(page, 'Reads', 'financeRequired')).toHaveCount(0);
 });
 
+test('right-clicking a read chip and choosing Remove read takes the parameter out', async ({ app: page, editor }) => {
+  const before = editor.read();
+  await inspect(page, 'rule:ReviewRequired');
+  await view(page).locator('[data-action="add-read"]').click();
+  await view(page).getByRole('combobox').fill('financeRequired');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(chip(page, 'Reads', 'financeRequired')).toBeVisible();
+
+  await chip(page, 'Reads', 'financeRequired').click({ button: 'right' });
+  await expect(page.locator('#menu')).toBeVisible();
+  await expect(page.locator('#menu')).toHaveAttribute('aria-label', 'financeRequired');
+  // The chip has focus, and the rule is still the selection.
+  await expect(chip(page, 'Reads', 'financeRequired').locator('.chip-main')).toBeFocused();
+  await expect(node(page, 'rule:ReviewRequired')).toHaveClass(/selected/);
+  await page.locator('#menu [data-menu-item="remove"]').click();
+
+  await expect(toast(page)).toContainText('Removed read financeRequired from ReviewRequired');
+  expect(editor.read()).toBe(before);
+  await expect(chip(page, 'Reads', 'financeRequired')).toHaveCount(0);
+});
+
 test('Add result adds a named, typed result to the rule', async ({ app: page, editor }) => {
   await inspect(page, 'rule:TenureEligible');
   await view(page).locator('[data-action="add-result"]').click();
