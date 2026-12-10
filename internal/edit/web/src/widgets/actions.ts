@@ -84,6 +84,16 @@ export function fixButton(store: Store, fix: Fix, after?: (result: Result<ApplyR
   return button;
 }
 
+/** Copies `text` to the clipboard and says so in the toast, or says why it could not. */
+export async function copyText(store: Store, text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    store.notify({ kind: 'info', message: `Copied ${text}` });
+  } catch (error) {
+    store.notify({ kind: 'error', message: `Not copied: ${error instanceof Error ? error.message : String(error)}` });
+  }
+}
+
 /** Whether a key event carries no modifier, so a single-letter shortcut may act. */
 export function plainKey(event: KeyboardEvent): boolean {
   return !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing;
