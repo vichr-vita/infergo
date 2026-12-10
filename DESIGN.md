@@ -276,15 +276,18 @@ moving. It always comes back to exactly the saved position.
   node in its way steps aside, above or below, and no node is pulled onto
   another. On release, everything but the dragged node springs back,
   overshooting once. The dragged node itself stays exactly where it was let
-  go. One set down on top of another slides to the nearest free spot on any
-  side without passing it, and that is the position saved.
+  go.
+- In both modes a node set down on top of another slides to the nearest free
+  spot on any side without passing it, and that is the position saved. The
+  mode never decides where a node ends up.
 - A new wire is `--primary` and 4 px for a moment. In Space mode it also
   pulls its two ends together once and carries one spark from its source to
   its target: a 6 px `--foreground` dot in an 18 px `--primary` halo at 35%,
   for 640 ms.
 - A placed node fades in. In Space mode it also pops from 80% to 106% to
   full size in 320 ms and sends out one `--primary` ring that fades as it
-  grows, for 560 ms, and the nodes around it are pushed outward once.
+  grows, for 560 ms, and the nodes within 180 units of it are pushed outward
+  once. A pushed node swings alone: it pulls nothing along its wires.
 - Organize, its Undo, and the first draw in Space mode glide every node to
   its place with no bounce, all in step, so no wire turns round on the way.
   The glide rests in about 0.4 s in Space mode and 0.3 s in Light mode.
@@ -299,10 +302,10 @@ moving. It always comes back to exactly the saved position.
   from its anchor, and every effect is one-shot.
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
-- Light mode is still. A drag moves only the dragged node, which stays where
-  it is let go, on another node or not. Nothing steps aside, sparks, ripples,
-  pops, or is pushed, and the first draw is in place. Only Organize and its
-  Undo glide.
+- Light mode is still. A drag moves only the dragged node. Nothing steps
+  aside, sparks, ripples, pops, or is pushed, and the first draw is in place.
+  Only Organize, its Undo, and a node sliding off the one it was set down on
+  glide.
 
 ### Floating controls
 

@@ -21,7 +21,8 @@ without giving up the promise that a node stays where its author put it.
   disturbed springs back when it is released. A new wire pulls its two ends
   together for a moment and carries a spark, and a new node lands with a
   small shock and a ripple. In both modes Organize glides the graph into its
-  new layout. Light mode is otherwise as it was.
+  new layout, and a node set down on top of another slides to the nearest
+  free spot. Light mode is otherwise as it was.
 
 ## Positions stay the author's
 
@@ -55,8 +56,8 @@ offset and a velocity. Each step applies:
 | Force | What it does | Zero at rest because |
 | --- | --- | --- |
 | Anchor spring | Pulls a body's offset to zero, underdamped so it overshoots once. | The offset is zero. |
-| Wire coupling | For each wire, pulls the two bodies' offsets toward each other. The pull saturates, so a long drag leads its neighbours by a few dozen units and no further. Only the wires of the body the motion started from pull (the held body, or one that was kicked), so a drag moves the nodes wired to the dragged one and not the graph. That lasts until the graph is at rest again, so letting go does not wake the rest of it. No wire pulls in Light mode. | Both offsets are zero. |
-| Make room | Only while a body is held: a body whose box, with a small margin, overlaps the held one leaves by the side whose way out ends nearest its own anchor, and pushes the next body the same way. Nodes are wide and low, so that is above or below, whichever side the held one came from. It is a position correction, not a spring, so contacts do not jitter. Space mode only. | Nothing is held. Bodies whose anchors overlap are left alone. |
+| Wire coupling | For each wire, pulls the two bodies' offsets toward each other. The pull saturates, so a long drag leads its neighbours by a few dozen units and no further. Only the wires of the held body pull, so a drag moves the nodes wired to the dragged one and not the graph. A kicked body swings alone. That lasts until the graph is at rest again, so letting go does not wake the rest of it. No wire pulls in Light mode. | Both offsets are zero. |
+| Make room | Only while a body is held: a body whose box, with a small margin, overlaps the held one leaves by the side whose way out ends nearest its own anchor, and pushes the next body the same way. The push stops there, two bodies out, so a crowded column does not shuffle along its whole length. Nodes are wide and low, so that is above or below, whichever side the held one came from. It is a position correction, not a spring, so contacts do not jitter. Space mode only. | Nothing is held. Bodies whose anchors overlap are left alone. |
 | Keep apart | A wire never pulls one free body into another. Of two whose boxes come within the margin, and whose anchors do not, the one further from its anchor backs up along its own offset until they are clear. Backing up only shortens an offset, so it pushes nothing on and contacts do not jitter. | No offset to shorten. |
 | Flow order | A hard limit, not a force: a wire that runs left to right at rest never has its target's left edge pass its source's right edge while both wobble. A push that would break it moves both. | It holds at rest by definition. |
 
@@ -83,9 +84,12 @@ the anchor, and the same hold moves GoodPerformance 82 units down and 45 to
 the left, the 45 being the pull of the wire between the two.
 
 **One-shot impulses.** A wire that appears between two nodes kicks them toward
-each other. A node that appears pushes its neighbours outward and pops in. On
-the first draw the graph fades in as it gathers from a spread about its
-middle. All three are Space mode only.
+each other. A node that appears pops in and pushes the nodes within 180 units
+of it outward. A kicked node swings on its own spring and its wires pull
+nothing along: until round 7 the push reached 340 units and each kicked node
+pulled its own neighbours, so placing one rule moved 32 of 66 nodes. It now
+moves 5, and a new wire 3. On the first draw the graph fades in as it gathers
+from a spread about its middle. All three are Space mode only.
 
 **Glide.** Organize and its Undo set every anchor, then give each node the
 offset that leaves it where it was drawn. In this mode nodes do not collide or
@@ -100,10 +104,12 @@ the glide ends:
 a route with a detour in it, bent across the distance a node travels in a
 glide, drew fences of straight runs across the graph.
 
-**Set down on another node.** In Space mode a dragged node whose box overlaps
+**Set down on another node.** In both modes a dragged node whose box overlaps
 another when it is let go takes the nearest free spot on any side and slides
-there, and
-the view follows it if that spot is out of sight. That is the one case where
+there, and the view follows it if that spot is out of sight. Under reduced
+motion it jumps there. The mode is a display preference and does not decide
+what is saved: rounds 6 and 7 had the slide in Space mode only, and the same
+drop saved a position 74 units apart in the two modes. That is the one case where
 the saved position is not the exact drop point. The alternative was worse:
 the nodes that had stepped aside for it sprang back to their own anchors,
 underneath it. The first version looked only above and below, as the
@@ -115,9 +121,9 @@ it slid on the anchor spring under the keep-apart rule, which threw it most
 of the way in one frame and let it run 10 units past the spot.
 
 **Light mode.** Still. No wire pulls, nothing steps aside, nothing is kicked,
-a node set down on another stays there, and the first draw is in place: a
-drag moves the dragged node and nothing else, as on `main`. Organize and its
-Undo glide, because the glide shows where each node went, on a stiffer
+and the first draw is in place: a drag moves the dragged node and nothing
+else, as on `main`. Organize and its Undo glide, because the glide shows
+where each node went, and so does a node set down on another, on a stiffer
 spring that rests in 0.3 s. Light mode began with the same springs as Space
 mode, then a quarter of the pull, then one wire's reach. Three reviewers in a
 row still counted nodes moving in Light mode against "Light mode stays calm",
@@ -128,7 +134,10 @@ so it has none.
 A wire is routed between its two nodes' anchors, by the code that routed it
 before, and then bent to where the nodes are drawn: its first stretch moves
 with its source, its last with its target, and the points between by their
-share of the way from one to the other (`bentPath`). So a wire's shape holds
+share of the way from one to the other (`bentPath`). A route keeps its
+geometry for this (`Route.shape`: a curve's control points, or a line's
+corners, which are rounded after they move). Until round 7 the bend parsed
+the route's SVG path string on every frame. So a wire's shape holds
 while the springs move its ends, it is exactly its route when they are at
 rest, and a frame of motion routes nothing. The first two versions routed
 every moving wire anew on every frame, around the boxes as drawn. A route
@@ -188,7 +197,7 @@ pointer moves, out along a slant and back, then 120 wheel pans. The figures
 are Chromium's `Performance.getMetrics` (script, style recalculation, layout,
 and all task time) per pointer move or pan, and the page's own frame
 intervals. Each is the median of five runs. "Before" is `main` at `b663a03`,
-measured in the same sitting as "after". The script that measures is kept
+measured in the same sitting as "after", last after round 7. The script that measures is kept
 with the evidence, as `perf.cjs`.
 
 The script waits for the page's next frame after every move, so one move
@@ -198,34 +207,34 @@ more than one frame.
 
 | Per pointer move | Before, Light | After, Light | Before, Space | After, Space |
 | --- | --- | --- | --- | --- |
-| Script | 10.3 ms | 2.4 ms | 10.1 ms | 3.2 ms |
-| Style | 1.7 ms | 1.7 ms | 1.6 ms | 3.3 ms |
+| Script | 9.2 ms | 2.4 ms | 9.1 ms | 3.1 ms |
+| Style | 1.4 ms | 1.6 ms | 1.5 ms | 3.2 ms |
 | Layout | 0.1 ms | 0.1 ms | 0.1 ms | 0.2 ms |
-| All tasks | 15.0 ms | 7.2 ms | 14.8 ms | 12.2 ms |
-| Frames per move | 2.4 | 2.0 | 2.4 | 2.0 |
+| All tasks | 13.5 ms | 6.8 ms | 13.4 ms | 11.6 ms |
+| Frames per move | 2.3 | 2.0 | 2.3 | 2.0 |
 | Frame interval, median | 16.7 ms | 16.7 ms | 16.7 ms | 16.7 ms |
-| Frame interval, 95th percentile | 16.8 ms | 16.7 ms | 16.7 ms | 16.7 ms |
+| Frame interval, 95th percentile | 16.8 ms | 16.7 ms | 16.8 ms | 16.8 ms |
 
 The same drag with Chromium's CPU throttled four times:
 
 | Per pointer move, CPU four times slower | Before, Light | After, Light | Before, Space | After, Space |
 | --- | --- | --- | --- | --- |
-| Script | 25.6 ms | 6.4 ms | 25.8 ms | 11.8 ms |
-| Style | 4.6 ms | 4.9 ms | 4.7 ms | 10.9 ms |
-| All tasks | 38.4 ms | 19.4 ms | 38.9 ms | 42.8 ms |
+| Script | 25.6 ms | 6.8 ms | 25.7 ms | 11.9 ms |
+| Style | 4.7 ms | 4.8 ms | 4.7 ms | 10.9 ms |
+| All tasks | 38.7 ms | 19.9 ms | 38.8 ms | 43.1 ms |
 | Frames per move | 3.2 | 2.9 | 3.2 | 3.6 |
 | Frame interval, median | 16.7 ms | 16.7 ms | 16.7 ms | 16.7 ms |
-| Frame interval, 95th percentile | 33.4 ms | 16.7 ms | 33.4 ms | 16.8 ms |
+| Frame interval, 95th percentile | 33.4 ms | 16.7 ms | 33.4 ms | 16.7 ms |
 
 | Elsewhere | Before | After |
 | --- | --- | --- |
-| Settling after release, all tasks | 46 to 56 ms | 68 ms Light, 105 ms Space |
-| The same, CPU four times slower | 149 to 152 ms | 178 ms Light, 286 ms Space |
-| One pan step in Light mode, all tasks | 8.6 ms | 8.1 ms |
-| One pan step in Space mode, all tasks | 8.5 ms | 10.7 ms |
-| One pan step in Space mode, CPU four times slower | 21.0 ms | 31.8 ms |
+| Settling after release, all tasks | 50 to 51 ms | 67 ms Light, 106 ms Space |
+| The same, CPU four times slower | 151 to 157 ms | 180 ms Light, 306 ms Space |
+| One pan step in Light mode, all tasks | 7.9 ms | 8.2 ms |
+| One pan step in Space mode, all tasks | 8.0 ms | 10.5 ms |
+| One pan step in Space mode, CPU four times slower | 21.2 ms | 31.7 ms |
 | Two idle seconds, script | 0 ms | 0 ms |
-| Two idle seconds, all tasks | 0.4 ms | 0.3 to 0.4 ms |
+| Two idle seconds, all tasks | 0.4 ms | 0.3 to 0.5 ms |
 
 What this says:
 
@@ -234,15 +243,21 @@ What this says:
   move routes only the dragged node's own wires and the frame loop draws once
   per frame.
 - **Space mode costs less than `main` at full speed and a tenth more on a CPU
-  four times slower** (42.8 against 38.9 ms per move). Its script is under
+  four times slower** (43.1 against 38.8 ms per move). Its script is under
   half of `main`'s. It pays in style, 10.9 against 4.7 ms: about nine nodes
   and their wires take a new place in a frame where `main` moves one. Its
-  95th percentile frame at that speed is 16.8 ms, against 33.4 ms on `main`.
+  95th percentile frame at that speed is 16.7 ms, against 33.4 ms on `main`.
 - **The settle after a release costs about twice `main`'s in Space mode.** It
   is a second of drawn frames where `main` redraws once. That is the price of
   the bounce.
-- **A pan in Space mode costs 2 ms more than on `main`, and half as much
-  again on the slow CPU.** It redraws the sky, at most once a frame.
+- **A pan in Space mode costs 2.5 ms more than on `main`, and half as much
+  again on the slow CPU.** It redraws the sky, at most once a frame. Under a
+  third of the difference is the script that draws about a thousand stars
+  (1.3 against 0.3 ms). The rest is the browser putting a changed
+  full-window canvas on screen, which here it does without a GPU. Filling
+  the stars as a few batched paths instead of one by one was tried in
+  round 7: it took 1 ms off the script on the slow CPU and nothing
+  measurable off the whole, so it was not kept.
 - **Idle is unchanged.** Nothing runs.
 
 The budget set at the start was script plus layout per move at or under the
@@ -294,6 +309,7 @@ evidence of each round is kept outside the repository.
 | 4 | 7 | 7 | 8 | 6 | 7 | 6 | 7 | 7 |
 | 5 | 7.5 | 7 | 8.5 | 6.5 | 7.5 | 7 | 7.5 | 7.5 |
 | 6 | 7 | 7 | 8 | 7 | 8 | 7 | 6 | 6 |
+| 7 | 7 | 7 | 8 | 7 | 8 | 8 | 7 | 7 |
 
 Round 1 found that wires pulled free nodes onto each other during a drag,
 that the nodes which stepped aside sprang back under the node just dropped,
@@ -383,9 +399,26 @@ moves 12 others in Space mode, 8 of them by more than two units, and none in
 Light mode, and the throttled drag in Space mode costs 42.8 ms per move
 against `main`'s 38.9.
 
+Round 7 found the motion of round 6 undone at the busiest moment: placing a
+rule kicked every node within 340 units and each kicked node pulled its own
+neighbours, so 32 of 66 nodes moved, and a new wire moved 10. It found the
+same drop saved at y 515 in Space mode and y 441 in Light mode, because
+Light mode skipped the slide. And it found the push of a held node spreading
+with no limit, the bend of a wire parsing path strings each frame, and the
+mode read from the page in three places. What changed: a kicked node swings
+alone and the push of a placed node reaches 180 units; a node set down on
+another slides to the same free spot in both modes; the push of a held node
+stops two bodies out; a route carries its geometry and the bend moves
+points; and the mode is read through `currentTheme`. Measured after: a
+placed rule moves 5 nodes and a new wire 3, and one test drops the same rule
+in both modes and compares the saved layouts. A held node in a crowd still
+moves about 12 others, 8 by more than two units: most of those are wired to
+it and lean after it, which is the pull the feature is, not the push.
+
 Left as it is, with the reason: the veil (the alternative was measured and
-is worse), and the slide of a node set down on another in Space mode. The
-slide moves the author's own node off the spot it was let go on, by 74 to
-166 units in the drops measured, which nobody asked for. Without it the
-nodes that stepped aside spring back underneath the dropped node. That is
-the product owner's call and is flagged for them.
+is worse), the cost of a pan and of the settle in Space mode (see
+Measurements), and the slide of a node set down on another. The slide moves
+the author's own node off the spot it was let go on, by 74 to 166 units in
+the drops measured, which nobody asked for. Without it the node lies over
+another one's name, as on `main`. That is the product owner's call and is
+flagged for them.

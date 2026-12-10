@@ -207,7 +207,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   at anchor plus offset (`#shown`). Positions that are
   saved, navigated, fitted, or shown in the minimap are always anchors. A
   dragged node is pinned to the pointer; the bodies wired to it follow it
-  part of the way, bodies in its way step aside, no wire pulls one body
+  part of the way, bodies in its way step aside (two bodies out and no
+  further), no wire pulls one body
   onto another, and a forward wire never folds. A node that was let go stays
   put until the graph rests: no wire pulls it. A node let go on top of
   another takes the nearest free spot on any side and slides there over the
@@ -216,13 +217,16 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   Organize, Undo, and the first draw set the anchors and glide the offsets to
   zero, all in step. In Space mode a new wire and a placed node give one kick
   each (`#snap`, `#land`), with a spark along the wire and a ripple under the
-  node. In Light mode the simulation is `calm`: no wire pulls, nothing steps
-  aside or slides off another node, there are no kicks, sparks, or ripples,
-  and the first draw is in place. Only the glide of Organize and its Undo
-  moves there, on a stiffer spring.
+  node; a kicked body swings alone. In Light mode the simulation is `calm`:
+  no wire pulls, nothing steps aside, there are no kicks, sparks, or ripples,
+  and the first draw is in place. Only a glide moves there, on a stiffer
+  spring: Organize, its Undo, and a node sliding off the one it was set down
+  on, which happens in both modes so that the mode never decides what is
+  saved.
 - A wire is routed between its nodes' anchors (`#drawWires`, kept in
   `#routes`) and drawn bent to where they are now (`#bend`, `bentPath` in
-  `layout.ts`). A frame of motion only bends; it never routes. A drag
+  `layout.ts`, which moves the points of the route's `shape` and never reads
+  a path string). A frame of motion only bends; it never routes. A drag
   routes only the dragged node's own wires, around nothing but their own two
   nodes (`heldRoute`), and every wire is routed again when it is let go
   (`#drawPositions`). During a glide every wire is one plain curve

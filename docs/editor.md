@@ -141,11 +141,11 @@ your last pan and zoom for each ruleset.
 In Space mode the graph has some give. While you drag a node, the nodes wired
 to it lean after it and a node in its way steps aside. When you let go, only
 the node you dragged stays where you put it, and the others spring back to
-their own places. If you let it go on top of another node, it slides to the
-nearest free spot. A new wire pulls its two ends together for a moment and
-sends a spark along itself, and a new node lands with a small ripple. In
-both modes Organize glides the graph into its new layout. Light mode has
-none of the rest: a drag moves only the node you hold. None of this changes
+their own places. A new wire pulls its two ends together for a moment and
+sends a spark along itself, and a new node lands with a small ripple. Light
+mode has none of that: a drag moves only the node you hold. In both modes
+Organize glides the graph into its new layout, and a node you let go on top
+of another slides to the nearest free spot. None of this changes
 a saved position, and nothing
 moves once the graph has settled. If your system asks for reduced motion, the
 page skips all of it: a drag moves only the node you hold, and Organize jumps.
