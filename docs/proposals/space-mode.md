@@ -340,6 +340,7 @@ evidence of each round is kept outside the repository.
 | 8 | 7.5 | 7 | 8 | 6.5 | 8 | 8.5 | 7 | 7 |
 | 9 | 7.5 | 7 | 7.5 | 6.5 | 8 | 8.5 | 8 | 7 |
 | 10 | 7.5 | 7 | 8.5 | 6.5 | 8 | 8.5 | 7 | 7.5 |
+| 11 | 7.5 | 7 | 8.5 | 6.5 | 8 | 8.5 | 7 | 7.5 |
 
 Round 1 found that wires pulled free nodes onto each other during a drag,
 that the nodes which stepped aside sprang back under the node just dropped,
@@ -487,6 +488,31 @@ a new rule's own results do not push it; the motion of the canvas (the
 springs, the frame loop, the glide, the one-shot effects) moved out of
 `index.ts` into a `Motion` class in `motion.ts`, which four reviewers had
 asked for; and the crowded drag is in Measurements, with its cause.
+
+Round 11 measured everything again and found nothing broken: idle draws
+nothing, saved positions change only for the dragged node, the flow order
+holds, and the plan's figures agree with its own within a few percent. Its
+score was the same as the three rounds before it, for the same three
+reasons, and each now waits on someone other than the builder:
+
+- **Where a node goes when it is set down on another in a crowded spot.**
+  Round 8 found a slide of 132 units too far and the limit of 96 came from
+  that. Round 11 would look up to 200 units away, in the same column, before
+  leaving the node on the other. Round 7 would have had it slide in neither
+  mode. That is a product decision and three reviewers made it three ways.
+- **What the sky's layer costs with a GPU.** Every figure here is from a
+  browser that composites in software. Rounds 10 and 11 both say the
+  crowded drag is the measurement that matters and that it has to be made
+  on real hardware.
+- **How lively Space mode may be.** Rounds 10 and 11 both put fun at 7 and
+  say that "nothing animates at rest" and "calm" hold it near there:
+  Obsidian's graph never stops moving, and this one must.
+
+Round 11's smaller findings are open: the slide passes over the node it
+leaves, with text on text for a few frames; a node in the way of a rule
+with a result steps up to 130 units aside to clear both rows; a held node's
+backward wires are bright loops; and the rules of `physics.ts` have grown
+an exemption a round.
 
 Left as it is, with the reason: the veil (the alternative was measured and
 is worse), the cost of the sky's layer in a pan and in a crowded drag on a

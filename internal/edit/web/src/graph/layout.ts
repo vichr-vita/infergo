@@ -656,6 +656,9 @@ export function looseRoute(from: Rect, to: Rect, produce = false): Route {
   return curved({ start, segments: [[{ x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end]] });
 }
 
+/** A held node's wire turns round only when it runs at least this far backward: see `heldRoute`. */
+export const heldTurn = 48;
+
 /**
  * The wire of a node while it is dragged. It goes around no node but its own
  * two, so nothing else the pointer passes changes its shape: the plain curve
@@ -666,9 +669,6 @@ export function looseRoute(from: Rect, to: Rect, produce = false): Route {
  * with no corner in it. `wireRoute` draws it again, around the others, when
  * the node is let go.
  */
-/** A held node's wire turns round only when it runs at least this far backward: see `heldRoute`. */
-export const heldTurn = 48;
-
 export function heldRoute(from: Rect, to: Rect, produce = false): Route {
   const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
   // Closer than a turn is wide, the two nodes lie over each other: two half turns there would knot, and one short curve passes behind the held node.
