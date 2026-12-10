@@ -584,6 +584,10 @@ async function inspect(page, key) {
   await expect(inspectorTitle(page)).toHaveText(key.slice(key.indexOf(':') + 1));
 }
 
+/** The context menu (one element, kept on <body>), and its row with `data-menu-item` id. */
+const menu = page => page.locator('#menu');
+const menuItem = (page, id) => page.locator(`#menu [data-menu-item="${id}"]`);
+
 /** Asserts nothing is wider than the viewport. */
 async function expectFits(page) {
   const found = await page.evaluate(() => {
@@ -617,4 +621,5 @@ module.exports = {
   test, expect, startEditor, ready, settled, showNodes, wirePoint, bonusRules, bonusNodes, changedLines, commentLines,
   node, ruleNode, factNode, wire, readWire, produceWire, positions, transform, toast, fit, centre, showNode,
   toCanvas, nodeBoxes, nodeBoxesAtRest, overlappingBoxes, zoomTo, nodesOnScreen, viewAtRest, tier, emptySpot, drag, dragTile, drawnWires, motion, atRest, nameField, typeField, moveTowardCentre, pullFrom, select, inspect, inspector, inspectorTitle, expectFits,
+  menu, menuItem,
 };

@@ -560,7 +560,7 @@ export class View {
     };
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
-    window.addEventListener('blur', () => { this.#pointers.clear(); this.#pan = undefined; viewport.classList.remove('panning'); });
+    window.addEventListener('blur', () => this.cancelPan());
     window.addEventListener('pointerdown', () => { this.#swallowClick = false; }, true);
     // Window capture, registered before drag.ts installs its own, so the click
     // that ends a pan never reaches a node or the canvas drop zone.
@@ -570,6 +570,13 @@ export class View {
       event.preventDefault();
       event.stopImmediatePropagation();
     }, true);
+  }
+
+  /** Forgets the presses under way, so one that opened a context menu or lost the window never turns into a pan. */
+  cancelPan() {
+    this.#pointers.clear();
+    this.#pan = undefined;
+    this.viewport.classList.remove('panning');
   }
 
   #gesture() {

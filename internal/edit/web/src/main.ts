@@ -15,6 +15,7 @@ import type { Shell } from './region';
 import { canRedo, canUndo, checkPending, hasSelection, problemCounts, validTargets, Store, type State } from './store';
 import { bindThemeButton, installTheme } from './theme';
 import { fixButton } from './widgets/actions';
+import { closeMenu } from './widgets/menu';
 import { popover, type Popover } from './widgets/popover';
 import { mountToast } from './widgets/toast';
 import { installTooltips } from './widgets/tooltip';
@@ -91,6 +92,7 @@ export async function start(api: Api): Promise<Store | undefined> {
   mountToast(toastHost, store);
   liftToastAboveSheet(toastHost, required('#inspector', HTMLElement));
   announceChanges(store, shell);
+  closeMenuOnChange(store);
   bindKeys(store, find, keys);
   return store;
 }
@@ -459,6 +461,13 @@ function announceChanges(store: Store, shell: Shell) {
     if (spoken && text !== spoken) shell.announce(text);
     spoken = text;
   }, { equals: (a, b) => a?.errors === b?.errors && a?.warnings === b?.warnings });
+}
+
+// A context menu acts on the model it was opened for, so it closes when the
+// model changes or a fact is picked up. A glide of the view does not close it.
+function closeMenuOnChange(store: Store) {
+  store.watch(s => s.model.revision, () => closeMenu(), { immediate: false });
+  store.watch(s => s.held?.fact.name, name => { if (name) closeMenu(); }, { immediate: false });
 }
 
 // Elements where a key belongs to the text under the caret, not to the page.

@@ -155,6 +155,21 @@ control is 50% opaque. A press scales the button to 0.97. The focus ring is
 - `.popover` is a `--popover` surface with a border, `--radius`,
   `--shadow-lg`, and 4 px padding. Its rows are `.menu-row`: 28 px,
   `--radius-md`, `--accent` on hover.
+- `.menu` is the context menu: a `.popover` at the pointer, 184 to 320 px
+  wide, above the toast and below tooltips. Its rows are `.menu-row` with a
+  16 px icon, a label, and the row's key as a 16 px `.kbd` at the right. The
+  lit row is the focused one: a pointer entering a row focuses it and fills
+  it with `--accent`, and the keyboard fills it with 8% `--foreground` and
+  a 1 px inset `--ring`, which the pointer's row never shows. A destructive row comes last, after a separator,
+  and takes `--error-surface` and `--error-foreground` while lit. A row
+  that cannot run fades its icon, label, and key to 50%, keeps focus, lights
+  as a plain row, and gives its reason under the label in 11 px
+  `--muted-foreground`. Separators are 1 px of `--border` across the menu.
+  A long press selects nothing, so the node or chip the menu is about
+  carries `.menu-opener`, a 2 px `--ring` outline, while it is open, and a
+  wire is drawn as a selected one, 2 px of `--primary`. A target the menu
+  selected keeps only its selection ring. It appears at once. On touch screens rows are
+  36 px and keys hide.
 - `.toast` is a `--popover` surface with a border, `--radius-xl`,
   `--shadow-md`, and 13 px text. One toast shows at a time, at the bottom
   centre of the canvas, clear of the floating controls, with at most one
