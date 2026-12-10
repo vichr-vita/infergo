@@ -204,9 +204,13 @@ test('right-clicking a read chip and choosing Remove read takes the parameter ou
   await chip(page, 'Reads', 'financeRequired').click({ button: 'right' });
   await expect(page.locator('#menu')).toBeVisible();
   await expect(page.locator('#menu')).toHaveAttribute('aria-label', 'financeRequired');
-  // The chip has focus, and the rule is still the selection.
-  await expect(chip(page, 'Reads', 'financeRequired').locator('.chip-main')).toBeFocused();
+  // The menu holds focus while open, the rule is still the selection, and Esc gives focus back to the chip.
+  await expect(page.locator('#menu')).toBeFocused();
   await expect(node(page, 'rule:ReviewRequired')).toHaveClass(/selected/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#menu')).toBeHidden();
+  await expect(chip(page, 'Reads', 'financeRequired').locator('.chip-main')).toBeFocused();
+  await chip(page, 'Reads', 'financeRequired').click({ button: 'right' });
   await page.locator('#menu [data-menu-item="remove"]').click();
 
   await expect(toast(page)).toContainText('Removed read financeRequired from ReviewRequired');
