@@ -23,6 +23,15 @@
    as much (docs/proposals/space-mode.md, Measurements). */
 :root[data-theme="space"] .graph-veil { background: rgb(0 0 0 / 0.004); }
 
+/* Every node is a compositor layer of its own in Space mode. A drag there moves the whole chain wired to the held
+   node, some twenty nodes in a frame, and nodes painted into one shared layer made the browser paint most of that
+   layer again for each of those frames. Measured with a GPU on a drag through a crowd: 61 ms of GPU-process time per
+   pointer move and every second frame dropped in one layer, 20 ms and none dropped with a layer each. Light mode
+   moves one node at a time and keeps the shared layer.
+   shortcut: a layer per node, fine for the tens of nodes a ruleset has; give layers only to the nodes that are
+   moving when rulesets reach many hundreds. */
+:root[data-theme="space"] .graph-nodes .node { will-change: transform; }
+
 /* A selected node glows a little, and so does the one in hand. The far zoom keeps its own, thinner ring. */
 :root[data-theme="space"] .node.selected { box-shadow: 0 0 0 2px var(--primary-ring), 0 0 22px -2px var(--primary-border); }
 :root[data-theme="space"] .node.moving { box-shadow: var(--shadow-md), 0 0 26px -4px var(--glow); }

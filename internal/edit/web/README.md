@@ -208,6 +208,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   a canvas is a compositor layer, and without one full-window paint above it
   Chromium splits the nodes and wires into a dozen layers that change with
   every frame of motion (the comment in `space.css` has the measurement).
+  In Space mode every node is a compositor layer too (`will-change:
+  transform`), because a drag there moves some twenty nodes in a frame.
 - The canvas has springs (`src/graph/physics.ts`, driven by `Motion` in
   `src/graph/motion.ts`; see the note at its top). A node's saved position is its anchor. The
   `Simulation` holds one offset and one velocity per body, a body being a fact

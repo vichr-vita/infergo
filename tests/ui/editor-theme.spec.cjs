@@ -194,7 +194,7 @@ test('in Space mode nodes, floating controls, and the inspector are opaque over 
 
 // The sky canvas is a compositor layer, so what paints over it is layered too. The veil (graph/space.css) keeps that
 // to one layer; without it Chromium makes about a dozen that change with every frame of a drag, at twice the cost.
-test('in Space mode a drag keeps everything over the sky in one compositor layer', async ({ page, editor, browserName }) => {
+test('in Space mode a drag keeps every node in a compositor layer of its own and everything else over the sky in one', async ({ page, editor, browserName }) => {
   test.skip(browserName !== 'chromium', 'the layer tree is read through the Chromium DevTools protocol');
   await open(page, editor, 'dark');
   // At Fit the whole graph is over the sky, which is where the layers multiply.
@@ -212,8 +212,11 @@ test('in Space mode a drag keeps everything over the sky in one compositor layer
     await page.evaluate(() => new Promise(requestAnimationFrame));
   }
   await atRest(page);
-  // The document's own five, the sky, and the veil with all that lies over it: 7, against 16 without the veil.
-  expect(layers.length).toBeGreaterThan(0);
-  expect(layers.length).toBeLessThanOrEqual(8);
+  // A layer for each node, so one that moves is not painted again, and beside those the document's own, the sky,
+  // the veil with the wires, and what lies over the nodes: 11 to 14. Without the veil the wires split into more.
+  const nodes = await page.locator('.graph-nodes .node').count();
+  expect(nodes).toBeGreaterThan(60);
+  expect(layers.length).toBeGreaterThanOrEqual(nodes);
+  expect(layers.length).toBeLessThanOrEqual(nodes + 16);
   await page.mouse.up();
 });

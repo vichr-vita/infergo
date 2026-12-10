@@ -345,7 +345,9 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
 - The sky is a canvas (`.graph-sky`) under the graph that never takes the
   pointer. It replaces the dot grid, which would read as noise among the stars.
   Over it lies `.graph-veil`, black at one part in 255, which nobody can see:
-  it keeps everything that moves over the sky in one compositor layer.
+  it keeps the wires and everything else over the sky in one compositor
+  layer. Each node is a layer of its own in Space mode, so a node that moves
+  is not painted again.
 - Its stars are the same on every load. They lie in three depths: many small
   faint ones far away, fewer and brighter ones near. Radii run from about
   0.5 to 1.7 px and opacity from about 25% to 95%. About one star in seven is
