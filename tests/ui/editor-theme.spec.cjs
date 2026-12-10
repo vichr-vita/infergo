@@ -1,7 +1,8 @@
 // Light and Space mode: which one a first visit opens in, the top bar toggle
 // and the choice it keeps, and the sky behind the canvas in Space mode, which
 // twinkles while the window is looked at, otherwise draws only when the view
-// changes, and never shows through what sits above it.
+// changes, and never shows through what sits above it, and the flashlight that
+// lights the wire nearest the pointer there.
 const { test, expect, ready, inspect, emptySpot, drag, atRest, centre, fit, ruleNode } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
@@ -196,7 +197,7 @@ test('in Space mode nodes, floating controls, and the inspector are opaque over 
 
 // The sky canvas is a compositor layer, so what paints over it is layered too. The veil (graph/space.css) keeps that
 // to one layer; without it Chromium makes about a dozen that change with every frame of a drag, at twice the cost.
-test('in Space mode a drag keeps every node in a compositor layer of its own and everything else over the sky in one', async ({ page, editor, browserName }) => {
+test('in Space mode a drag keeps every node and its dust in compositor layers of their own and everything else over the sky in one', async ({ page, editor, browserName }) => {
   test.skip(browserName !== 'chromium', 'the layer tree is read through the Chromium DevTools protocol');
   await open(page, editor, 'dark');
   // At Fit the whole graph is over the sky, which is where the layers multiply.
@@ -214,11 +215,59 @@ test('in Space mode a drag keeps every node in a compositor layer of its own and
     await page.evaluate(() => new Promise(requestAnimationFrame));
   }
   await atRest(page);
-  // A layer for each node, so one that moves is not painted again, and beside those the document's own, the sky,
-  // the veil with the wires, and what lies over the nodes: 11 to 14. Without the veil the wires split into more.
+  // A layer for each node, so one that moves is not painted again, two for the haze of dust under it (graph/dust.ts),
+  // and beside those the document's own, the sky, the motes, the veil with the wires, and what lies over the nodes:
+  // 15 to 18. Without the veil the wires split into more.
   const nodes = await page.locator('.graph-nodes .node').count();
   expect(nodes).toBeGreaterThan(60);
-  expect(layers.length).toBeGreaterThanOrEqual(nodes);
-  expect(layers.length).toBeLessThanOrEqual(nodes + 16);
+  expect(await page.locator('.dust-hazes canvas').count()).toBe(nodes);
+  expect(layers.length).toBeGreaterThanOrEqual(3 * nodes);
+  expect(layers.length).toBeLessThanOrEqual(3 * nodes + 20);
   await page.mouse.up();
+});
+
+test('in Space mode the pointer lights only the nearest wire within the flashlight, and nothing once it leaves the canvas or in Light', async ({ page, editor }) => {
+  const errors = await open(page, editor, 'dark');
+  await fit(page);
+  await atRest(page);
+  // A spot 11 to 16 px off a wire with the next wire 24 to 45 px away: both inside the 72 px disc.
+  const spot = await page.evaluate(() => {
+    const wires = [...document.querySelectorAll('.graph-wires:not(.graph-wires-top) [data-edge] .wire-line')].map(path => {
+      const matrix = path.getScreenCTM(), length = path.getTotalLength(), points = [];
+      for (let at = 0; at <= length; at += 4) { const p = path.getPointAtLength(at).matrixTransform(matrix); points.push({ x: p.x, y: p.y }); }
+      return { key: path.parentElement.dataset.edge, points };
+    });
+    const distance = (p, wire) => Math.min(...wire.points.map(q => Math.hypot(p.x - q.x, p.y - q.y)));
+    for (const wire of wires) for (const point of wire.points.filter((_, i) => i % 3 === 0)) {
+      for (const dy of [-14, 14]) {
+        const p = { x: point.x, y: point.y + dy };
+        if (p.x < 200 || p.x > 1300 || p.y < 120 || p.y > 820) continue;
+        if (document.elementFromPoint(p.x, p.y)?.closest('[data-node], .graph-toolbar, .graph-zoom, .graph-minimap')) continue;
+        const own = distance(p, wire);
+        const next = Math.min(...wires.filter(other => other !== wire).map(other => distance(p, other)));
+        if (own >= 11 && own <= 16 && next >= 24 && next <= 45) return { x: p.x, y: p.y, key: wire.key };
+      }
+    }
+  });
+  expect(spot).toBeTruthy();
+  const lit = () => page.evaluate(() => {
+    const light = document.querySelector('.wire-flashlight.on');
+    if (!light || getComputedStyle(light).display === 'none') return null;
+    const d = light.querySelector('.flashlight-core').getAttribute('d');
+    return [...document.querySelectorAll('.graph-wires:not(.graph-wires-top) [data-edge]')]
+      .filter(wire => wire.querySelector('.wire-line').getAttribute('d') === d).map(wire => wire.dataset.edge);
+  });
+  await page.mouse.move(spot.x, spot.y);
+  await expect.poll(lit).toEqual([spot.key]);
+  // Purely a light: the wire is not hovered or opened by it.
+  expect(await page.locator(`[data-edge="${spot.key}"].open`).count()).toBe(0);
+  const away = await centre(page.locator('#topbar'));
+  await page.mouse.move(away.x, away.y);
+  await expect.poll(lit).toBe(null);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => theme(page)).toBe('light');
+  await page.mouse.move(spot.x, spot.y);
+  await page.waitForTimeout(200);
+  expect(await lit()).toBe(null);
+  expect(errors).toEqual([]);
 });

@@ -63,7 +63,9 @@ its component recipes translate directly.
 | `--star`, `--star-warm`, `--star-cool` | none | `#fff`, `#ffe3c2`, `#c9dcff` | Stars in the sky, mostly `--star`. |
 | `--nebula-cool`, `--nebula-warm` | none | `oklch(0.3 0.12 264)` at 42%, `oklch(0.3 0.1 318)` at 30% | The two clouds of colour behind the stars. |
 | `--glow` | none | `oklch(0.8 0.08 264)` at 28% | The glow of a node in hand. |
-| `--star-glow` | none | `oklch(0.86 0.07 255)` at 50% | The light around a node's star, and around its outline at the far zoom. |
+| `--star-glow` | none | `oklch(0.86 0.07 255)` at 50% | The light around a node's star, around its outline at the far zoom, and around a node under the pointer. |
+| `--dust-cool`, `--dust-warm` | none | `oklch(0.74 0.11 262)` at 85%, `oklch(0.72 0.11 318)` at 75% | The haze under every node, mostly cool with about one puff in five warm. |
+| `--wire-light` | none | `oklch(0.94 0.06 255)` | The core of the light the pointer casts on the nearest wire. |
 | `--overlay` | black at 24% | black at 60% | The page behind a modal dialog. |
 
 The status colours have a base for fills, borders, and dots, and a
@@ -360,7 +362,8 @@ moving. It always comes back to exactly the saved position.
   inside its node, and nothing blurs.
 - No node or wire moves at rest. The canvas draws frames only while a node
   is away from its anchor, and every effect on the graph is one-shot. The
-  one thing that moves by itself is the Space sky (see Space mode).
+  things that move by themselves are the Space sky and the dust under the
+  nodes (see Space mode).
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
 - Light mode is still. A drag moves only the dragged node. Nothing steps
@@ -415,10 +418,10 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   brightness, between a quarter and all of their light. A shooting star
   crosses a quarter of the sky in 0.7 s, the first one 7 s after the sky
   comes alive and then one every 22 to 48 s: a 1.2 px line of `--star` that
-  fades in and out. Nothing drifts.
-- That is the only motion in the editor that nobody started, and the only
-  exception to the rule against running animation. It is kept cheap: a beat
-  draws only the small boxes around the stars that changed, three times a
+  fades in and out. No star drifts.
+- That, and the motes of the dust, are the only motion in the editor that
+  nobody started, and the only exception to the rule against running
+  animation. It is kept cheap: a beat draws only the small boxes around the stars that changed, three times a
   second (30 for a shooting star, and only the box around its streak), never
   the whole sky and never at the display's rate. It stands still while the tab is hidden, the
   window has lost the focus, the author is dragging, or the canvas is moving
@@ -427,8 +430,45 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
 - Everything above it is opaque: nodes, the toolbar, the zoom group, the
   minimap, the inspector, popovers, and toasts. No star shows through, and
   text contrast is the same as on black.
-- A selected node glows: a 22 px `--primary-border` shadow around its ring.
-  The node in hand glows with `--glow`. The far zoom keeps its thin ring.
+- Every node floats on a small cloud of dust: a soft, uneven haze of
+  `--dust-cool` with a few `--dust-warm` puffs, reaching about 22 units past
+  its edges onto the sky, with a few motes of `--star` and `--star-cool` light
+  in it, about 20 units out at most. A node's cloud is the same on every load
+  and lies under the wires. It follows its node through a drag and every
+  spring. The motes drift a few units on slow loops of 16 to 30 s and twinkle
+  every 4 to 8 s; they move on the sky's beat, three times a second, and
+  stand still whenever the sky does. The haze itself never moves at rest. The
+  motes hide below zoom 0.5, where they would crowd into noise. Each haze is
+  painted once into a small canvas that the compositor moves and fades; the
+  motes of all nodes share one canvas over the view, like the stars. What
+  costs at rest is how much of the window changes and how often, so the haze
+  stays still and the motes take no frame of their own (`graph/dust.ts` has
+  the measurements).
+- A node lights up under the pointer, in keyboard focus, and in hand, and
+  more when selected: the pointer gives it an `--input` border and an 18 px
+  `--star-glow`, the hand `--glow`, the selection a 22 px `--primary-border`
+  shadow around its ring, 28 px under the pointer. Its haze brightens with
+  it, to 1.9 times its light at rest and 2.8 times when selected, and spreads
+  5 and 11% further, easing there in about 0.2 s (at once under reduced
+  motion). A dimmed node's dust fades to 30%, and a node isolated out of a
+  lineage loses its dust with it. A node folded into a compact rule or a
+  collapsed file takes its dust along. The far zoom keeps its thin ring.
+- The pointer lights the nearest wire, like a flashlight held over the canvas.
+  Of the wires within 72 screen pixels of it at any zoom, the nearest one
+  shows the part of itself inside that disc in light: a 2 px `--wire-light`
+  core in an 8 px `--primary` glow, brightest at the pointer and gone at the
+  disc's edge. It is a copy of the wire stroked with radial gradients centred
+  on the pointer, so a move of the pointer only moves their centre. No other
+  wire changes, even where it crosses the disc, and with no wire in reach
+  nothing lights. Wires that run together at the nearest point, as bus wires
+  do along their trunk, are one line there and light together. A dimmed
+  wire, one faded by a hovered node, and one folded into its hub never
+  light; a collapsed file's bundle lights as one wire. It is only a look: it
+  changes no selection and takes no pointer events. It shows for a fine pointer over
+  the canvas, not over a floating control, and puts itself out while
+  anything is dragged, panned, or moving, and when the pointer leaves. It
+  fades in and out in 160 ms, at once under reduced motion, where it still
+  shows.
 - The graph is the constellation. At rest every node shows its out port as a
   star: a 5 px `--star-cool` point with a 6 px `--star-glow`, where its wires
   leave it. Under the pointer, on focus, and on selection it grows into the
@@ -461,9 +501,11 @@ weight 500 in `--muted-foreground`.
 
 - No continuously running animation: no pulse, shimmer, spinner, or marching
   dashes. The springs of the canvas stop when the graph is at rest. The one
-  exception is the Space sky, which twinkles under the limits in Space mode.
-- No gradients, glows, or blur, outside the Space sky and the glow of a
-  selected or held node in Space mode.
+  exception is the Space sky and the dust under its nodes, which move under
+  the sky's limits in Space mode.
+- No gradients, glows, or blur, outside the Space sky, the dust, the glow of
+  a node pointed at, selected, or held, and the flashlight on a wire, all in
+  Space mode.
 - No full sentences as permanent page text. No hint lines.
 - No raw hex colours, pixel radii, or font sizes outside `ui/tokens.css`.
 - No horizontal page scroll at any width down to 320 px. The canvas pans inside

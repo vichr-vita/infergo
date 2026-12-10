@@ -1,10 +1,20 @@
 /* Space mode on the canvas. DESIGN.md, "Space mode", is the specification.
    build.mjs loads this after graph.css. Everything here is static: the sky is
-   drawn by graph/starfield.ts, which is also what makes its stars twinkle. */
+   drawn by graph/starfield.ts, which is also what makes its stars twinkle, and
+   the dust under the nodes by graph/dust.ts. */
 
 /* The sky sits under the scene and never takes the pointer. */
 .graph-sky, .graph-veil { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-:root:not([data-theme="space"]) :is(.graph-sky, .graph-veil) { display: none; }
+:root:not([data-theme="space"]) :is(.graph-sky, .graph-dust, .graph-veil) { display: none; }
+
+/* The dust under the nodes (graph/dust.ts), between the sky and the veil. Each node's haze is a canvas of its own in
+   .dust-hazes, which pans and zooms with the graph like the scene; it is a compositor layer, so a node's move or a
+   change of its light paints nothing. The motes of every node share .dust-motes, a canvas over the view like the sky.
+   The dust fades in with the graph on the first draw. */
+.graph-dust, .dust-motes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.dust-hazes { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.dust-hazes canvas { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
+.graph-viewport:has(.graph-scene.arriving) .graph-dust { animation: scene-arrive 200ms var(--ease) 1; }
 
 /* The stars replace the dot grid: a lattice behind them would read as noise,
    and the stars already move with the pan and zoom. */
@@ -44,10 +54,35 @@
 :root[data-theme="space"] .node-compact-result.selected,
 :root[data-theme="space"] .node-compact-result[aria-pressed="true"] { box-shadow: 0 0 10px -3px var(--primary-border); }
 
-/* A selected node glows a little, and so does the one in hand. The far zoom keeps its own, thinner ring. */
-:root[data-theme="space"] .node.selected { box-shadow: 0 0 0 2px var(--primary-ring), 0 0 22px -2px var(--primary-border); }
+/* A node lights up under the pointer, more in hand, and most when selected; its dust brightens with it (dust.ts,
+   glowLight). One ladder of glows: the pointer in --star-glow, the hand in --glow, the selection in --primary-border,
+   a little wider under the pointer. A dimmed node does not light up. The far zoom keeps its own, thinner ring. */
+:root[data-theme="space"] .node:hover:not(.dim) { border-color: var(--input); box-shadow: var(--shadow-xs), 0 0 18px -4px var(--star-glow); }
 :root[data-theme="space"] .node.moving { box-shadow: var(--shadow-md), 0 0 26px -4px var(--glow); }
+:root[data-theme="space"] .node.selected { box-shadow: 0 0 0 2px var(--primary-ring), 0 0 22px -2px var(--primary-border); }
+:root[data-theme="space"] .node.selected:hover { box-shadow: 0 0 0 2px var(--primary-ring), 0 0 28px 0 var(--primary-border); }
 :root[data-theme="space"] .node.selected.moving { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-md), 0 0 30px -2px var(--primary-border); }
+
+/* The light the pointer casts on the nearest wire (graph/flashlight.ts): a copy of the wire stroked with gradients
+   centred on the pointer, a wide --primary glow under a --wire-light core, both gone at the disc's edge. It fades in and out
+   briefly, and at once under reduced motion. Fine pointers only: on touch there is nothing to hover. */
+.wire-flashlight { pointer-events: none; opacity: 0; transition: opacity 160ms; }
+.wire-flashlight.on { opacity: 1; }
+:root:not([data-theme="space"]) .wire-flashlight { display: none; }
+@media not (pointer: fine) { .wire-flashlight { display: none; } }
+@media (prefers-reduced-motion: reduce) { .wire-flashlight { transition: none; } }
+.wire-flashlight path { fill: none; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.wire-flashlight .flashlight-glow { stroke-width: 8; }
+.wire-flashlight .flashlight-core { stroke-width: 2; }
+#graph-flashlight-glow stop { stop-color: var(--primary); }
+#graph-flashlight-glow .stop-0 { stop-opacity: 0.55; }
+#graph-flashlight-glow .stop-1 { stop-opacity: 0.2; }
+#graph-flashlight-glow .stop-2 { stop-opacity: 0; }
+#graph-flashlight-core stop { stop-color: var(--wire-light); }
+#graph-flashlight-core .stop-0 { stop-opacity: 1; }
+#graph-flashlight-core .stop-1 { stop-opacity: 0.75; }
+#graph-flashlight-core .stop-2 { stop-opacity: 0.3; }
+#graph-flashlight-core .stop-3 { stop-opacity: 0; }
 
 /* The graph is the constellation. Every node carries a star where its wires leave it: at rest its out port is a small
    point of light, and it grows into the port itself under the pointer, on focus, and on selection. Touch screens
