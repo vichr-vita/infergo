@@ -188,13 +188,18 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   `canvas.graph-sky` under `.graph-scene` that takes no pointer events. Its
   stars come from a fixed seed in three depths, each a tile repeated across
   the view that follows a share of the pan (`layers`, `placeLayer`). It draws
-  when the canvas calls `view` (on every pan, zoom, and resize), when the mode
-  changes to Space, and when the device pixel ratio changes, and at no other
-  time. In Light mode it is hidden and `view` returns at once. The brightest
+  once in the frame after the canvas calls `view` with a new view (a pan, a
+  zoom, a resize), when the mode changes to Space, and when the device pixel
+  ratio changes, and at no other time. In Light mode it is hidden and `view`
+  only records the view. The brightest
   stars get a halo, a sprite drawn once per colour and stamped under each.
   Space-only canvas styles live in `src/graph/space.css`: it drops the dot
   grid, gives the sky element two faint clouds as its CSS background, and
-  adds the glow of a selected or held node.
+  adds the glow of a selected or held node. Right over the sky sits
+  `div.graph-veil`, an unseen sheet that covers the window. Do not remove it:
+  a canvas is a compositor layer, and without one full-window paint above it
+  Chromium splits the nodes and wires into a dozen layers that change with
+  every frame of motion (the comment in `space.css` has the measurement).
 - The canvas has springs (`src/graph/physics.ts`, the "Motion" note at the top
   of `src/graph/index.ts`). A node's saved position is its anchor. The
   `Simulation` holds one offset and one velocity per body, a body being a fact
@@ -203,21 +208,24 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   saved, navigated, fitted, or shown in the minimap are always anchors. A
   dragged node is pinned to the pointer; bodies up to three wires away follow
   it part of the way, bodies in its way step aside, no wire pulls one body
-  onto another, and a forward wire never folds. A node let go on top of
-  another takes the nearest free spot on any side and slides there
-  (`#clearDrop`, `nearestFree`), and the view follows if that is out of sight.
+  onto another, and a forward wire never folds. A node that was let go stays
+  put until the graph rests: no wire pulls it. A node let go on top of
+  another takes the nearest free spot on any side and slides there over the
+  other (`#clearDrop`, `nearestFree`), and the view follows if that is out of
+  sight.
   Organize, Undo, and the first draw set the anchors and glide the offsets to
-  zero, all in step. A new wire and a placed node give one kick each (`#snap`,
-  `#land`), with a spark along the wire and a ripple under the node. In Light
-  mode the simulation is `calm`: a weaker pull, no overshoot, half the kick,
-  nothing steps aside, and no glide on the first draw.
+  zero, all in step. In Space mode a new wire and a placed node give one kick
+  each (`#snap`, `#land`), with a spark along the wire and a ripple under the
+  node. In Light mode the simulation is `calm`: a weaker pull, no overshoot,
+  no kicks, sparks, or ripples, a quicker glide, nothing steps aside, and no
+  glide on the first draw.
 - A wire is routed between its nodes' anchors (`#drawWires`, kept in
   `#routes`) and drawn bent to where they are now (`#bend`, `bentPath` in
   `layout.ts`). A frame of motion only bends; it never routes. A drag
-  routes only the dragged node's own wires, as plain curves (`heldRoute`),
-  and every wire is routed again when it is let go (`#drawPositions`). During
-  a glide every wire is such a curve, and takes its route when the glide
-  ends (`#tick`). Routing a
+  routes only the dragged node's own wires, around nothing but their own two
+  nodes (`heldRoute`), and every wire is routed again when it is let go
+  (`#drawPositions`). During a glide every wire is one plain curve
+  (`looseRoute`), and takes its route when the glide ends (`#tick`). Routing a
   moving wire around the boxes as drawn makes it flip between a curve and a
   detour as a node sways, so do not route from `#shown` positions.
 - Offsets are drawn in steps of half a screen pixel (`#drift`), and a frame
@@ -359,10 +367,10 @@ Browser tests rely on these. Keep them stable.
 | `[data-action="history"]`, `[data-action="keys"]`, `#keys` | History, the keys button, the keys dialog |
 | `[data-action="theme"]` | the Light / Space toggle; `aria-pressed` is `true` in Space mode |
 | `:root[data-theme]` | `light` or `space`, set before the regions mount |
-| `.graph-sky` | the sky canvas, shown in Space mode only |
+| `.graph-sky`, `.graph-veil` | the sky canvas and the unseen sheet over it, shown in Space mode only |
 | `[data-node].fresh`, `.wire.fresh` | a node just placed or a wire just joined, for 700 ms |
 | `.graph-scene.arriving` | the first draw in Space mode, for 700 ms |
-| `.graph-wires-top > .wire-spark`, `.graph-scene > .graph-ripple` | the spark along a new wire and the ripple under a placed node; each removes itself when its animation ends, and neither is added under reduced motion |
+| `.graph-wires-top > .wire-spark`, `.graph-scene > .graph-ripple` | the spark along a new wire and the ripple under a placed node; each removes itself when its animation ends, and neither is added in Light mode or under reduced motion |
 | `#evaluator` | `data-state` is `current`, `updated`, `kept`, or `checking` |
 | `#connection` | shown while the connection is lost |
 | `#inspector` | `data-kind` is `rule`, `fact`, or `edge` while shown; `hidden` otherwise |

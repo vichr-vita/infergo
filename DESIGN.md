@@ -275,31 +275,35 @@ always comes back to exactly the saved position.
   wire further away, and nothing more than three wires away, while it is held
   and after it is let go. In Space mode a node in its way steps aside, above
   or below, and no node is pulled onto another. On release, everything but
-  the dragged node springs back, overshooting once. A node set down on top of
-  another slides to the nearest free spot on any side, and that is the
-  position saved.
-- A new wire is `--primary` and 4 px for a moment, pulls its two ends together
-  once, and carries one spark from its source to its target: a 6 px
-  `--foreground` dot in an 18 px `--primary` halo at 35%, for 640 ms.
-- A placed node fades in, pops from 80% to 106% to full size in 320 ms, and
-  sends out one `--primary` ring that fades as it grows, for 560 ms. The nodes
-  around it are pushed outward once.
+  the dragged node springs back, overshooting once. The dragged node itself
+  stays exactly where it was let go. A node set down on top of another
+  slides to the nearest free spot on any side without passing it, and that
+  is the position saved.
+- A new wire is `--primary` and 4 px for a moment. In Space mode it also
+  pulls its two ends together once and carries one spark from its source to
+  its target: a 6 px `--foreground` dot in an 18 px `--primary` halo at 35%,
+  for 640 ms.
+- A placed node fades in. In Space mode it also pops from 80% to 106% to
+  full size in 320 ms and sends out one `--primary` ring that fades as it
+  grows, for 560 ms, and the nodes around it are pushed outward once.
 - Organize, its Undo, and the first draw in Space mode glide every node to
   its place with no bounce, all in step, so no wire turns round on the way.
+  The glide rests in about 0.7 s in Space mode and 0.3 s in Light mode.
   On the first draw in Space mode the graph also fades in over 480 ms as it
   gathers from a wider spread.
 - A wire keeps the shape of its route and bends with its two nodes while they
   move; it never changes route in the middle of a motion. The wires of a
-  dragged node are plain curves until it is let go, and then every wire takes
-  its route again. Text never moves
+  dragged node go around nothing but their own two nodes until it is let go,
+  and then every wire takes its route again. Text never moves
   inside its node, and nothing blurs.
 - Nothing moves at rest. The canvas draws frames only while a node is away
   from its anchor, and every effect is one-shot.
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
 - Light mode is quieter: neighbours lean after a dragged node about a quarter
-  as far, return without overshooting, and take half the kick of a new wire
-  or a placed node. Nothing steps aside, and the first draw is in place.
+  as far and return without overshooting, and Organize glides in less than
+  half the time. Nothing steps aside, nothing sparks, ripples, pops, or is
+  pushed by a new wire or a placed node, and the first draw is in place.
 
 ### Floating controls
 
@@ -326,6 +330,8 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
 
 - The sky is a canvas (`.graph-sky`) under the graph that never takes the
   pointer. It replaces the dot grid, which would read as noise among the stars.
+  Over it lies `.graph-veil`, black at one part in 255, which nobody can see:
+  it keeps everything that moves over the sky in one compositor layer.
 - Its stars are the same on every load. They lie in three depths: many small
   faint ones far away, fewer and brighter ones near. Radii run from about
   0.5 to 1.7 px and opacity from about 25% to 95%. About one star in seven is
