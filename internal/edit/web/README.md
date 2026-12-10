@@ -61,7 +61,7 @@ src/dom.ts           h, reconcile, holdsFocus, setText
 src/icons.ts         icon(name): the Lucide icons the page uses
 src/ui/              tokens.css and controls.css: the design system
 src/shell.css        base styles and the shell's layout
-src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky)
+src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky; dust.ts: the dust under the nodes; flashlight.ts: the light the pointer casts on a wire)
 src/inspector/       region: the selected rule, fact, or edge
 src/history/         region: the undo journal, inside the History popover
 src/widgets/         shared parts: tooltip, toast, popover, context menu, combobox, inline forms
@@ -210,6 +210,25 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   every frame of motion (the comment in `space.css` has the measurement).
   In Space mode every node is a compositor layer too (`will-change:
   transform`), because a drag there moves some twenty nodes in a frame.
+- Under the nodes in Space mode lies their dust (`src/graph/dust.ts`),
+  `div.graph-dust` between the sky and the veil. Each node's haze is a small
+  canvas in `.dust-hazes`, painted once from a seed of the node's key
+  (`cloudOf`) and moved and faded as a compositor layer of its own; the motes
+  of every node share `canvas.dust-motes` over the view. The canvas calls
+  `Dust.view` on every change of the view and `Dust.changed` whenever a node
+  is placed, redrawn, hovered, or focused; the dust follows in a microtask, so
+  it is never a frame behind its node. The motes move only on the sky's beat:
+  `Starfield` takes an `onBeat` callback, which the canvas points at
+  `Dust.beat`, so they stand still whenever the sky does and cost no frame of
+  their own.
+- In Space mode a fine pointer over the canvas lights the nearest wire
+  (`src/graph/flashlight.ts`, `#lightNearestWire` in `index.ts`). Once a
+  frame it flattens each drawn wire path (`polylineOf`, kept while the path is
+  the same), finds the nearest within 72 screen pixels (`nearestWire`), and
+  strokes a copy of it, `g.wire-flashlight` in the wire layer under the
+  nodes, with radial gradients centred on the pointer. It never changes the
+  state and takes no pointer events; it goes out while the canvas is busy, a
+  fact is held, the view pans, or the pointer leaves.
 - The canvas has springs (`src/graph/physics.ts`, driven by `Motion` in
   `src/graph/motion.ts`; see the note at its top). A node's saved position is its anchor. The
   `Simulation` holds one offset and one velocity per body, a body being a fact
@@ -409,6 +428,8 @@ Browser tests rely on these. Keep them stable.
 | `[data-action="theme"]` | the Light / Space toggle; `aria-pressed` is `true` in Space mode |
 | `:root[data-theme]` | `light` or `space`, set before the regions mount |
 | `.graph-sky`, `.graph-veil` | the sky canvas and the unseen sheet over it, shown in Space mode only |
+| `.graph-dust`, `.dust-hazes canvas`, `.dust-motes` | the dust under the nodes: one haze canvas per node and one canvas of motes, shown in Space mode only |
+| `.wire-flashlight`, `.wire-flashlight.on` | the light on the wire nearest the pointer; `.on` while it is lit |
 | `[data-node].fresh`, `.wire.fresh` | a node just placed or a wire just joined, for 700 ms |
 | `.graph-scene.arriving` | the first draw in Space mode, for 700 ms |
 | `.graph-wires-top > .wire-spark`, `.graph-scene > .graph-ripple` | the spark along a new wire and the ripple under a placed node; each removes itself when its animation ends, and neither is added in Light mode or under reduced motion |

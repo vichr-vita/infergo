@@ -68,8 +68,10 @@ its name and key.
 
 The page comes in two modes, Light and Space. Space mode is dark, with a field
 of stars and two faint clouds of colour behind the graph. The stars shift a
-little as you pan and zoom. The sun or
-moon button in the top bar switches between them. On your first visit the page
+little as you pan and zoom. Each node floats on a small cloud of lit dust,
+which brightens when you point at the node and more when you select it, and
+the pointer lights the part of the nearest wire around it like a flashlight.
+The sun or moon button in the top bar switches between them. On your first visit the page
 follows your system's light or dark setting, and once you pick a mode with the
 button, the browser remembers it.
 
@@ -159,10 +161,12 @@ Organize glides the graph into its new layout, and a node you let go on top
 of another slides straight up or down to the nearest free spot in its column,
 so it never covers another node. None of this changes a saved position, and no
 node moves once the graph has settled. The sky behind the graph in Space mode
-is the one thing that moves by itself: some of its stars twinkle, and now and
-then a shooting star crosses. It stops while the tab is hidden or the window is
-not in front. If your system asks for reduced motion, the page skips all of it:
-a drag moves only the node you hold, Organize jumps, and the sky is still.
+and the dust under the nodes are the only things that move by themselves: some
+stars twinkle, now and then a shooting star crosses, and the motes of dust
+drift and twinkle. They stop while the tab is hidden or the window is not in
+front. If your system asks for reduced motion, the page skips all of it: a drag
+moves only the node you hold, Organize jumps, and the sky and the dust are
+still.
 
 Positions are saved in `infergo.layout.json` in the directory you run the
 command from, one node to a line, so diffs stay small. The page writes nothing
