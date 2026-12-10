@@ -155,18 +155,32 @@ test('a body in the way of the held one leaves by a side where it has room, stay
   assert.ok(100 + simulation.offset('below')!.y + 36 <= 90, `below has left upward, the side with room: ${simulation.offset('below')!.y}`);
   assert.equal(simulation.offset('lower'), undefined, 'and nothing was pushed on');
 
-  // With a body above it too, and walls left and right, it has nowhere to go and stays under the held one.
+  // With a body above it too it has nowhere to go and stays under the held one: it never leaves sideways.
   const boxedIn = new Simulation();
-  boxedIn.setWorld([
-    held, below, lower,
-    { keys: ['upper'], rect: { x: 0, y: 46, width: 200, height: 36 } },
-    { keys: ['left'], rect: { x: -220, y: 100, width: 200, height: 36 } },
-    { keys: ['right'], rect: { x: 220, y: 100, width: 200, height: 36 } },
-  ], [], 0);
+  boxedIn.setWorld([held, below, lower, { keys: ['upper'], rect: { x: 0, y: 46, width: 200, height: 36 } }], [], 0);
   boxedIn.drag({ x: 0, y: 90 });
   settle(boxedIn);
-  assert.equal(boxedIn.offset('below'), undefined, 'no room on any side');
+  assert.equal(boxedIn.offset('below'), undefined, 'no room above or below');
   assert.deepEqual(boxedIn.displaced().filter(key => key !== 'upper'), [], 'and none of its neighbours moved for it');
+});
+
+test('a body that leans after the held one stops at the room its wire has and never moves the body it is wired from', () => {
+  const simulation = new Simulation();
+  // Twelve units between source and target leave the wire four of room. The target sits a row lower, so only the
+  // flow limits it and not the margin between two boxes.
+  const bodies: Body[] = [
+    { keys: ['source'], rect: { x: 0, y: 0, width: 200, height: 36 } },
+    { keys: ['target'], rect: { x: 212, y: 60, width: 200, height: 36 } },
+    { keys: ['held'], rect: { x: 452, y: 60, width: 200, height: 36 } },
+  ];
+  simulation.setWorld(bodies, [{ from: 0, to: 1 }, { from: 1, to: 2 }], 2);
+  let moved = false;
+  simulation.drag({ x: -500, y: 200 });
+  settle(simulation, 6, () => { moved ||= !!simulation.offset('source'); });
+  const lean = simulation.offset('target')!;
+  assert.ok(lean.y > 10, `the target leans down after the held body: ${lean.y}`);
+  assert.ok(lean.x >= -4.001 && lean.x < 0, `and left only as far as its wire has room: ${lean.x}`);
+  assert.equal(moved, false, 'the source never moves');
 });
 
 test('a glide returns every node on its own, all in step, and without overshooting by more than a unit', () => {

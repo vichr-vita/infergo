@@ -666,9 +666,13 @@ export function looseRoute(from: Rect, to: Rect, produce = false): Route {
  * with no corner in it. `wireRoute` draws it again, around the others, when
  * the node is let go.
  */
+/** A held node's wire turns round only when it runs at least this far backward: see `heldRoute`. */
+export const heldTurn = 48;
+
 export function heldRoute(from: Rect, to: Rect, produce = false): Route {
   const start = { x: from.x + from.width, y: from.y + from.height / 2 }, end = { x: to.x - arrow.length, y: to.y + to.height / 2 };
-  if (end.x >= start.x || (produce && stacked(from, to))) return looseRoute(from, to, produce);
+  // Closer than a turn is wide, the two nodes lie over each other: two half turns there would knot, and one short curve passes behind the held node.
+  if (start.x - end.x < heldTurn || (produce && stacked(from, to))) return looseRoute(from, to, produce);
   const lane = detour(start, end, from, to)[2]!.y;
   // A control point two thirds of the turn's width out makes the turn very nearly half a circle.
   const out = start.x + Math.abs(lane - start.y) * 2 / 3, into = end.x - Math.abs(lane - end.y) * 2 / 3;

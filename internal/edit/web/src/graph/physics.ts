@@ -28,7 +28,7 @@ export const springs = {
   damping: 13,
   /** A wire pulls its two ends' offsets together with this acceleration per unit of difference, */
   coupling: 180,
-  /** and feels a difference of at most this much, so however far the drag, a neighbour leans under 50 units after it. */
+  /** and feels a difference of at most this much, so however far the drag, a neighbour leans about 30 units after it and never 50. */
   reach: 60,
   /**
    * Light mode is still: no wire pulls, nothing is kicked, and nothing steps aside for the held body. Only a glide
@@ -350,14 +350,14 @@ export class Simulation {
    * - Who moves: a body closer than `margin` to the held one, unless their
    *   anchors already sit that close. Nothing is pushed on: a body moves
    *   only where it has room.
-   * - Which way: out by the side that ends nearest its own anchor, which for
-   *   a wide node is above or below, among the sides where it would end
-   *   clear of every other body. With no such side it stays under the held
+   * - Which way: up or down, never sideways, where a node would have to move
+   *   its whole width and break the order of the flow. Of the two it takes
+   *   the one that ends nearer its own anchor, if it would end clear of
+   *   every other body there; with neither clear it stays under the held
    *   one. A body the held one is dragged across therefore steps aside and
-   *   slips back behind it. It changes side only when another is `sideHold`
-   *   nearer, so it does not flicker between two.
-   * - How far: `giveWay` of the distance to just clear, each step. Its own
-   *   spring brings the other axis home.
+   *   slips back behind it. It changes side only when the other is
+   *   `sideHold` nearer, so it does not flicker between the two.
+   * - How far: `giveWay` of the distance to just clear, each step.
    */
   #makeRoom(): Set<number> {
     const count = this.#bodies.length, states = this.#states;
@@ -366,40 +366,21 @@ export class Simulation {
     for (let index = 0; index < count; index++) {
       if (index === this.#held || this.#together.has(Math.min(this.#held, index) * count + Math.max(this.#held, index))) continue;
       const b = this.#box(index);
-      const overX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + springs.margin;
-      const overY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + springs.margin;
-      if (overX <= 0 || overY <= 0) continue;
+      if (!overlaps(a, b, springs.margin)) continue;
       inTheWay.add(index);
       const state = states[index]!, rect = this.#bodies[index]!.rect;
-      // The four ways out, each as the offset along its axis at which the body just clears the held one on that
-      // side: left, right, up, down.
-      const ways = [
-        a.x - springs.margin - rect.width - rect.x, a.x + a.width + springs.margin - rect.x,
-        a.y - springs.margin - rect.height - rect.y, a.y + a.height + springs.margin - rect.y,
-      ];
-      // How far from its anchor each leaves it: no way at all where the anchor is clear on that side already, and
-      // none where another body stands.
-      const far = (side: number) => {
-        const out = side < 2 ? { ...b, x: rect.x + ways[side]! } : { ...b, y: rect.y + ways[side]! };
-        if (this.#crowds(index, out)) return Infinity;
-        return side % 2 ? Math.max(0, ways[side]!) : Math.max(0, -ways[side]!);
-      };
-      // The one it is already leaving by is the side its centre lies on, along the axis of least overlap.
-      const current = overX < overY ? (b.x + b.width / 2 < a.x + a.width / 2 ? 0 : 1) : (b.y + b.height / 2 < a.y + a.height / 2 ? 2 : 3);
-      const fars = [far(0), far(1), far(2), far(3)];
-      let best = current;
-      for (let side = 0; side < 4; side++) if (fars[side]! < fars[best]! - (best === current ? springs.sideHold : 0)) best = side;
-      if (fars[best] === Infinity) continue;
+      // The two ways out, each as the offset at which the body just clears the held one: up, down.
+      const ways = [a.y - springs.margin - rect.height - rect.y, a.y + a.height + springs.margin - rect.y];
+      // How far from its anchor each leaves it, and no way at all where another body stands.
+      const far = [0, 1].map(side => this.#crowds(index, { ...b, y: rect.y + ways[side]! }) ? Infinity : Math.max(0, side ? ways[1]! : -ways[0]!));
+      // The one it is already leaving by is the side its centre lies on.
+      const current = b.y + b.height / 2 < a.y + a.height / 2 ? 0 : 1;
+      const side = far[1 - current]! < far[current]! - springs.sideHold ? 1 - current : current;
+      if (far[side] === Infinity) continue;
       // It moves toward where it just clears the held one and no further: the way home from there is its spring's.
-      if (best < 2) {
-        const shift = (ways[best]! - state.x) * springs.giveWay;
-        state.x += shift;
-        if (state.vx * shift < 0) state.vx = 0;
-      } else {
-        const shift = (ways[best]! - state.y) * springs.giveWay;
-        state.y += shift;
-        if (state.vy * shift < 0) state.vy = 0;
-      }
+      const shift = (ways[side]! - state.y) * springs.giveWay;
+      state.y += shift;
+      if (state.vy * shift < 0) state.vy = 0;
     }
     return inTheWay;
   }
@@ -468,23 +449,28 @@ export class Simulation {
   /**
    * The flow never folds: along a wire that ran left to right at rest, the
    * source gains on the target by at most the wire's room. A pair that would
-   * break that is moved apart equally and shares its speed along x; a last
-   * pass, sources from left to right, moves only targets, which leaves no
-   * wire short however they chain. The held body and one just let go of are
-   * exempt: where they go is the author's decision.
+   * break that gives the excess back from the offsets that cause it, the
+   * source's lead to the right and the target's lag to the left, each by its
+   * share, and stops closing. That only shortens offsets, so a body on its
+   * anchor is never moved: a node that leans after the held one does not
+   * push the node it is wired from. Three passes settle a chain. The held
+   * body and one just let go of are exempt: where they go is the author's
+   * decision.
    */
   #keepFlow() {
     const states = this.#states;
-    for (const share of [0.5, 0.5, 0]) {
+    for (let pass = 0; pass < 3; pass++) {
       for (const [index, { from, to }] of this.#links.entries()) {
         const room = this.#room[index];
         if (room === undefined || from === this.#held || to === this.#held || this.#fixed[from] || this.#fixed[to]) continue;
         const a = states[from]!, b = states[to]!;
         const excess = a.x - b.x - room;
         if (excess <= 0) continue;
-        a.x -= excess * share;
-        b.x += excess * (1 - share);
-        if (a.vx > b.vx) a.vx = b.vx = (a.vx + b.vx) / 2;
+        const lead = Math.max(a.x, 0), lag = Math.max(-b.x, 0);
+        a.x -= excess * lead / (lead + lag);
+        b.x += excess * lag / (lead + lag);
+        if (lead && a.vx > 0) a.vx = 0;
+        if (lag && b.vx < 0) b.vx = 0;
       }
     }
   }
