@@ -895,8 +895,10 @@ class Canvas {
       [{ transform: 'scale(0.8)' }, { transform: 'scale(1.06)', offset: 0.6 }, { transform: 'scale(1)' }],
       { duration: 320, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', composite: 'add' },
     ));
+    // The results docked under a new rule are part of it: they do not push it.
+    const own = new Set([key, ...(key.startsWith('rule:') ? dockedResults(this.#store.state.graph, keyName(key), this.#rects()) : [])]);
     for (const [other, box] of this.#rects()) {
-      if (other === key) continue;
+      if (own.has(other)) continue;
       const dx = box.x + box.width / 2 - centre.x, dy = box.y + box.height / 2 - centre.y;
       const distance = Math.max(1, Math.hypot(dx, dy));
       if (distance >= impulse.shockReach) continue;

@@ -95,6 +95,8 @@ export class Simulation {
   #placed = new Set<string>();
   /** For each body, whether it holds a placed node. */
   #fixed: boolean[] = [];
+  /** The held body and the bodies in its way as of the last step (#makeRoom). No wire pulls those: one that has no room to step aside would be drawn further under the held one. */
+  #inTheWay: ReadonlySet<number> | undefined;
   #states: State[] = [];
   #index = new Map<string, number>();
   /** Pairs of bodies, as `low * count + high`, whose anchors already overlap: the author put them so, and they never push each other. */
@@ -163,6 +165,7 @@ export class Simulation {
       return gap >= 0 ? gap - Math.min(gap, springs.flowGap) : undefined;
     });
     if (held >= 0) this.#sources = new Set(bodies[held]!.keys);
+    this.#inTheWay = undefined;
     this.#fixed = bodies.map(body => body.keys.some(key => this.#placed.has(key)));
     this.#share();
     this.#stir();
@@ -323,8 +326,8 @@ export class Simulation {
       if (!this.#pulling[index]) continue;
       const a = states[from]!, b = states[to]!;
       const towards = pull(b.x - a.x, b.y - a.y);
-      if (!fixed[from]) { ax[from]! += springs.coupling * towards.x; ay[from]! += springs.coupling * towards.y; }
-      if (!fixed[to]) { ax[to]! -= springs.coupling * towards.x; ay[to]! -= springs.coupling * towards.y; }
+      if (!fixed[from] && !this.#inTheWay?.has(from)) { ax[from]! += springs.coupling * towards.x; ay[from]! += springs.coupling * towards.y; }
+      if (!fixed[to] && !this.#inTheWay?.has(to)) { ax[to]! -= springs.coupling * towards.x; ay[to]! -= springs.coupling * towards.y; }
     }
     for (const [index, state] of states.entries()) {
       if (index === held) continue;
@@ -333,7 +336,8 @@ export class Simulation {
     }
     if (this.#gliding) return;
     // In Light nothing steps aside: the held body passes over the others, as it does without the springs.
-    this.#keepApart(held < 0 ? undefined : this.calm ? new Set([held]) : this.#makeRoom());
+    this.#inTheWay = held < 0 || this.calm ? undefined : this.#makeRoom();
+    this.#keepApart(held < 0 ? undefined : this.#inTheWay ?? new Set([held]));
     this.#keepFlow();
   }
 

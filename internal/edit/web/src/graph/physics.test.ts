@@ -161,6 +161,14 @@ test('a body in the way of the held one leaves by a side where it has room, stay
   boxedIn.drag({ x: 0, y: 90 });
   settle(boxedIn);
   assert.equal(boxedIn.offset('below'), undefined, 'no room above or below');
+
+  // Wired to the held one, it still does not lean after it: that would draw it further under.
+  const wired = new Simulation();
+  wired.setWorld([held, below, lower, { keys: ['upper'], rect: { x: 0, y: 46, width: 200, height: 36 } }], [{ from: 1, to: 0 }], 0);
+  wired.drag({ x: 60, y: 90 });
+  settle(wired);
+  const drawn = wired.offset('below') ?? { x: 0, y: 0 };
+  assert.ok(Math.hypot(drawn.x, drawn.y) < 1, `no pull on a body under the held one: ${drawn.x}, ${drawn.y}`);
   assert.deepEqual(boxedIn.displaced().filter(key => key !== 'upper'), [], 'and none of its neighbours moved for it');
 });
 
