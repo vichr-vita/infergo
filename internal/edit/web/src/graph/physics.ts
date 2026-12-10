@@ -31,17 +31,9 @@ export const springs = {
   /** and feels a difference of at most this much, so a long drag leads its neighbours only a little way. */
   reach: 190,
   /**
-   * A wire's share of that pull by how many wires lie between it and where the motion started (the held body, or a
-   * body that was kicked): whole there, a third one wire on, and none beyond, so a drag moves a neighbourhood and
-   * not the graph, and so does what follows when it is let go.
+   * Light mode is still: no wire pulls, nothing is kicked, and nothing steps aside for the held body. Only a glide
+   * moves there, and it is over in a third of a second.
    */
-  hops: [1, 0.33],
-  /**
-   * Light mode is calmer: a weaker pull that reaches one wire and no further, a spring that returns without
-   * overshooting, a glide that is over in a third of a second, no kicks, and nothing steps aside for the held body.
-   */
-  calmCoupling: 40,
-  calmDamping: 30,
   calmGlideStiffness: 1600,
   calmGlideDamping: 80,
   /** Bodies make room for the held one while their boxes are closer than this, */
@@ -85,8 +77,11 @@ export class Simulation {
   #links: Link[] = [];
   /** For each link, how far its source may gain on its target along x; undefined for a wire that runs backwards at rest. */
   #room: (number | undefined)[] = [];
-  /** For each link, its share of the pull: see `springs.hops`. */
-  #shares: number[] = [];
+  /**
+   * For each link, whether it pulls. Only the wires of a body the motion started from do, so a drag moves the nodes
+   * wired to the dragged one and not the graph, and so does what follows when it is let go. None does in Light.
+   */
+  #pulling: boolean[] = [];
   /** The nodes the motion under way started from: the held body's, and those kicked or displaced since the last rest. */
   #sources = new Set<string>();
   /**
@@ -163,24 +158,10 @@ export class Simulation {
     this.#stir();
   }
 
-  /** Sets each wire's share of the pull from how many wires lie between it and the nearest body the motion started from. */
+  /** Marks the wires that pull: those of the bodies the motion started from, and none in Light. */
   #share() {
-    const hops = this.#bodies.map(body => body.keys.some(key => this.#sources.has(key)) ? 0 : Infinity);
-    let reached = hops.flatMap((hop, index) => hop ? [] : [index]);
-    const furthest = this.calm ? 1 : springs.hops.length;
-    for (let hop = 1; reached.length && hop < furthest; hop++) {
-      const next: number[] = [];
-      for (const { from, to } of this.#links) {
-        for (const [near, far] of [[from, to], [to, from]] as const) {
-          if (reached.includes(near) && hops[far] === Infinity) { hops[far] = hop; next.push(far); }
-        }
-      }
-      reached = next;
-    }
-    this.#shares = this.#links.map(({ from, to }) => {
-      const hop = Math.min(hops[from]!, hops[to]!);
-      return hop < furthest ? springs.hops[hop]! : 0;
-    });
+    const started = this.#bodies.map(body => !this.calm && body.keys.some(key => this.#sources.has(key)));
+    this.#pulling = this.#links.map(({ from, to }) => started[from]! || started[to]!);
   }
 
   /** Counts the body `index` among those the motion started from, unless a body is held: then the motion is its. */
@@ -227,7 +208,7 @@ export class Simulation {
     this.#bodies = [...offsets.keys()].map(key => ({ keys: [key], rect: { x: 0, y: 0, width: 0, height: 0 } }));
     this.#links = [];
     this.#room = [];
-    this.#shares = [];
+    this.#pulling = [];
     this.#together = new Set();
     this.#placed.clear();
     this.#fixed = [];
@@ -327,21 +308,19 @@ export class Simulation {
     const states = this.#states, held = this.#held;
     const ax = new Float64Array(states.length), ay = new Float64Array(states.length);
     const fixed = this.#fixed, calm = this.calm;
-    const coupling = calm ? springs.calmCoupling : springs.coupling;
     for (const [index, state] of states.entries()) {
       const glide = this.#gliding || fixed[index];
       const stiffness = !glide ? springs.stiffness : calm ? springs.calmGlideStiffness : springs.glideStiffness;
-      const damping = glide ? (calm ? springs.calmGlideDamping : springs.glideDamping) : calm ? springs.calmDamping : springs.damping;
+      const damping = !glide ? springs.damping : calm ? springs.calmGlideDamping : springs.glideDamping;
       ax[index] = -stiffness * state.x - damping * state.vx;
       ay[index] = -stiffness * state.y - damping * state.vy;
     }
     for (const [index, { from, to }] of this.#links.entries()) {
-      const strength = coupling * this.#shares[index]!;
-      if (!strength) continue;
+      if (!this.#pulling[index]) continue;
       const a = states[from]!, b = states[to]!;
       const towards = pull(b.x - a.x, b.y - a.y);
-      if (!fixed[from]) { ax[from]! += strength * towards.x; ay[from]! += strength * towards.y; }
-      if (!fixed[to]) { ax[to]! -= strength * towards.x; ay[to]! -= strength * towards.y; }
+      if (!fixed[from]) { ax[from]! += springs.coupling * towards.x; ay[from]! += springs.coupling * towards.y; }
+      if (!fixed[to]) { ax[to]! -= springs.coupling * towards.x; ay[to]! -= springs.coupling * towards.y; }
     }
     for (const [index, state] of states.entries()) {
       if (index === held) continue;

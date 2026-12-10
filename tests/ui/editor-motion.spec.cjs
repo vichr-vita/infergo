@@ -86,24 +86,26 @@ test('in Space a dragged rule tugs the nodes wired to it and nudges aside the on
   expect((await motion(page)).frames).toBe(frames);
 });
 
-test('in Light a dragged rule tugs its neighbours only a little, nothing steps aside, and they return to rest', async ({ app: page }) => {
+test('in Light a drag moves only the dragged rule, and one set down on another stays there', async ({ app: page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await atRest(page);
   const before = await positions(page);
   await pickUp(page, 'BaseBonus', { x: 30, y: -180 });
   await atRest(page);
-  const held = await motion(page);
-  // The rule that reads its result follows, less far than the calm pull can ever lead it.
-  expect(held.offsets['rule:PerformanceBonus'].y).toBeLessThan(-2);
-  expect(held.offsets['rule:PerformanceBonus'].y).toBeGreaterThan(-40);
-  // The rule it hangs over stays under it, where the lively springs would have it step down.
-  expect(Math.abs(held.offsets['rule:ExceptionalPerformance']?.y ?? 0)).toBeLessThan(2);
+  // Nothing follows it and nothing steps aside, where in Space PerformanceBonus would lean and ExceptionalPerformance step down.
+  expect((await motion(page)).offsets).toEqual({});
   await page.mouse.up();
   expectAttached(await drawnWires(page), (await transform(page)).k);
   await atRest(page);
   const after = await positions(page);
   expect(Object.keys(before).filter(key => before[key].x !== after[key].x || before[key].y !== after[key].y).sort()).toEqual(['fact:baseBonusCents', 'rule:BaseBonus']);
-  expect((await motion(page)).offsets).toEqual({});
+
+  const from = await centre(ruleNode(page, 'BaseBonus')), onto = await centre(ruleNode(page, 'ExceptionalPerformance'));
+  await pickUp(page, 'BaseBonus', { x: onto.x - from.x, y: onto.y - from.y });
+  const held = (await positions(page))['rule:BaseBonus'];
+  await page.mouse.up();
+  await atRest(page);
+  expect((await positions(page))['rule:BaseBonus']).toEqual(held);
 });
 
 test('Organize saves the new layout at once, glides every node onto it, and stops', async ({ app: page, editor }) => {
@@ -154,7 +156,10 @@ test('under reduced motion a drag moves only the dragged node, Organize jumps, n
   expect(await motion(page)).toEqual({ running: false, frames: 0, offsets: {} });
 });
 
-test('a rule set down on top of another slides to the nearest free spot, and that spot is what is saved', async ({ app: page, editor }) => {
+test('in Space a rule set down on top of another slides to the nearest free spot, and that spot is what is saved', async ({ page, editor }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(editor.url);
+  await ready(page);
   await atRest(page);
   const from = await centre(ruleNode(page, 'BaseBonus')), onto = await centre(ruleNode(page, 'ExceptionalPerformance'));
   await pickUp(page, 'BaseBonus', { x: onto.x - from.x, y: onto.y - from.y });

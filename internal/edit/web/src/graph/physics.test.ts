@@ -26,7 +26,7 @@ test('an undisturbed graph is asleep and on its anchors', () => {
   assert.deepEqual(simulation.displaced(), []);
 });
 
-test('a dragged body leads its wired neighbours a little way, each hop less, and they hang there while it is held still', () => {
+test('a dragged body leads the bodies wired to it a little way and no others, and they hang there while it is held still', () => {
   const simulation = new Simulation();
   const { bodies, links } = chain(4);
   bodies.push({ keys: ['apart'], rect: { x: 0, y: 400, width: 200, height: 36 } });
@@ -34,9 +34,9 @@ test('a dragged body leads its wired neighbours a little way, each hop less, and
   simulation.drag({ x: 0, y: 300 });
   settle(simulation);
   assert.equal(simulation.awake, false, 'asleep while held still');
-  const [first, second] = ['n1', 'n2'].map(key => simulation.offset(key)!.y);
-  assert.ok(first! > 20 && first! < springs.reach / 2, `the neighbour follows part of the way: ${first}`);
-  assert.ok(second! > 1 && second! < first! / 2, `the next hop follows less: ${first}, ${second}`);
+  const first = simulation.offset('n1')!.y;
+  assert.ok(first > 20 && first < springs.reach / 2, `the neighbour follows part of the way: ${first}`);
+  assert.equal(simulation.offset('n2'), undefined, 'a body two wires away does not move');
   assert.equal(simulation.offset('n0'), undefined, 'the held body is on its anchor, which the pointer moves');
   assert.equal(simulation.offset('apart'), undefined, 'a body with no wire to it does not move');
   // The next move of the pointer wakes it.
@@ -175,24 +175,6 @@ test('a glide returns every node on its own, all in step, and without overshooti
   assert.deepEqual(simulation.displaced(), []);
 });
 
-test('a pull reaches two wires from the held body and no further, and one wire in Light', () => {
-  const follow = (calm: boolean) => {
-    const simulation = new Simulation();
-    simulation.calm = calm;
-    const { bodies, links } = chain(5);
-    simulation.setWorld(bodies, links, 0);
-    simulation.drag({ x: 0, y: 400 });
-    settle(simulation);
-    return ['n1', 'n2', 'n3', 'n4'].map(key => simulation.offset(key)?.y ?? 0);
-  };
-  const lively = follow(false);
-  assert.ok(lively[0]! > lively[1]! && lively[1]! > 0, `each follows less: ${lively}`);
-  assert.deepEqual(lively.slice(2), [0, 0]);
-  const calm = follow(true);
-  assert.ok(calm[0]! > 0, `the neighbour leans: ${calm}`);
-  assert.deepEqual(calm.slice(1), [0, 0, 0]);
-});
-
 test('a wire never pulls a body into another: it stops a margin short and hangs still', () => {
   const simulation = new Simulation();
   // The held body is wired to `pulled`, and `bystander` sits 30 units below `pulled`, wired to nothing.
@@ -208,27 +190,6 @@ test('a wire never pulls a body into another: it stops a margin short and hangs 
   assert.equal(simulation.offset('bystander'), undefined, 'nothing pushes the bystander');
   const pulled = simulation.offset('pulled')!.y;
   assert.ok(Math.abs(pulled - (30 - springs.margin)) < 0.5, `the pulled body stops a margin short of the bystander: ${pulled}`);
-});
-
-test('the calm springs follow less far and return without overshooting', () => {
-  const follow = (calm: boolean) => {
-    const simulation = new Simulation();
-    simulation.calm = calm;
-    const { bodies, links } = chain(2);
-    simulation.setWorld(bodies, links, 0);
-    simulation.drag({ x: 0, y: 300 });
-    settle(simulation);
-    const held = simulation.offset('n1')!.y;
-    simulation.release(false);
-    simulation.setWorld(bodies, links);
-    let lowest = Infinity;
-    settle(simulation, 6, () => { lowest = Math.min(lowest, simulation.offset('n1')?.y ?? 0); });
-    return { held, lowest };
-  };
-  const lively = follow(false), calm = follow(true);
-  assert.ok(calm.held < lively.held * 0.7, `calm follows less: ${calm.held} against ${lively.held}`);
-  assert.ok(lively.lowest < -1, `the lively spring overshoots: ${lively.lowest}`);
-  assert.ok(calm.lowest > -0.5, `the calm one does not: ${calm.lowest}`);
 });
 
 test('a body the held one comes at from the side steps up or down, never as far as its own width', () => {
@@ -251,17 +212,18 @@ test('a body the held one comes at from the side steps up or down, never as far 
   assert.ok(Math.abs(aside.x) < 1 && aside.y < -(36 - 4), `it hangs above the held body, on its own column: ${aside.x}, ${aside.y}`);
 });
 
-test('in Light nothing steps aside for the held body', () => {
+test('in Light nothing follows the held body or steps aside for it', () => {
   const simulation = new Simulation();
   simulation.calm = true;
   const bodies: Body[] = [
     { keys: ['held'], rect: { x: 0, y: 0, width: 200, height: 36 } },
     { keys: ['below'], rect: { x: 0, y: 100, width: 200, height: 36 } },
+    { keys: ['wired'], rect: { x: 300, y: 0, width: 200, height: 36 } },
   ];
-  simulation.setWorld(bodies, [], 0);
+  simulation.setWorld(bodies, [{ from: 0, to: 2 }], 0);
   simulation.drag({ x: 0, y: 80 });
-  settle(simulation);
-  assert.equal(simulation.offset('below'), undefined);
+  assert.equal(simulation.advance(frame), false, 'asleep after one frame');
+  assert.deepEqual(simulation.displaced(), []);
 });
 
 test('let go, the pull stays in the neighbourhood of what was held, and so does a kick', () => {

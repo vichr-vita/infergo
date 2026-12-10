@@ -138,7 +138,7 @@ const calmTheme = () => document.documentElement.dataset.theme !== 'space';
 /** One-shot impulses, in canvas units per second, and how far a landing node's shock reaches. */
 const impulse = { snap: 340, shock: 380, shockReach: 340 };
 /** Offsets are drawn to this many screen pixels: see #shown. */
-const drawnStep = 0.5;
+const drawnStep = 1;
 
 /** The first draw in Space: every node starts this share of its distance from the middle further out, at most `spreadMost` units. */
 const arrival = { spread: 0.3, spreadMost: 160 };
@@ -1598,7 +1598,10 @@ class Canvas {
       const line = group.querySelector('.wire-line')!.getAttribute('d') ?? '';
       const head = group.querySelector('.wire-arrow')!.getAttribute('d') ?? '';
       const copy = this.#topWires.part(key, `${line}|${head}`, g => {
-        g.replaceChildren(svg('path', { class: 'wire-line', d: line }), svg('path', { class: 'wire-arrow', d: head }));
+        // A copy that is already there only takes the new shape: a wire that bends every frame makes no new elements.
+        if (g.childElementCount !== 2) g.replaceChildren(svg('path', { class: 'wire-line' }), svg('path', { class: 'wire-arrow' }));
+        setAttributes(g.children[0]!, { d: line });
+        setAttributes(g.children[1]!, { d: head });
       });
       const copyClass = ['wire', ...states].join(' ');
       if (copy.getAttribute('class') !== copyClass) copy.setAttribute('class', copyClass);
@@ -2011,8 +2014,9 @@ class Canvas {
   }
 
   /**
-   * A node set down on top of another does not stay there: it and the results
-   * it carries take the nearest free spot, whichever way that lies.
+   * In Space a node set down on top of another does not stay there, where the
+   * nodes that stepped aside for it would spring back underneath: it and the
+   * results it carries take the nearest free spot, whichever way that lies.
    * Returns the node and how far its anchor moved, or undefined when the spot
    * was free.
    */
@@ -2037,7 +2041,8 @@ class Canvas {
       this.#press = undefined;
       if (press.moved) {
         this.#endMove(press);
-        const slid = this.#clearDrop(press);
+        // In Light nothing stepped aside for it, and it stays where it was put, on another node or not.
+        const slid = this.#sim.calm ? undefined : this.#clearDrop(press);
         this.#letGo(false, slid);
         this.#view.setBounds(this.#bounds());
         this.#save();
