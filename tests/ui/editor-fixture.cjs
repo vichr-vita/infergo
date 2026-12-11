@@ -254,11 +254,22 @@ async function viewAtRest(page) {
 /** The zoom tier the canvas draws in: `detail`, `overview`, or `shapes`. */
 const tier = page => page.evaluate(() => window.infergoCanvas.tier());
 
-/** The screen box of every node, by key. */
-const nodeBoxes = page => page.locator('[data-node]').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
-  const { x, y, width, height } = node.getBoundingClientRect();
-  return [node.dataset.node, { x, y, width, height }];
-})));
+/**
+ * The screen box of every node, by key, where the canvas places it. In Space mode a node floats a few units off that
+ * (`translate`, graph/float.ts), a look that moves no node, so its box is read without it.
+ */
+const nodeBoxes = page => page.locator('[data-node]').evaluateAll(nodes => {
+  const { k } = window.infergoCanvas.transform();
+  return Object.fromEntries(nodes.map(node => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    const float = getComputedStyle(node).translate;
+    if (float === 'none') return [node.dataset.node, { x, y, width, height }];
+    const [dx = 0, dy = 0] = float.split(' ').map(parseFloat);
+    // To a tenth of a pixel: a box drawn between pixels comes back a hair off, so one less its float is not exact.
+    const tenth = value => Math.round(value * 10) / 10;
+    return [node.dataset.node, { x: tenth(x - dx * k), y: tenth(y - dy * k), width: tenth(width), height: tenth(height) }];
+  }));
+});
 
 /**
  * The screen box of every node once the drawing has settled: below the detail

@@ -194,8 +194,11 @@ export class Forms {
     this.#mount(form, place, name, closed);
   }
 
-  /** The rename field over a node, at `place`, at least `width` screen pixels wide. Enter applies rename_rule or rename_fact. */
-  rename(kind: 'rule' | 'fact', current: string, place: Place, width: number, renamed: (name: string) => void) {
+  /**
+   * The rename field over a node, at `place`, at least `width` screen pixels wide. Enter applies rename_rule or
+   * rename_fact. `closed` runs when the field goes, renamed or not.
+   */
+  rename(kind: 'rule' | 'fact', current: string, place: Place, width: number, renamed: (name: string) => void, closed?: () => void) {
     const store = this.#store;
     const id = uniqueId('graph-rename');
     const input = h('input', {
@@ -227,7 +230,7 @@ export class Forms {
       show(outcome.kind === 'refused' ? outcome.refusal.message : outcome.error);
       input.focus({ preventScroll: true });
     });
-    this.#mount(form, place, input);
+    this.#mount(form, place, input, closed);
   }
 
   /**

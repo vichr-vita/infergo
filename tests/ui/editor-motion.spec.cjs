@@ -1,10 +1,12 @@
 // Motion: the springs that make the canvas respond to a hand. A dragged node
 // tugs the nodes wired to it and they spring back when it is let go, Organize
 // glides, and through all of it the saved positions are the author's, wires
-// stay on their ports, and nothing runs once the graph is at rest. Under
-// prefers-reduced-motion none of it happens.
+// stay on their ports, and nothing runs once the graph is at rest. In Space
+// every node also floats a little around its anchor at rest, on the
+// compositor, with its wires on it. Under prefers-reduced-motion none of it
+// happens.
 const {
-  test, expect, startEditor, ready, bonusNodes, node, ruleNode, readWire, positions, nodeBoxesAtRest, overlappingBoxes, motion, atRest, centre, drag, dragTile, emptySpot, drawnWires, toast, transform,
+  test, expect, startEditor, ready, bonusNodes, node, ruleNode, readWire, positions, nodeBoxes, nodeBoxesAtRest, overlappingBoxes, motion, atRest, centre, drag, dragTile, emptySpot, drawnWires, toast, transform,
 } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 90_000 });
@@ -17,25 +19,36 @@ const drawn = page => page.locator('[data-node]').evaluateAll(nodes => Object.fr
   return [node.dataset.node, { x, y }];
 })));
 
-/** Presses on a rule and moves it by `by` screen pixels in steps, leaving the button down. */
+/**
+ * Presses on a rule and moves it by `by` screen pixels in steps, leaving the button down. Both are whole pixels, since
+ * WebKit rounds the pointer to them: from a floating rule's fractional centre the move would come out a pixel off.
+ */
 async function pickUp(page, rule, by) {
-  const from = await centre(ruleNode(page, rule));
+  const centred = await centre(ruleNode(page, rule));
+  const from = { x: Math.round(centred.x), y: Math.round(centred.y) };
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await page.mouse.move(from.x + by.x, from.y + by.y, { steps: 12 });
+  await page.mouse.move(from.x + Math.round(by.x), from.y + Math.round(by.y), { steps: 12 });
 }
 
-/** Asserts every wire runs from its source's edge to an arrowhead on the middle of its target's left edge. */
-function expectAttached(wires, k) {
+/**
+ * How far, in canvas units, a wire may trail a floating node in Space mode: the wires follow the float on the sky's
+ * beat, bent to where their nodes will be half a beat later (graph/float.ts).
+ */
+const floatLag = 1;
+
+/** Asserts every wire runs from its source's edge to an arrowhead on the middle of its target's left edge, within `slack` canvas units. */
+function expectAttached(wires, k, slack = 0) {
   expect(wires.length).toBeGreaterThan(0);
+  const near = 1.5 + slack * k;
   for (const wire of wires) {
     const { from: source, to: target } = wire;
     const outside = Math.hypot(Math.max(source.left - wire.start.x, 0, wire.start.x - source.right), Math.max(source.top - wire.start.y, 0, wire.start.y - source.bottom));
     const inside = Math.min(Math.abs(wire.start.x - source.left), Math.abs(wire.start.x - source.right), Math.abs(wire.start.y - source.top), Math.abs(wire.start.y - source.bottom));
-    expect(Math.max(outside, inside), `${wire.edge} starts on its source's edge`).toBeLessThan(1.5);
+    expect(Math.max(outside, inside), `${wire.edge} starts on its source's edge`).toBeLessThan(near);
     const middle = { x: target.left, y: target.top + target.height / 2 };
-    expect(Math.hypot(wire.tip.x - middle.x, wire.tip.y - middle.y), `${wire.edge}'s arrowhead touches its target`).toBeLessThan(1.5);
-    expect(Math.hypot(wire.end.x - (middle.x - 6 * k), wire.end.y - middle.y), `${wire.edge} reaches its arrowhead`).toBeLessThan(1.5);
+    expect(Math.hypot(wire.tip.x - middle.x, wire.tip.y - middle.y), `${wire.edge}'s arrowhead touches its target`).toBeLessThan(near);
+    expect(Math.hypot(wire.end.x - (middle.x - 6 * k), wire.end.y - middle.y), `${wire.edge} reaches its arrowhead`).toBeLessThan(near);
   }
 }
 
@@ -69,9 +82,9 @@ test('in Space a dragged rule tugs the nodes wired to it and nudges aside the on
   expect(Object.keys(before).filter(key => before[key].x !== during[key].x || before[key].y !== during[key].y).sort()).toEqual(['fact:baseBonusCents', 'rule:BaseBonus']);
 
   await page.mouse.up();
-  // Mid-wobble, every wire is whole and on its ports.
+  // Mid-wobble, every wire is whole and on its ports, as near as the float lets it be.
   expect((await motion(page)).running).toBe(true);
-  expectAttached(await drawnWires(page), (await transform(page)).k);
+  expectAttached(await drawnWires(page), (await transform(page)).k, floatLag);
   await atRest(page);
 
   // At rest every node is drawn exactly on its saved position, and the file holds those positions.
@@ -162,8 +175,10 @@ test('a rule set down on top of another slides to the nearest free spot, the sam
       await ready(page);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await atRest(page);
-      const from = await centre(ruleNode(page, 'BaseBonus')), onto = await centre(ruleNode(page, 'ExceptionalPerformance'));
-      await pickUp(page, 'BaseBonus', { x: onto.x - from.x, y: onto.y - from.y });
+      // The move is measured between where the two rules are placed: in Space they float a little off that.
+      const placed = await nodeBoxes(page);
+      const from = placed['rule:BaseBonus'], onto = placed['rule:ExceptionalPerformance'];
+      await pickUp(page, 'BaseBonus', { x: onto.x + onto.width / 2 - from.x - from.width / 2, y: onto.y + onto.height / 2 - from.y - from.height / 2 });
       const held = (await positions(page))['rule:BaseBonus'];
       await page.mouse.up();
       await atRest(page);
@@ -192,7 +207,9 @@ const watchEffects = page => page.evaluate(() => {
 
 /** Wires tenureMonths into EmploymentEligible, then drops a new rule on an empty spot and names it. */
 async function wireAndPlace(page) {
-  await node(page, 'fact:tenureMonths').hover();
+  // The pointer goes where the fact is drawn: in Space it floats, and is never still, which hover() waits for.
+  const fact = await centre(node(page, 'fact:tenureMonths'));
+  await page.mouse.move(fact.x, fact.y);
   await drag(page, await centre(node(page, 'fact:tenureMonths').locator('[data-port="out"]')), await centre(ruleNode(page, 'EmploymentEligible')));
   await expect(readWire(page, 'tenureMonths', 'EmploymentEligible')).toHaveCount(1);
   await dragTile(page, 'rule', await emptySpot(page));
@@ -220,4 +237,66 @@ test('in Light a new wire and a placed rule spark nothing, ripple nothing, and m
   await wireAndPlace(page);
   expect(await page.evaluate(() => window.effects)).toEqual([]);
   expect((await motion(page)).frames).toBe(frames);
+});
+
+// The float of Space mode (graph/float.ts): a look on the compositor, which never moves an anchor.
+test('in Space every node floats around its anchor at rest with its wires on it, and holds still selected or in hand; Light and reduced motion float nothing', async ({ page, editor }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(editor.url);
+  await ready(page);
+  await atRest(page);
+  /** Where node `key` is drawn on screen, and whether it runs a float animation. */
+  const look = key => page.locator(`[data-node="${key}"]`).evaluate(element => {
+    const { x, y } = element.getBoundingClientRect();
+    return { x, y, floats: element.getAnimations().some(animation => animation.effect.getKeyframes().some(frame => 'translate' in frame)) };
+  });
+  const moved = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const anchors = await positions(page);
+
+  // Untouched, a node drifts a little, its anchor stays, and every wire stays on its ports.
+  const first = await look('rule:BaseBonus');
+  expect(first.floats).toBe(true);
+  await page.waitForTimeout(1500);
+  const later = await look('rule:BaseBonus');
+  expect(moved(first, later)).toBeGreaterThan(0.3);
+  expect(moved(first, later)).toBeLessThan(10 * (await transform(page)).k);
+  expect(await positions(page)).toEqual(anchors);
+  expect((await motion(page)).running).toBe(false);
+  expectAttached(await drawnWires(page), (await transform(page)).k, floatLag);
+  // Bent to their floating ends, the wires are still each one smooth run of cubic Béziers (bentPath).
+  const smooth = /^M-?[\d.]+,-?[\d.]+( C-?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+)+$/;
+  for (const d of await page.locator('.graph-wires:not(.graph-wires-top) [data-edge] .wire-line').evaluateAll(lines => lines.map(line => line.getAttribute('d')))) {
+    expect(d).toMatch(smooth);
+  }
+
+  // Selected, a rule eases onto its anchor and holds still there, and so does the result docked under it.
+  const rule = await centre(ruleNode(page, 'BaseBonus'));
+  await page.mouse.click(rule.x, rule.y);
+  await expect(ruleNode(page, 'BaseBonus')).toHaveClass(/selected/);
+  await expect.poll(async () => (await look('rule:BaseBonus')).floats).toBe(false);
+  expect((await look('fact:baseBonusCents')).floats).toBe(false);
+  const held = await look('rule:BaseBonus');
+  await page.waitForTimeout(500);
+  expect(await look('rule:BaseBonus')).toEqual(held);
+  expectAttached(await drawnWires(page), (await transform(page)).k, floatLag);
+
+  // In hand, a node holds still too, and floats again once it is let go.
+  const fact = await centre(node(page, 'fact:performanceScore'));
+  await page.mouse.move(fact.x, fact.y);
+  await page.mouse.down();
+  await page.mouse.move(fact.x + 20, fact.y + 30, { steps: 4 });
+  await expect.poll(async () => (await look('fact:performanceScore')).floats).toBe(false);
+  await page.mouse.up();
+  await expect.poll(async () => (await look('fact:performanceScore')).floats).toBe(true);
+
+  // Under reduced motion, and in Light mode, nothing floats.
+  const floating = () => page.locator('[data-node]').evaluateAll(nodes => nodes.filter(element => element.getAnimations().some(animation => animation.effect.getKeyframes().some(frame => 'translate' in frame))).length);
+  expect(await floating()).toBeGreaterThan(60);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(floating).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect.poll(floating).toBeGreaterThan(60);
+  await page.locator('[data-action="theme"]').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect.poll(floating).toBe(0);
 });

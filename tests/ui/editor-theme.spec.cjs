@@ -3,7 +3,7 @@
 // twinkles while the window is looked at, otherwise draws only when the view
 // changes, and never shows through what sits above it, and the flashlight that
 // lights the wire nearest the pointer there.
-const { test, expect, ready, inspect, emptySpot, drag, atRest, centre, fit, ruleNode } = require('./editor-fixture.cjs');
+const { test, expect, ready, emptySpot, drag, atRest, centre, fit, ruleNode, showNode } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -176,8 +176,12 @@ test('the sky stands still while a node is held, and twinkles again when it is l
 
 test('in Space mode nodes, floating controls, and the inspector are opaque over the sky', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
-  // FinalBonus opens off screen, so it is brought into view before it is selected.
-  await inspect(page, 'rule:FinalBonus');
+  // FinalBonus opens off screen, so it is brought into view before it is selected. It floats, and is never still,
+  // which click() waits for: it is pressed where it is drawn.
+  await showNode(page, 'rule:FinalBonus', 0.85);
+  const name = await centre(ruleNode(page, 'FinalBonus').locator('.node-name'));
+  await page.mouse.click(name.x, name.y);
+  await expect(page.locator('#inspector')).toHaveAttribute('data-kind', 'rule');
   const translucent = await page.evaluate(() => {
     const alpha = colour => {
       // Computed colours read as rgb(), rgba(), or color(srgb r g b / a).
