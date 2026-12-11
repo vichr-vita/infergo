@@ -21,8 +21,8 @@ export type Effects = {
   float: 'off' | 'stepped' | 'smooth';
   /** Whether a wave of light runs through the wires. */
   wave: boolean;
-  /** Seconds the graph rests between one wave and the next. */
-  waveRest: 5 | 15 | 30 | 60;
+  /** Seconds between the start of one wave and the start of the next, whether or not the last has finished. */
+  waveInterval: 5 | 15 | 30 | 60;
   /** How many times faster than its own pace the wave crosses the graph. */
   waveSpeed: 1 | 2 | 4;
   /** Times a second the wave's lights move. */
@@ -39,7 +39,7 @@ export type Effects = {
 export const effectChoices: { readonly [Key in keyof Effects]: readonly Effects[Key][] } = {
   float: ['off', 'stepped', 'smooth'],
   wave: [true, false],
-  waveRest: [5, 15, 30, 60],
+  waveInterval: [5, 15, 30, 60],
   waveSpeed: [1, 2, 4],
   waveRate: [20, 30, 60],
   dust: [true, false],
@@ -51,7 +51,7 @@ export type EffectKey = keyof Effects;
 
 /** The full show, as the effects were before they could be chosen. */
 export const defaultEffects: Readonly<Effects> = Object.freeze({
-  float: 'smooth', wave: true, waveRest: 5, waveSpeed: 1, waveRate: 30, dust: true, flashlight: true, twinkle: true,
+  float: 'smooth', wave: true, waveInterval: 5, waveSpeed: 1, waveRate: 30, dust: true, flashlight: true, twinkle: true,
 });
 
 /** Whether `value` is one of the choices of effect `key`. */

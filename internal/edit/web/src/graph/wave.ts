@@ -2,8 +2,10 @@
 // the graph flows. Now and then a soft light leaves the sources (the nodes no
 // wire comes into) along each of their wires, and a node that every wire into
 // it has reached sends it on along its own, like a rule that runs once its
-// inputs are ready, until it has reached the last nodes. Then the graph rests
-// a few seconds, and the next wave starts. There is one wave at a time. The
+// inputs are ready, until it has reached the last nodes. A new wave leaves
+// every few seconds (`waveInterval`, in Settings), whether or not the last has
+// finished, so a wave that takes longer to cross the graph than the interval
+// is joined by the next, and several are in flight at once. The
 // light looks like the flashlight's (flashlight.ts), a lit stretch of the
 // wire, but dimmer, so the pointer's light still stands out. Nothing else
 // changes: the cards do not light up when the wave reaches them.
@@ -15,10 +17,10 @@
 // asked for reduced motion. It also holds while the canvas moves nodes or the
 // author drags (`WaveStage.busy`), with its lights out, and goes on from there
 // once the canvas is at rest. Settings (effects.ts) can turn the wave off,
-// make it cross the graph faster, rest longer between waves, or move its
+// make it cross the graph faster, leave less often, or move its
 // lights more or less often; each change applies at once.
 //
-// When. As a wave starts, `waveSchedule` gives each wire drawn then a start
+// When. As each wave starts, `waveSchedule` gives each wire drawn then a start
 // and a travel time, from what the wires join and how long they are: about
 // the same time on every wire, a little longer on a long one, so the wave
 // crosses the graph a layer at a time. It is a function of the wires alone,
@@ -31,9 +33,11 @@
 // leave or reach it level, so they part within a few units; each keeps its own
 // time. A wire added
 // during a wave waits for the next one, and a wire removed simply goes out.
+// Each wave keeps its own schedule and start, and a wire two waves light at
+// once carries both lights.
 //
 // How it is drawn, and why. Each frame draws the stretch of every wire in
-// flight that lies within `waveLook.radius` of a point travelling along it,
+// flight, of every wave, that lies within `waveLook.radius` of a point travelling along it,
 // stroked twice with radial gradients centred on that point, as the
 // flashlight's are centred on the pointer: a soft wide glow and a bright core.
 // The point starts inside the source node and ends inside the target, so the
@@ -54,15 +58,16 @@
 // redraws in the same frame as a pan or zoom, and it is hidden between waves.
 //
 // What it costs. The lights move `waveRate` times a second (effects.ts), and only
-// while a wave is in flight: between waves no timer runs but the one that
-// ends the rest. Each move still needs a frame, which the compositor draws
+// while a wave is in flight: with none in flight no timer runs but the one that
+// starts the next wave. Each move still needs a frame, which the compositor draws
 // whole, every node layer included, so the rate is most of what is left of
 // the price: about 17 points of a core over ten seconds in flight. Its
 // busiest seconds cost about 21 points at 30 moves a second and 15 at 20, and
 // the SVG version cost 9 points more at 60 than at 30. Over whole cycles with
 // the cards floating smoothly, the wave adds about 9 points; at 20 moves a
-// second about 2 less, at 60 about 6 more, and with a minute's rest between
-// waves it costs little more than no wave at all.
+// second about 2 less, at 60 about 6 more, and with a minute's interval
+// between waves it costs little more than no wave at all. These were measured
+// with one wave at a time; overlapping waves light more wires at once.
 import { effects } from '../effects';
 import type { Point } from '../protocol';
 import { flattenPath } from './flashlight';
@@ -78,7 +83,7 @@ export const waveLook = {
   scale: [0.6, 2.5] as readonly [number, number],
   /** How long a node takes to send the wave on once every wire into it has brought it. */
   through: 0.08,
-  /** The calm before the first wave, once the sky comes alive. The calm between waves is a setting (effects.ts, `waveRest`). */
+  /** The calm before the first wave, once the sky comes alive. The time between the starts of waves is a setting (effects.ts, `waveInterval`). */
   first: 1.5,
   /** The radius of the light around its centre. */
   radius: 44,
@@ -96,6 +101,31 @@ export type WaveTiming = { start: number; duration: number };
 
 /** One wave: when it travels each wire, and how long it lasts from its start until it reaches the last node. */
 export type WaveSchedule = { wires: Map<string, WaveTiming>; length: number };
+
+/** A wave in flight: its schedule, and when it left, in seconds on the wave's clock. */
+export type WaveRun = { schedule: WaveSchedule; start: number };
+
+/** The waves in flight, and when the last one left (undefined before the first). */
+export type WaveFlight = { waves: WaveRun[]; last: number | undefined };
+
+/**
+ * Moves `flight` on to `clock`: sends a new wave, from `launch`, if the first
+ * is due or `interval` seconds have passed since the last left, and drops the
+ * waves that have finished. Returns the wires lit now, by every wave, and the
+ * seconds until the next wave is due. A wave sent late, because the clock
+ * jumped or the interval was shortened, still counts from now, so it is never
+ * followed by a burst to catch up.
+ */
+export function advanceWaves(flight: WaveFlight, clock: number, interval: number, launch: () => WaveSchedule): { lit: { key: string; share: number }[]; untilNext: number } {
+  const due = () => flight.last === undefined ? waveLook.first : flight.last + interval;
+  if (clock >= due()) {
+    flight.last = clock;
+    const schedule = launch();
+    if (schedule.length > 0) flight.waves.push({ schedule, start: clock });
+  }
+  flight.waves = flight.waves.filter(wave => clock < wave.start + wave.schedule.length);
+  return { lit: flight.waves.flatMap(wave => litAt(wave.schedule, clock - wave.start)), untilNext: due() - clock };
+}
 
 /** How long a wire `length` units long takes to carry the wave. */
 export function travelTime(length: number): number {
@@ -258,15 +288,13 @@ export class Wave {
   readonly #stage: WaveStage;
   /** Whether the sky is alive: the wave runs only then, and only while Settings has it on (`#on`). */
   #alive = false;
-  /** The wave in flight, or undefined while the graph rests. */
-  #wave: WaveSchedule | undefined;
-  /** Seconds since the wave or the rest began. Its clock stands still while the sky does and while the canvas is busy. */
+  /** The waves in flight, which is none while the graph is between waves. */
+  #flight: WaveFlight = { waves: [], last: undefined };
+  /** Seconds since the first calm began. Its clock stands still while the sky does and while the canvas is busy. */
   #clock = 0;
-  /** Whether the rest under way is the one before the first wave, which is shorter. */
-  #first = true;
   /** When `#clock` last caught up (performance.now, in seconds); undefined while it stands still. */
   #since: number | undefined;
-  /** The timer of the next frame of the wave, or of the end of the rest. */
+  /** The timer of the next frame of the waves, or of the start of the next wave. */
   #timer: number | undefined;
   /** The view, and the size of the canvas in CSS pixels. */
   #transform: Transform = { x: 0, y: 0, k: 1 };
@@ -292,18 +320,17 @@ export class Wave {
   #on(): boolean { return effects().wave; }
 
   /**
-   * Settings changed: turned off, the wave goes out and the graph starts
-   * over from the first rest; on, it goes on at once with the new rest, speed,
-   * and rate. A wave in flight keeps the speed it started with.
+   * Settings changed: turned off, the waves go out and the graph starts
+   * over from the first calm; on, it goes on at once with the new interval,
+   * speed, and rate. A wave in flight keeps the speed it started with.
    */
   #settle() {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     if (!this.#on()) {
       this.#since = undefined;
-      this.#wave = undefined;
+      this.#flight = { waves: [], last: undefined };
       this.#clock = 0;
-      this.#first = true;
       this.#show([]);
       return;
     }
@@ -369,7 +396,7 @@ export class Wave {
     this.#timer = window.setTimeout(() => { this.#timer = undefined; this.#step(); }, Math.max(0, seconds) * 1000);
   }
 
-  /** One frame of the wave, or the end of the rest, and the timer of the next. Busy, it puts its lights out and waits for a beat. */
+  /** One frame of the waves, or the start of the next, and the timer of the next. Busy, it puts its lights out and waits for a beat. */
   #step() {
     if (!this.#alive || !this.#on()) return;
     if (this.#stage.busy()) {
@@ -379,23 +406,13 @@ export class Wave {
       return;
     }
     this.#catchUp();
-    if (!this.#wave) {
-      const rest = this.#first ? waveLook.first : effects().waveRest;
-      if (this.#clock < rest) { this.#after(rest - this.#clock); return; }
-      this.#clock = 0;
-      this.#first = false;
+    const { lit, untilNext } = advanceWaves(this.#flight, this.#clock, effects().waveInterval, () => {
       const wires = [...this.#stage.wires()].map(({ key, from, to, d, trunk }) => ({ key, from, to, trunk, length: pathLength(d) }));
-      this.#wave = waveSchedule(wires, effects().waveSpeed);
-    }
-    if (this.#clock >= this.#wave.length) {
-      this.#clock -= this.#wave.length;
-      this.#wave = undefined;
-      this.#show([]);
-      this.#after(effects().waveRest - this.#clock);
-      return;
-    }
-    this.#show(litAt(this.#wave, this.#clock));
-    this.#after(1 / effects().waveRate);
+      return waveSchedule(wires, effects().waveSpeed);
+    });
+    this.#show(lit);
+    // With no wave in flight no frame is due, only the start of the next wave.
+    this.#after(this.#flight.waves.length ? Math.min(1 / effects().waveRate, untilNext) : untilNext);
   }
 
   /** Lights `lit` where their wires are drawn now, and clears what the last frame drew. */
@@ -418,7 +435,7 @@ export class Wave {
     for (const light of lit) {
       const wire = this.#stage.wire(light.key);
       if (!wire || wire.strength <= 0) continue;
-      const kept = this.#paths.get(light.key);
+      const kept = paths.get(light.key) ?? this.#paths.get(light.key);
       const { path } = kept?.d === wire.d ? kept : { path: measure(wire.d) };
       paths.set(light.key, { d: wire.d, path });
       const centre = -waveLook.radius + light.share * (path.length + 2 * waveLook.radius);

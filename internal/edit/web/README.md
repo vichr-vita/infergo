@@ -199,7 +199,7 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   effect in `effectChoices` and the defaults, the full show, in
   `defaultEffects`. Each effect module reads `effects()` when it decides what
   to draw and listens for `infergo:effects` to change course at once: `Float`
-  (off, stepped, or smooth), `Wave` (on or off, the rest between waves, its
+  (off, stepped, or smooth), `Wave` (on or off, the interval between waves, its
   speed, and how often its lights move), `Dust` (on or off), the sky's twinkle
   (`Starfield`), and the flashlight (`#aimFlashlight`). The choices are kept
   in `localStorage` under `infergo.effects`, only those that differ from the
@@ -272,7 +272,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   state and takes no pointer events; it goes out while the canvas is busy, a
   fact is held, the view pans, or the pointer leaves.
 - In Space mode a wave of light runs through the wires from the sources to the
-  last nodes, then rests (`src/graph/wave.ts`; see the note at its top).
+  last nodes, a new one every `waveInterval` seconds whether or not the last
+  has finished, so waves can overlap (`src/graph/wave.ts`; see the note at its top).
   `Starfield`'s `onPulse` also drives `Wave.beat`, so the wave runs only while
   the sky is alive, and holds with its lights out while the canvas is busy.
   As a wave starts, `waveSchedule`, a pure function, times every wire in

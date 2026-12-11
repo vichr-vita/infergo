@@ -549,8 +549,10 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   flows. It leaves the sources (the nodes no wire comes into) along each of
   their wires, and a node that every wire into it has reached sends it on
   along its own, 0.08 s later, a layer at a time, until it has reached the
-  last nodes. Then the graph rests for 5 s before the next wave; the first
-  starts 1.5 s after the sky comes alive. There is one wave at a time. A
+  last nodes. A new wave starts every 5 s, whether or not the last has
+  finished, so a wave that takes longer to cross the graph is joined by the
+  next and several are in flight at once; the first starts 1.5 s after the
+  sky comes alive. A
   wire takes about 0.65 s to carry it, from 0.4 s for the shortest to 1.6 s
   for the longest (the square root of its length, 0.65 s at 100 units), so
   a wave crosses the bonus ruleset in about 16 s. The wires into a rule's
@@ -564,12 +566,12 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   hub not at all; it still runs through them, and through a compact rule or
   a collapsed file, so it never waits for what is not drawn. The cards do not
   light up. The light follows the wires as they bend with the float. It
-  moves 30 times a second, only while a wave is in flight, and holds with its
+  moves 30 times a second, only while a wave is in flight (between waves, none runs), and holds with its
   lights out while the canvas moves nodes. That costs about a tenth of a core
-  at rest, over waves and rests together (`graph/wave.ts` has the
+  at rest, over waves and the gaps between them together (`graph/wave.ts` has the
   measurements). It stands still where the sky
   does, and Light mode and `prefers-reduced-motion: reduce` have none of it.
-  The rest between waves, the wave's speed, and how often its lights move are
+  The interval between waves, the wave's speed, and how often its lights move are
   settings, and so is the wave itself; the values above are their defaults.
   Since the wave shows the direction, a wire's arrowhead in Space mode is
   only a hint, at 40%.
@@ -621,7 +623,7 @@ applies at once and is kept in the browser.
 | --- | --- | --- | --- |
 | Floating cards | Off, Stepped, Smooth | Smooth | Smooth costs the most; Stepped about half |
 | Wave | on, off | on | Moderate cost |
-| Pause between waves | 5 s, 15 s, 30 s, 1 min | 5 s | Longer costs less |
+| Interval | 5 s, 15 s, 30 s, 1 min | 5 s | Longer costs less |
 | Speed | 1×, 2×, 4× | 1× | Faster costs less |
 | Smoothness | 20, 30, 60 fps | 30 fps | Higher costs more |
 | Dust | on, off | on | Moderate while cards float smoothly |
