@@ -32,15 +32,17 @@ import {
 } from '../derive';
 import { h, setText } from '../dom';
 import { dragging, dragPoint, reaim, beginDragOnly, type ZoneDrop } from '../drag';
+import { roleMark, typeGlyph } from '../glyphs';
 import { icon, type IconName } from '../icons';
 import type { Diagnostic, Fact, Layout, Op, OpenRequest, Point } from '../protocol';
 import type { Region, Shell } from '../region';
 import { hasSelection, matchesFact, matchesNode, matchesQuery, matchesRule, validTargets, type Selection, type State, type Store } from '../store';
+import { factTypeKind, typeText } from '../typekind';
 import { applyAndSettle, copyText } from '../widgets/actions';
 import { provideMenu, type Menu, type MenuRequest } from '../widgets/menu';
 import { matchCount, orderMatches, stepMatch } from './find';
 import { Forms, type Place, type PlaceholderKind } from './forms';
-import { canvasItems, edgeItems, factGlyph, factItems, ruleItems, type CanvasCommands } from './menu';
+import { canvasItems, edgeItems, factItems, ruleItems, type CanvasCommands } from './menu';
 import { Minimap } from './minimap';
 import { nearestRemaining, neighbour, stepTarget, wiredTo, type Direction } from './keys';
 import {
@@ -214,10 +216,10 @@ function ruleLabel(graph: Graph, id: string, counts?: { errors: number; warnings
   return `${id}. Reads ${plural(rule.reads.length, 'fact')}, produces ${produces}.${problems ? ` ${problems}.` : ''}`;
 }
 
-function factLabel(info: FactInfo, counts?: { errors: number; warnings: number }): string {
+function factLabel(info: FactInfo, type: string, counts?: { errors: number; warnings: number }): string {
   const origin = info.input ? 'input' : info.producers.length ? `from ${info.producers.join(' and ')}` : 'no producer';
   const problems = problemsText(counts);
-  return `${info.name}, ${info.type}, ${info.requested ? 'requested output, ' : ''}${origin}. Read by ${plural(info.readers.length, 'rule')}.${problems ? ` ${problems}.` : ''}`;
+  return `${info.name}, ${type}, ${info.requested ? 'requested output, ' : ''}${origin}. Read by ${plural(info.readers.length, 'rule')}.${problems ? ` ${problems}.` : ''}`;
 }
 
 /** A rule's tooltip: its requirement, and its name too when `named`, where the card hides or shortens it. */
@@ -225,10 +227,14 @@ function ruleTip(rule: { id: string; requirement?: string }, named: boolean): st
   return named ? [rule.id, rule.requirement].filter(Boolean).join(' · ') : rule.requirement || undefined;
 }
 
-/** A fact's tooltip: its type and what kind of fact it is, which the pill shows only as an icon; also its name when `named`, in the shapes tier where no name shows. */
-function factTip(info: FactInfo, missing: boolean, named: boolean): string {
+/**
+ * A fact's tooltip: its type (with its kind where the spelling does not say
+ * it, see typeText) and its role, which the pill shows only as icons; also its
+ * name when `named`, in the shapes tier where no name shows.
+ */
+function factTip(info: FactInfo, type: string, missing: boolean, named: boolean): string {
   const kind = missing ? 'no producer' : info.input ? 'input' : info.requested ? 'requested output' : 'derived';
-  return `${named ? `${info.name} · ` : ''}${info.type} · ${kind}`;
+  return `${named ? `${info.name} · ` : ''}${type} · ${kind}`;
 }
 
 const keyName = (key: string) => key.slice(key.indexOf(':') + 1);
@@ -327,6 +333,9 @@ class Canvas implements CanvasCommands {
   #overview?: Overview;
   /** Each node's name width at 12 px in canvas units: a rule's on one line and, with a hump, on two; a fact's. */
   #texts = new Map<string, { one: number; two?: number }>();
+  #compactRules = new Set<string>();
+  /** The facts whose pills end in a role mark (roleMark), which widens them. */
+  #roles = new Set<string>();
   /** Waits for the view and the nodes to settle before deciding the overview's looks and the wires' ends again. */
   #settleTimer?: ReturnType<typeof setTimeout>;
   /** Results docked under or over their rule, from the last full wire drawing. */
@@ -1005,6 +1014,7 @@ class Canvas implements CanvasCommands {
       return counts ? counts.errors + counts.warnings : 0;
     };
     const texts = new Map<string, { one: number; two?: number }>();
+    const compactRules = new Set<string>();
     const compact = this.#compactMap(state);
     for (const id of state.graph.rules.keys()) {
       const folded = compact?.byRule.get(id);
@@ -1014,11 +1024,15 @@ class Canvas implements CanvasCommands {
         ...(compactResults?.length ? { compactResults } : {}),
       };
       sizes.set(ruleKey(id), nodeSize(content, this.#measure));
+      if (compactResults?.length) compactRules.add(ruleKey(id));
       const lines = nameLines(id);
       texts.set(ruleKey(id), { one: this.#measure(id, 'rule'), ...(lines[1] ? { two: Math.max(...lines.map(line => this.#measure(line, 'rule'))) } : {}) });
     }
+    const roles = new Set<string>();
     for (const info of state.graph.facts.values()) {
-      const content: NodeContent = { kind: 'fact', name: info.name, problems: problems(factKey(info.name)) };
+      const role = !!roleMark(info);
+      if (role) roles.add(factKey(info.name));
+      const content: NodeContent = { kind: 'fact', name: info.name, problems: problems(factKey(info.name)), ...(role ? { role } : {}) };
       sizes.set(factKey(info.name), nodeSize(content, this.#measure));
       texts.set(factKey(info.name), { one: this.#measure(info.name, 'fact') });
     }
@@ -1033,6 +1047,8 @@ class Canvas implements CanvasCommands {
     }
     this.#sizes = sizes;
     this.#texts = texts;
+    this.#compactRules = compactRules;
+    this.#roles = roles;
   }
 
   #render() {
@@ -1151,7 +1167,7 @@ class Canvas implements CanvasCommands {
     const overview = this.#overview;
     const look = overview?.facts.get(key), rect = this.#rects().get(key);
     if (!overview || !look || !rect) return true;
-    const size = factSize(rect, this.#texts.get(key)?.one ?? 0, overview.k);
+    const size = factSize(rect, this.#texts.get(key)?.one ?? 0, overview.k, this.#roles.has(key));
     const box = factBox(rect, size, look.side, look.push, look.dock);
     const margin = overviewSizes.gap / overview.k;
     for (const [other, drawn] of overview.boxes) if (other !== key && overlaps(box, drawn, margin)) return false;
@@ -1193,7 +1209,7 @@ class Canvas implements CanvasCommands {
     if (tierOf(k) !== 'overview') return bounds;
     const rules: OverviewRule[] = [];
     for (const [key, rect] of this.#rects()) {
-      if (key.startsWith('rule:')) rules.push({ key, rect, text: this.#texts.get(key) ?? { one: 0 }, docked: [] });
+      if (key.startsWith('rule:')) rules.push({ key, rect, text: this.#texts.get(key) ?? { one: 0 }, docked: [], ...(this.#compactRules.has(key) ? { compact: true } : {}) });
     }
     return boundsOf([bounds, ...declutter(rules, [], k).boxes.values()]) ?? bounds;
   }
@@ -1238,7 +1254,7 @@ class Canvas implements CanvasCommands {
       if (!rect) continue;
       const results = dockedResults(graph, id, rects);
       for (const result of results) docked.set(result, rects.get(result)!.y >= rect.y + rect.height ? 'under' : 'over');
-      rules.push({ key, rect, text: this.#texts.get(key) ?? { one: 0 }, docked: results, ...this.#wiring(key, rects, results) });
+      rules.push({ key, rect, text: this.#texts.get(key) ?? { one: 0 }, docked: results, ...(this.#compactRules.has(key) ? { compact: true } : {}), ...this.#wiring(key, rects, results) });
     }
     const facts: OverviewFact[] = [];
     for (const info of graph.facts.values()) {
@@ -1247,7 +1263,7 @@ class Canvas implements CanvasCommands {
       const dock = docked.get(key);
       facts.push({
         key, rect, text: this.#texts.get(key)?.one ?? 0, chars: info.name.length, side: dock ? 'right' : 'left',
-        priority: info.input ? 0 : info.requested ? 1 : dock ? 3 : 2, ...(dock ? { dock } : {}), ...this.#wiring(key, rects, []),
+        priority: info.input ? 0 : info.requested ? 1 : dock ? 3 : 2, ...(dock ? { dock } : {}), ...(this.#roles.has(key) ? { role: true } : {}), ...this.#wiring(key, rects, []),
       });
     }
     return declutter(rules, facts, k);
@@ -1350,13 +1366,13 @@ class Canvas implements CanvasCommands {
       const look = overview.rules.get(key);
       if (!look || !text) return rect;
       const shown = look.text ?? (look.lines === 2 ? text.two ?? text.one : text.one);
-      return ruleBox(rect, ruleSize(rect, shown, look.lines, k, undefined, look.tight ? overviewSizes.tight : overviewSizes.pad), look.lift);
+      return ruleBox(rect, ruleSize(rect, shown, look.lines, k, undefined, look.tight ? overviewSizes.tight : overviewSizes.pad, this.#compactRules.has(key)), look.lift);
     }
     const look = overview.facts.get(key);
     if (!look) return rect;
     // Named on demand, the name is whole; at rest it may be shortened.
     const shown = this.#named.has(key) ? text?.one : look.rest ? look.text ?? text?.one : undefined;
-    return factBox(rect, shown !== undefined ? factSize(rect, shown, k) : rect, look.side, look.push, look.dock);
+    return factBox(rect, shown !== undefined ? factSize(rect, shown, k, this.#roles.has(key)) : rect, look.side, look.push, look.dock);
   }
 
   /** The pointer is over node `key`, or over no node. Leaving every node lingers a moment before it counts. */
@@ -1510,13 +1526,18 @@ class Canvas implements CanvasCommands {
       if (hidden.has(key)) continue;
       const kind = factKind(info);
       const missing = !info.input && !info.producers.length;
-      const element = this.#nodes.part(key, `fact:${kind}:${missing}`, node => this.#buildFact(node, kind, factGlyph(info)));
+      const typeKind = factTypeKind(info, state.model, state.check);
+      const role = roleMark(info);
+      // The part is rebuilt when its icons change, such as when a check resolves the type's kind.
+      const element = this.#nodes.part(key, `fact:${kind}:${typeKind}:${role}`, node => this.#buildFact(node, kind, typeGlyph(typeKind), role));
+      const type = typeText(info.type, typeKind);
       const counts = findings.counts.get(key);
       const selected = selection.fact === info.name;
       const matches = matchesFact(state, info);
       const lit = state.highlight === info.name;
       element.className = ['node', 'node-fact', `kind-${kind}`,
         missing && 'no-producer',
+        role && 'has-role',
         selected && 'selected',
         heldSource === key && 'source',
         held && heldSource !== key && 'dim',
@@ -1534,7 +1555,8 @@ class Canvas implements CanvasCommands {
       ].filter(Boolean).join(' ');
       setAttributes(element, {
         'data-node': key, 'data-fact': info.name, 'data-kind': kind, role: 'group', 'aria-roledescription': 'fact',
-        'aria-label': factLabel(info, counts), 'data-tip': factTip(info, missing, this.#tier === 'shapes'), 'aria-keyshortcuts': 'W F F2 Delete',
+        'data-type-kind': typeKind ?? 'unknown',
+        'aria-label': factLabel(info, type, counts), 'data-tip': factTip(info, type, missing, this.#tier === 'shapes'), 'aria-keyshortcuts': 'W F F2 Delete',
         'aria-current': selected ? 'true' : undefined,
       });
       setText(element.querySelector('.node-name')!, info.name);
@@ -1627,15 +1649,18 @@ class Canvas implements CanvasCommands {
       const selected = state.selection.fact === name;
       const lit = state.highlight === name;
       const problem = counts ? (counts.errors ? 'error' : counts.warnings ? 'warning' : undefined) : undefined;
+      const typeKind = info && factTypeKind(info, state.model, state.check);
+      const type = info ? typeText(info.type, typeKind) : '';
       const chip = h('button', {
         type: 'button',
         class: ['node-compact-result', selected && 'selected', lit && 'lit', problem && `has-${problem}`].filter(Boolean).join(' '),
         'data-compact-fact': name,
         'aria-pressed': String(selected),
-        'aria-label': info ? factLabel(info, counts) : name,
-        'data-tip': info ? factTip(info, false, false) : name,
+        'aria-label': info ? factLabel(info, type, counts) : name,
+        'data-tip': info ? factTip(info, type, false, false) : name,
         tabindex: -1,
       },
+      h('span', { class: 'node-compact-result-icon', 'aria-hidden': 'true' }, icon(typeGlyph(typeKind), 12)),
       h('span', { class: 'node-compact-result-name mono' }, name),
       ...(problem ? [h('span', { class: 'node-compact-result-dot', 'aria-hidden': 'true' })] : []));
       return chip;
@@ -1655,7 +1680,9 @@ class Canvas implements CanvasCommands {
     );
   }
 
-  #buildFact(node: HTMLDivElement, kind: 'input' | 'derived' | 'output', glyph: IconName) {
+  // A fact pill: the icon of its type's kind, the name, the problem badge, the
+  // role mark of an input or requested output, and the ports.
+  #buildFact(node: HTMLDivElement, kind: 'input' | 'derived' | 'output', glyph: IconName, role: IconName | undefined) {
     const hub = h('button', { type: 'button', class: 'node-hub', 'data-hub-fold': true, tabindex: -1, hidden: true });
     const ports = [h('span', { class: 'port port-out', 'data-port': 'out', 'aria-hidden': 'true' })];
     if (kind !== 'input') ports.unshift(h('span', { class: 'port port-in', 'data-port': 'in', 'aria-hidden': 'true' }));
@@ -1663,6 +1690,7 @@ class Canvas implements CanvasCommands {
       h('span', { class: 'node-icon', 'aria-hidden': 'true' }, icon(glyph, 14)),
       h('span', { class: 'node-name' }),
       h('span', { class: 'badge node-badge', hidden: true, 'aria-hidden': 'true' }),
+      ...(role ? [h('span', { class: 'node-role', 'aria-hidden': 'true' }, icon(role, 12))] : []),
       hub,
       ...ports,
     );

@@ -124,11 +124,15 @@ func (d Diagnostic) note() Note { return Note{d.Position, d.Message} }
 // Report is what Check found. Diagnostics holds every error, or, when there is
 // none, the warnings. Result is nil when any diagnostic is an error. Pruned names
 // the rules that no requested output needs, in source order, and is set only when
-// Result is, because pruning is meaningful only for a valid graph.
+// Result is, because pruning is meaningful only for a valid graph. TypeKinds
+// holds the kind of each fact's Go type, by fact name, one of the Type
+// constants; it is set whenever the facts were read, errors or not, and leaves
+// out facts of no kind.
 type Report struct {
 	Diagnostics []Diagnostic
 	Result      *Result
 	Pruned      []string
+	TypeKinds   map[string]string
 	// failure is the error Generate returns for the errors in Diagnostics.
 	failure error
 }
@@ -319,7 +323,7 @@ func (c *compiler) check(config Config, output string, selected map[string]bool,
 	}
 	c.validate()
 	if stopped := c.errorStop(); stopped != nil {
-		return Report{Diagnostics: stopped.diagnostics, failure: stopped.failure}, nil
+		return Report{Diagnostics: stopped.diagnostics, TypeKinds: c.typeKinds(), failure: stopped.failure}, nil
 	}
 	ids := c.retainedRules()
 	ruleset := c.ruleset(ids)
@@ -336,7 +340,7 @@ func (c *compiler) check(config Config, output string, selected map[string]bool,
 		Source: source, Ruleset: ruleset, Package: c.pkg.PkgPath, PackageName: c.pkg.Name,
 		Rules: len(ids), Notes: notes,
 	}
-	return Report{Diagnostics: warnings, Result: result, Pruned: pruned}, nil
+	return Report{Diagnostics: warnings, Result: result, Pruned: pruned, TypeKinds: c.typeKinds()}, nil
 }
 
 // stripCarriageReturns keeps embedded text independent of the file's line

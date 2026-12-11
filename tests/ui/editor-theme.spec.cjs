@@ -230,6 +230,9 @@ test('in Space mode the pointer lights only the nearest wire within the flashlig
   const errors = await open(page, editor, 'dark');
   await fit(page);
   await atRest(page);
+  // The Overview looks settle 150 ms after the view rests; sampling before that lets them move the nodes under the spot.
+  await page.waitForFunction(() => window.infergoCanvas.tier() !== 'overview'
+    || !!document.querySelector('.graph-nodes .node-rule')?.style.getPropertyValue('--lines'));
   // A spot 11 to 16 px off a wire with the next wire 24 to 45 px away: both inside the 72 px disc.
   const spot = await page.evaluate(() => {
     const wires = [...document.querySelectorAll('.graph-wires:not(.graph-wires-top) [data-edge] .wire-line')].map(path => {

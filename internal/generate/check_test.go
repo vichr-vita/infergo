@@ -345,3 +345,37 @@ func Padding(seed int) (extra int) { return seed }
 		t.Errorf("source = %q, want %q", rule.Source, want)
 	}
 }
+
+// Kinds come from types, so a named, aliased, generic, or pointer type has the
+// kind of what it is underneath, time.Time and time.Duration keep their own,
+// and a fact nothing produces takes its reader's type even though the check fails.
+func TestCheckTypeKinds(t *testing.T) {
+	report := check(t, `package rules
+import "time"
+type Role string
+type Customer struct{ Name string }
+type Alias = Customer
+type Sourced[T any] struct{ Value T }
+type Inputs struct {
+    Customer *Customer `+"`fact:\"customer\"`"+`
+    Role Role `+"`fact:\"role\"`"+`
+    Count *uint64 `+"`fact:\"count\"`"+`
+    At time.Time `+"`fact:\"at\"`"+`
+}
+type Outputs struct { Value Alias `+"`fact:\"value\"`"+` }
+func Build(customer *Customer, role Role, count *uint64, at time.Time, missing time.Duration) (value Alias, tags []string, totals map[string]int, source Sourced[string], ok bool, rate float64, extra any, next func(), queue chan int) {
+	return
+}
+`)
+	want := map[string]string{
+		"customer": TypeStruct, "role": TypeString, "count": TypeNumber, "at": TypeTime, "missing": TypeTime,
+		"value": TypeStruct, "tags": TypeSlice, "totals": TypeMap, "source": TypeStruct, "ok": TypeBool,
+		"rate": TypeNumber, "extra": TypeInterface, "next": TypeFunc,
+	}
+	if report.Result != nil {
+		t.Fatal("a ruleset with a missing producer passed")
+	}
+	if !reflect.DeepEqual(report.TypeKinds, want) {
+		t.Fatalf("type kinds = %v\nwant %v", report.TypeKinds, want)
+	}
+}

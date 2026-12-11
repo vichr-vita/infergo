@@ -444,9 +444,9 @@ func factTag(field *ast.Field) (string, bool) {
 }
 
 // model builds the protocol model: the rule files in configured order, then
-// the files declaring the contracts.
+// the files declaring the contracts, and the kinds of the declared types.
 func (rs *ruleset) model() protocol.Model {
-	m := protocol.Model{Package: rs.pkgName, Inputs: rs.inputs.model, Outputs: rs.outputs.model}
+	m := protocol.Model{Package: rs.pkgName, Inputs: rs.inputs.model, Outputs: rs.outputs.model, NamedTypes: rs.namedTypes()}
 	listed := make(map[string]bool)
 	add := func(p string) {
 		f := rs.files[p]

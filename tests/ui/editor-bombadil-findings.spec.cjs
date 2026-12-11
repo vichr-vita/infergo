@@ -54,7 +54,7 @@ test('a wire still starts at its fact after the fact showed its whole name throu
   // A zoom draws every wire again, while the fact still shows its whole name.
   await page.mouse.move(720, 450);
   await page.keyboard.down('Control');
-  await page.mouse.wheel(0, -30);
+  await page.mouse.wheel(0, -10);
   await page.keyboard.up('Control');
   await nodeBoxesAtRest(page);
   await expect(pill).toHaveClass(/named/);

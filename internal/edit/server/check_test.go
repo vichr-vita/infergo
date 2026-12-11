@@ -157,3 +157,19 @@ func TestDiagnosticsCarryFixes(t *testing.T) {
 		})
 	}
 }
+
+// The check passes the compiler's type kinds to the page unchanged, so each
+// kind must be spelled the same in both packages.
+func TestTypeKindsMatchProtocol(t *testing.T) {
+	for _, kinds := range [][2]string{
+		{generate.TypeStruct, protocol.TypeStruct}, {generate.TypeString, protocol.TypeString},
+		{generate.TypeNumber, protocol.TypeNumber}, {generate.TypeBool, protocol.TypeBool},
+		{generate.TypeTime, protocol.TypeTime}, {generate.TypeSlice, protocol.TypeSlice},
+		{generate.TypeMap, protocol.TypeMap}, {generate.TypeFunc, protocol.TypeFunc},
+		{generate.TypeInterface, protocol.TypeInterface},
+	} {
+		if kinds[0] != kinds[1] {
+			t.Errorf("generate kind %q, protocol kind %q", kinds[0], kinds[1])
+		}
+	}
+}
