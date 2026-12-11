@@ -4,7 +4,8 @@
 // saved positions never change, and nothing floats in Light mode or under
 // prefers-reduced-motion. A card the author holds (pressed, dragged, selected,
 // renamed, or the end of a wire in hand) eases back to its anchor and floats
-// again when it is let go.
+// again when it is let go. Settings (effects.ts) can make the cards float on
+// the sky's beat instead, which costs far less, or not at all.
 //
 // The canvas (index.ts) calls `sync` with every card, the body it floats with
 // (a rule and the results docked under it float as one, `seed`), and the cards
@@ -42,6 +43,19 @@
 // 26 % with it, of which about 5 points are the beat's wires and dust. One
 // floating card costs the same as all of them, and stepping the loops at a
 // lower rate did not help.
+//
+// Stepped, the cheap float. The cards follow the same `driftAt`, but no loop
+// runs: on each beat that bends the wires, every card is put where it floats
+// then, as a plain `translate` (`#place`), so the compositor draws a frame
+// only on the beat, which the wires and the dust take anyway. The wires are
+// bent to exactly where their cards are put, not half a beat ahead. A card
+// moves at most about a unit on a beat, which at the zooms the cards are read
+// at is a pixel or two. Measured the same way, with the wave off, it costs
+// about half what the smooth float does: some 16 points of a core over no
+// float, about 6 of them for moving the cards and the rest for bending the
+// wires to them. A short glide from one place to the next, an animation on
+// every card each beat, cost more than the smooth float, so the cards jump.
+import { effects } from '../effects';
 import type { Point } from '../protocol';
 import { currentTheme } from '../theme';
 import { round } from './paint';
@@ -97,10 +111,11 @@ export interface FloatStage {
   busy(): boolean;
 }
 
-/** A card: the element it is drawn in and the animation that floats it now. */
+/** A card: the element it is drawn in and the animation that floats it now, or where a stepped float put it. */
 type Card = {
-  element: Element;
+  element: HTMLElement;
   animation?: Animation;
+  placed?: Point;
   seed: string;
   drift: Drift;
   loop: Keyframe[];
@@ -118,8 +133,10 @@ export class Float {
   readonly #stage: FloatStage;
   readonly #reduced = matchMedia('(prefers-reduced-motion: reduce)');
   readonly #cards = new Map<string, Card>();
-  /** Whether cards float at all: in Space mode, for a user who has not asked for reduced motion. */
+  /** Whether cards float at all: in Space mode, for a user who has not asked for reduced motion, unless Settings turned it off. */
   #on: boolean;
+  /** Whether they float on the sky's beat rather than on the compositor (Settings). */
+  #stepped = effects().float === 'stepped';
   /** `#time` stands still from `#stoppedAt` (performance.now, in seconds) while the sky does; `#lost` is how long it stood before. */
   #stoppedAt: number | undefined = performance.now() / 1000;
   #lost = 0;
@@ -135,17 +152,18 @@ export class Float {
     this.#stage = stage;
     this.#on = this.#lively();
     document.addEventListener('infergo:theme', () => this.#switch());
+    document.addEventListener('infergo:effects', () => this.#switch());
     this.#reduced.addEventListener('change', () => this.#switch());
   }
 
-  /** The test hook `window.infergoCanvas.float()`: whether cards float, whether the float stands still, and how far each card floats now. */
-  snapshot(): { on: boolean; still: boolean; offsets: Record<string, Point> } {
+  /** The test hook `window.infergoCanvas.float()`: whether cards float and how, whether the float stands still, and how far each card floats now. */
+  snapshot(): { on: boolean; stepped: boolean; still: boolean; offsets: Record<string, Point> } {
     const offsets: Record<string, Point> = {};
     for (const key of this.#cards.keys()) { const at = this.offset(key); if (at) offsets[key] = at; }
-    return { on: this.#on, still: this.#stoppedAt !== undefined || this.#frozenAt !== undefined, offsets };
+    return { on: this.#on, stepped: this.#stepped, still: this.#stoppedAt !== undefined || this.#frozenAt !== undefined, offsets };
   }
 
-  #lively(): boolean { return currentTheme() === 'space' && !this.#reduced.matches; }
+  #lively(): boolean { return currentTheme() === 'space' && !this.#reduced.matches && effects().float !== 'off'; }
 
   /** Seconds of the float's life, which the eases keep: it stands still while the sky does. */
   #time(): number { return (this.#stoppedAt ?? performance.now() / 1000) - this.#lost; }
@@ -157,12 +175,14 @@ export class Float {
    * How far card `key` is drawn from its anchor for its wires and dust: where
    * it floats half a beat from now, so the beat's wire is as near its card
    * before the card gets there as after; exactly where it is while it eases or
-   * the float stands still. Undefined on its anchor.
+   * the float stands still, and where the last beat put it when stepped.
+   * Undefined on its anchor.
    */
   offset(key: string): Point | undefined {
     const card = this.#cards.get(key);
     if (!this.#on || !card || (card.still && !card.ease)) return undefined;
     const time = this.#time();
+    if (card.placed && !(card.ease && time < card.ease.start + floatLook.ease)) return card.placed;
     const exact = this.#stoppedAt !== undefined || this.#frozenAt !== undefined || (card.ease && time < card.ease.start + floatLook.ease);
     return this.#offsetAt(card, exact ? time : time + 1 / (2 * ambient.rate));
   }
@@ -184,7 +204,7 @@ export class Float {
    * and one whose seed or stillness changed eases from where it is drawn now;
    * a card that is gone stops.
    */
-  sync(cards: Iterable<{ key: string; seed: string; element: Element }>, still: ReadonlySet<string>) {
+  sync(cards: Iterable<{ key: string; seed: string; element: HTMLElement }>, still: ReadonlySet<string>) {
     const list = [...cards];
     const stillSeeds = new Set(list.filter(card => still.has(card.key)).map(card => card.seed));
     const time = this.#time();
@@ -267,16 +287,30 @@ export class Float {
     }
     if (now - this.#lastPulse < 0.9 / ambient.rate) return;
     this.#lastPulse = now;
-    if (this.#on && this.#frozenAt === undefined && [...this.#cards.values()].some(card => !card.still || card.ease)) this.#stage.floated();
+    if (!this.#on || this.#frozenAt !== undefined || ![...this.#cards.values()].some(card => !card.still || card.ease)) return;
+    if (this.#stepped) {
+      const time = this.#time();
+      for (const card of this.#cards.values()) if (card.placed) this.#place(card, this.#offsetAt(card, time));
+    }
+    this.#stage.floated();
   }
 
-  /** Space mode came or went, or reduced motion changed: every card eases off its anchor, or stops on it at once. */
+  /**
+   * Space mode came or went, reduced motion changed, or Settings changed the
+   * float: every card eases off its anchor, or stops on it at once, or takes
+   * up its float the other way from where it is.
+   */
   #switch() {
-    const on = this.#lively();
-    if (on === this.#on) return;
-    this.#on = on;
+    const on = this.#lively(), stepped = effects().float === 'stepped';
+    if (on === this.#on && stepped === this.#stepped) return;
     const time = this.#time();
-    for (const card of this.#cards.values()) card.ease = on ? { from: origin, start: time } : undefined;
+    if (on && this.#on) {
+      for (const card of this.#cards.values()) card.ease = { from: this.#offsetAt(card, time), start: time };
+    } else {
+      for (const card of this.#cards.values()) card.ease = on ? { from: origin, start: time } : undefined;
+    }
+    this.#on = on;
+    this.#stepped = stepped;
     this.#animateAll();
     this.#stage.floated();
     this.#wake();
@@ -286,18 +320,26 @@ export class Float {
     for (const card of this.#cards.values()) this.#animate(card);
   }
 
+  /** Puts a stepped card at `offset` from its anchor until the next beat. */
+  #place(card: Card, offset: Point) {
+    card.placed = offset;
+    card.element.style.translate = `${round(offset.x)}px ${round(offset.y)}px`;
+  }
+
   /**
    * Gives `card` the animation it runs now: a sweep to the end of its ease,
-   * its loop, or none on its anchor. Each is pinned to the document's
-   * timeline, which keeps the time performance.now() does: a start left to the
-   * browser would come a frame or more after the clock was read, and leave the
-   * card that far behind its wires. A loop that stands still is a paused one,
-   * which the compositor does not run.
+   * its loop, or none on its anchor; stepped, the place on its loop instead of
+   * the loop. Each is pinned to the document's timeline, which keeps the time
+   * performance.now() does: a start left to the browser would come a frame or
+   * more after the clock was read, and leave the card that far behind its
+   * wires. A loop that stands still is a paused one, which the compositor does
+   * not run.
    */
   #animate(card: Card) {
     card.animation?.cancel();
     card.animation = undefined;
     const { element } = card;
+    if (card.placed) { card.placed = undefined; element.style.translate = ''; }
     if (!this.#on || !element.isConnected) return;
     const time = this.#time();
     const ease = card.ease;
@@ -308,6 +350,9 @@ export class Float {
       const frames = Array.from({ length: floatLook.easeSamples + 1 }, (_, index) => keyframe(this.#offsetAt(card, time + left * index / floatLook.easeSamples)));
       animation = element.animate(frames, { duration: left * 1000, fill: 'forwards' });
       if (stopped) { animation.pause(); animation.currentTime = 0; } else animation.startTime = (time + this.#lost) * 1000;
+    } else if (!card.still && this.#stepped) {
+      this.#place(card, this.#offsetAt(card, time));
+      return;
     } else if (!card.still) {
       animation = element.animate(card.loop, { duration: card.drift.period * 1000, iterations: Infinity });
       if (stopped || this.#frozenAt !== undefined) { animation.pause(); animation.currentTime = this.#loopTime(time) * 1000; }

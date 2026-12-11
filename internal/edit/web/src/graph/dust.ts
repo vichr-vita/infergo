@@ -3,7 +3,8 @@
 // light in it that wander and twinkle, slowly: in Space mode the canvas may
 // spend a little for that, and Light mode draws none of it. A node under the
 // pointer, in keyboard focus, or in hand lights its cloud up, and a selected
-// node more (`glowLight`).
+// node more (`glowLight`). Settings (effects.ts) can turn the dust off, and
+// then none of it is drawn or placed.
 //
 // The canvas (index.ts) inserts `element` between the sky and the veil, so the
 // dust lies under the wires and the nodes, calls `view` whenever the view
@@ -32,7 +33,11 @@
 // drawn over the whole view eight times a second (a fifth of a core with a
 // GPU, half of one without), and every cloud's haze and motes swayed as
 // layers of their own (a sixth of a core with a GPU, a quarter without).
+// While the cards float smoothly (float.ts) the compositor draws every frame,
+// and every haze is a layer in each: then the dust costs about 9 points of a
+// core with a GPU, and about 3 without the float.
 
+import { effects } from '../effects';
 import type { Point } from '../protocol';
 import { currentTheme } from '../theme';
 import type { Rect } from './layout';
@@ -222,7 +227,18 @@ export class Dust {
       for (const drawn of this.#drawn.values()) drawn.width = drawn.height = -1;
       this.changed();
     });
+    this.element.hidden = !effects().dust;
+    document.addEventListener('infergo:effects', () => {
+      if (this.element.hidden === !effects().dust) return;
+      // Hidden, the hazes are no layers for the compositor to draw; shown again, they and the motes catch up with their nodes.
+      this.element.hidden = !effects().dust;
+      this.#stale = true;
+      this.changed();
+    });
   }
+
+  /** Whether the dust is drawn: in Space mode, unless Settings turned it off. */
+  #on(): boolean { return currentTheme() === 'space' && effects().dust; }
 
   /** The view changed to `transform` on a canvas of `size` CSS pixels: the hazes pan and zoom with the graph, and the motes are drawn again. */
   view(transform: Transform, size: Size) {
@@ -251,7 +267,7 @@ export class Dust {
     const now = performance.now();
     this.#seconds += this.#lastBeat === undefined ? 0 : Math.min(0.5, (now - this.#lastBeat) / 1000);
     this.#lastBeat = now;
-    if (currentTheme() !== 'space' || this.#frame !== undefined) return;
+    if (!this.#on() || this.#frame !== undefined) return;
     this.#frame = requestAnimationFrame(() => { this.#frame = undefined; this.#drawMotes(); });
   }
 
@@ -259,13 +275,14 @@ export class Dust {
    * Puts every node's haze where the node is drawn now, at its light, and
    * draws the motes: a new haze is made, one whose node changed size is
    * painted again, and one whose node went away is removed. While a light is
-   * still easing it runs again on the next frame. In Light mode it does
-   * nothing; the dust is hidden there (space.css).
+   * still easing it runs again on the next frame. In Light mode, or with the
+   * dust turned off, it does nothing; the dust is hidden then (by space.css
+   * in Light mode, by its `hidden` attribute when off).
    */
   #update() {
     // A beat's draw of the motes, or a step of an ease, that was due on the next frame is done here instead.
     if (this.#frame !== undefined) { cancelAnimationFrame(this.#frame); this.#frame = undefined; this.#stale = true; }
-    if (currentTheme() !== 'space') return;
+    if (!this.#on()) return;
     const now = performance.now();
     const elapsed = this.#updated === undefined ? Infinity : (now - this.#updated) / 1000;
     this.#updated = now;

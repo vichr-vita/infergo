@@ -3,7 +3,7 @@
 // screen pixels of the pointer, the nearest one lights inside that disc:
 // brightest at the pointer, fading to nothing at the disc's edge. Every other
 // wire stays as it is, even where it crosses the disc. Wires that run together
-// where they pass nearest, as the wires of a bus do along their shared trunk,
+// where they pass nearest, as the wires into a rule's docked results do down their trunk,
 // are one line there, so they light together (`flashlight.together`). It is only a look: it
 // takes no pointer events and changes no state.
 //

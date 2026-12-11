@@ -8,6 +8,7 @@
 //     canvas.graph-sky, .graph-dust, .graph-veil   Space mode only: the sky, the dust under the nodes, the veil
 //     .graph-scene       one CSS transform for everything below
 //       svg.graph-wires  the wires, and the light the pointer casts on the nearest one (Space mode)
+//       canvas.wire-wave the wave of light through the wires (Space mode), over the view: see wave.ts
 //       .graph-nodes     the nodes, HTML, positioned by transform
 //       svg.graph-wires-top  copies of the wires shown whole, over the nodes; the pending wire
 //     .graph-overlay     unscaled: inline forms, the refused note, the toolbar drag ghost
@@ -58,9 +59,11 @@ import { declutter, factBox, factSize, overviewSizes, partsAt, ruleBox, ruleSize
 import { Parts, round, setAttributes, svg } from './paint';
 import { Motion, type Held } from './motion';
 import { Starfield } from './starfield';
+import { Wave } from './wave';
 import { besideBox, clampBox, clearOf, fitTransform, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
 import { currentTheme } from '../theme';
+import { effects } from '../effects';
 
 declare global {
   interface Window {
@@ -73,8 +76,10 @@ declare global {
       positions(): Record<string, Point>; transform(): Transform; truncated(): string[]; tier(): Tier;
       /** Whether the frame loop is running, the frames it has drawn since the page opened, and each node's offset from its anchor now. */
       motion(): { running: boolean; frames: number; offsets: Record<string, Point> };
-      /** Whether nodes float (Space mode), whether the float stands still with the sky, and how far each node floats for its wires now. */
-      float(): { on: boolean; still: boolean; offsets: Record<string, Point> };
+      /** Whether nodes float (Space mode) and whether stepped, whether the float stands still with the sky, and how far each node floats for its wires now. */
+      float(): { on: boolean; stepped: boolean; still: boolean; offsets: Record<string, Point> };
+      /** The keys of the wires the wave through the wires (wave.ts) lights now. */
+      wave(): string[];
     };
   }
 }
@@ -85,6 +90,7 @@ export const mount: Region = (root, store, shell) => {
     positions: () => canvas.positions(), transform: () => ({ ...canvas.transform }), truncated: () => canvas.truncated(), tier: () => tierOf(canvas.transform.k),
     motion: () => canvas.motion(),
     float: () => canvas.float(),
+    wave: () => canvas.wave(),
   };
 };
 
@@ -276,8 +282,11 @@ class Canvas implements CanvasCommands {
   #nodes = new Parts<HTMLDivElement>(this.#nodeLayer, () => h('div'));
   #wires = new Parts<SVGGElement>(this.#wireLayer);
   #topWires = new Parts<SVGGElement>(this.#topLayer);
-  /** For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. */
-  #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; count?: number; held?: { produce: boolean } }>();
+  /**
+   * For each wire, its path and its arrowhead between its two nodes' anchors, and those nodes: what #bend draws. `trunk`
+   * names the trunk a wire into a docked result runs down with the others on it, which the wave (wave.ts) runs down as one.
+   */
+  #routes = new Map<string, { route: Route; source: Rect; target: Rect; from: string; to: string; count?: number; held?: { produce: boolean }; trunk?: string }>();
   /** Top-left corner of each currently collapsed file cluster card (`cluster:<file>`), derived from its member anchors. */
   #clusterPositions = new Map<string, Point>();
   /** Aggregated external wires touching collapsed file clusters, keyed by `cluster-wire:<from>><to>`. */
@@ -287,7 +296,8 @@ class Canvas implements CanvasCommands {
   #minimap = new Minimap(centre => this.#centreOn(centre));
   #float = new Float({ floated: keys => this.#drawFloated(keys), busy: () => this.#busy() });
   #dust = new Dust({ nodes: () => this.#dustNodes() });
-  #sky = new Starfield(() => this.#busy(), () => this.#dust.beat(), alive => this.#float.pulse(alive));
+  #wave = new Wave({ wires: () => this.#waveWires(), wire: key => this.#waveWire(key), busy: () => this.#busy() });
+  #sky = new Starfield(() => this.#busy(), () => this.#dust.beat(), alive => { this.#float.pulse(alive); this.#wave.beat(alive); });
   #flashlight = new Flashlight();
   /** Where a fine pointer is over the canvas, in client pixels, for the flashlight; undefined while it is elsewhere. */
   #pointer?: Point;
@@ -452,6 +462,7 @@ class Canvas implements CanvasCommands {
     new ResizeObserver(() => {
       this.#updateInsets(); this.#openView(); this.#minimap.view(this.#view.transform, this.#view.size);
       this.#sky.view(this.#view.transform, this.#view.size); this.#dust.view(this.#view.transform, this.#view.size);
+      this.#wave.view(this.#view.transform, this.#view.size);
     }).observe(this.#viewport);
     // Names are measured in fonts that may still be loading; measure again once they are in.
     if (document.fonts && document.fonts.status !== 'loaded') {
@@ -470,8 +481,12 @@ class Canvas implements CanvasCommands {
     return this.#motion.snapshot();
   }
 
-  float(): { on: boolean; still: boolean; offsets: Record<string, Point> } {
+  float(): { on: boolean; stepped: boolean; still: boolean; offsets: Record<string, Point> } {
     return this.#float.snapshot();
+  }
+
+  wave(): string[] {
+    return this.#wave.lit();
   }
 
   truncated(): string[] {
@@ -517,7 +532,7 @@ class Canvas implements CanvasCommands {
     this.#zoom.append(zoomButton('zoom-out', 'minus', 'Zoom out', '-'), zoomButton('zoom-in', 'plus', 'Zoom in', '+'), zoomButton('fit', 'maximize', 'Fit', '0'));
     this.#svg.append(this.#wireLayer, this.#flashlight.element);
     this.#topSvg.append(this.#topLayer, this.#pendingWire);
-    this.#scene.append(this.#groupLayer, this.#svg, this.#nodeLayer, this.#topSvg);
+    this.#scene.append(this.#groupLayer, this.#svg, this.#wave.element, this.#nodeLayer, this.#topSvg);
     this.#overlay.append(this.#note);
     this.#chrome.append(this.#toolbar, this.#zoom, this.#minimap.element);
     this.#viewport.append(this.#sky.element, this.#dust.element, this.#sky.veil, this.#scene, this.#overlay, this.#chrome);
@@ -549,6 +564,7 @@ class Canvas implements CanvasCommands {
     this.#minimap.view({ x, y, k }, size);
     this.#sky.view({ x, y, k }, size);
     this.#dust.view({ x, y, k }, size);
+    this.#wave.view({ x, y, k }, size);
     this.#aimFlashlight();
     this.#yieldMinimap();
     if (this.#viewOpened) this.#rememberView();
@@ -1947,7 +1963,9 @@ class Canvas implements CanvasCommands {
       const route = gliding ? looseRoute(source, target, produce)
         : ofHeld ? heldRoute(source, target, produce)
         : wireRoute(source, target, produce, nodes, others);
-      this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined });
+      // The wires into a rule's docked results run down one trunk on each side of it, which the wave runs down as one.
+      const trunk = produce && unitOf.get(to) === from ? `${from}:${target.y > source.y ? 'below' : 'above'}` : undefined;
+      this.#routes.set(key, { route, source, target, from, to, held: ofHeld ? { produce } : undefined, trunk });
       this.#bend(key, group);
       group.classList.toggle('crosses', route.crosses);
       setAttributes(group, { 'data-edge': key, 'data-cluster-wire': undefined, 'data-cluster-count': undefined });
@@ -2185,16 +2203,40 @@ class Canvas implements CanvasCommands {
     }
   }
 
-  /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Light mode asks for no frame. */
+  /** Every wire drawn now, for the wave (WaveStage.wires in wave.ts). */
+  *#waveWires(): Iterable<{ key: string; from: string; to: string; d: string; trunk?: string }> {
+    for (const [key, { from, to, trunk }] of this.#routes) {
+      const d = this.#wires.get(key)?.querySelector('.wire-line')?.getAttribute('d');
+      if (d) yield { key, from, to, d, trunk };
+    }
+  }
+
+  /**
+   * Wire `key` as drawn now, for the wave (WaveStage.wire): a wire faded by a
+   * selection, Find, or a hovered node carries a fainter light, one on a file
+   * scope's boundary a little fainter, and one faded out of sight or folded
+   * into its hub none.
+   */
+  #waveWire(key: string): { d: string; strength: number } | undefined {
+    const group = this.#wires.get(key);
+    const d = group?.children[1]?.getAttribute('d');
+    if (!group || !d) return undefined;
+    const strength = group.matches('.dim-strong, .isolated-out, .hub-folded') ? 0
+      : group.matches('.dim, .hover-dim') ? 0.35
+        : group.matches('.scope-boundary') ? 0.55 : 1;
+    return { d, strength };
+  }
+
+  /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Light mode, or the flashlight turned off in Settings, asks for no frame. */
   #aimFlashlight() {
-    if (this.#aimFrame !== undefined || (!this.#flashlight.lit && (!this.#pointer || currentTheme() !== 'space'))) return;
+    if (this.#aimFrame !== undefined || (!this.#flashlight.lit && (!this.#pointer || currentTheme() !== 'space' || !effects().flashlight))) return;
     this.#aimFrame = requestAnimationFrame(() => { this.#aimFrame = undefined; this.#lightNearestWire(); });
   }
 
   /**
    * Lights the wire nearest the pointer, inside the flashlight's disc
-   * (flashlight.ts), or none when no wire comes within it. Only in Space mode,
-   * for a fine pointer over the canvas, and never while something is moving or
+   * (flashlight.ts), or none when no wire comes within it. Only in Space mode
+   * with the flashlight on in Settings (effects.ts), for a fine pointer over the canvas, and never while something is moving or
    * dragged, panned, or held: the light would slide along a wire that moves
    * under it. A wire dimmed (by a selection, Find, a file scope, a hovered
    * node) or folded into its hub is never lit; a collapsed file's bundle is
@@ -2203,7 +2245,7 @@ class Canvas implements CanvasCommands {
   #lightNearestWire() {
     const pointer = this.#pointer;
     const idle = !this.#busy() && !this.#store.state.held && !this.#viewport.classList.contains('panning');
-    if (!pointer || currentTheme() !== 'space' || !finePointer.matches || !idle) { this.#flashlight.hide(); return; }
+    if (!pointer || currentTheme() !== 'space' || !effects().flashlight || !finePointer.matches || !idle) { this.#flashlight.hide(); return; }
     const at = this.#view.toGraph(pointer);
     const reach = flashlight.radius / this.#view.transform.k;
     const polylines = new Map<string, { d: string; polyline: Polyline }>();
@@ -2533,6 +2575,7 @@ class Canvas implements CanvasCommands {
       this.#aimFlashlight();
     }, { passive: true });
     this.#viewport.addEventListener('pointerleave', () => { this.#pointer = undefined; this.#aimFlashlight(); });
+    document.addEventListener('infergo:effects', () => this.#aimFlashlight());
 
     // A fact pulled out of its port and released on empty canvas starts a rule that reads it.
     this.#viewport.addEventListener('infergo:drop', event => {

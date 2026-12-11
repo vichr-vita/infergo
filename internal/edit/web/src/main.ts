@@ -13,6 +13,7 @@ import { mount as mountInspector } from './inspector/index';
 import type { Diagnostic, SourceFile } from './protocol';
 import type { Shell } from './region';
 import { canRedo, canUndo, checkPending, hasSelection, problemCounts, validTargets, Store, type State } from './store';
+import { bindSettings } from './settings';
 import { bindThemeButton, installTheme } from './theme';
 import { fixButton } from './widgets/actions';
 import { closeMenu } from './widgets/menu';
@@ -84,6 +85,7 @@ export async function start(api: Api): Promise<Store | undefined> {
   renderEvaluator(store);
   renderUndoRedo(store);
   bindThemeButton(required('[data-action="theme"]', HTMLButtonElement));
+  bindSettings(required('[data-action="settings"]', HTMLButtonElement), required('#settings-popover', HTMLElement));
   popover(required('[data-action="history"]', HTMLButtonElement), required('#history-popover', HTMLElement), {
     focus: () => document.querySelector<HTMLElement>('#history-popover .history-action:not([hidden])') ?? undefined,
   });

@@ -17,7 +17,8 @@ routing, and labels is in the
    one accent.
 2. **Icons before words.** A control is an icon with a tooltip unless its
    meaning cannot be drawn. Labels are one or two words. Explanations go in
-   tooltips, the inspector, and the keys dialog, never on the page.
+   tooltips, the inspector, the keys dialog, and the hints in Settings, never
+   on the page.
 3. **Compact controls.** 28 px controls with 16 px icons. Touch devices get a
    44 px hit area without a larger visible control.
 4. **Borders separate, shadows lift.** A 1 px low-contrast border draws every
@@ -65,7 +66,7 @@ its component recipes translate directly.
 | `--glow` | none | `oklch(0.8 0.08 264)` at 28% | The glow of a node in hand. |
 | `--star-glow` | none | `oklch(0.86 0.07 255)` at 50% | The light around a node's star, around its outline at the far zoom, and around a node under the pointer. |
 | `--dust-cool`, `--dust-warm` | none | `oklch(0.74 0.11 262)` at 85%, `oklch(0.72 0.11 318)` at 75% | The haze under every node, mostly cool with about one puff in five warm. |
-| `--wire-light` | none | `oklch(0.94 0.06 255)` | The core of the light the pointer casts on the nearest wire. |
+| `--wire-light` | none | `oklch(0.94 0.06 255)` | The core of the light the pointer casts on the nearest wire, and of the wave through the wires. |
 | `--overlay` | black at 24% | black at 60% | The page behind a modal dialog. |
 
 The status colours have a base for fills, borders, and dots, and a
@@ -147,6 +148,16 @@ control is 50% opaque. A press scales the button to 0.97. The focus ring is
   `--popover` fill, and 13 px text. Focus turns the border `--ring` and adds
   the ring, and `aria-invalid="true"` uses `--error` for both. Fact names and
   types add `.mono`, and rule names add `.rule-name` (sans, 600).
+- `.switch` is an on/off control: a 32 by 18 px `--radius-full` track, `--input`
+  when off and `--primary` when on, with a 14 px knob that slides to the
+  right. It is a button with `role="switch"` and `aria-checked`.
+- `.segmented` is a choice of a few: a row of equal segments in an inset of
+  `--muted` with a `--border` edge and `--radius-md`, 2 px of padding, each
+  segment 20 px tall with 11 px labels at weight 500 in
+  `--muted-foreground`. The chosen one takes the `--accent` fill, a 1 px inset
+  `--input` edge, and `--foreground`. Each segment is a label around a
+  visually hidden native radio, so the arrow keys move through them and the
+  focus ring is the radio's.
 - `.badge` is 18 px tall, `--radius-sm`, 11 px, weight 500. `.badge-error`,
   `.badge-warning`, `.badge-success`, and `.badge-info` use the matching
   surface and foreground.
@@ -298,7 +309,8 @@ screen size at any zoom. The delete question opens beside its node.
   under the pointer it grows to 12 px, fills with `--primary`, and shows cursor
   `crosshair`. Its hit area is 20 px.
 - A wire is a 1.5 px `--edge` line from the source's right edge to the target's
-  left edge, with a small arrowhead and no label. Every wire is one smooth
+  left edge, with a small arrowhead (only a hint in Space mode, where a wave of
+  light shows the direction) and no label. Every wire is one smooth
   curve, with no straight leg ending in a corner: it leaves its port level (or
   straight down or up out of a rule's edge, for a result) and arrives level.
   Forward wires are horizontal S-curves, hubs' wires included, and bend over or
@@ -455,9 +467,10 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   crosses a quarter of the sky in 0.7 s, the first one 7 s after the sky
   comes alive and then one every 22 to 48 s: a 1.2 px line of `--star` that
   fades in and out. No star drifts.
-- That, the motes of the dust, and the float of the nodes are the only
-  motion in the editor that nobody started, and the only exceptions to the
-  rule against running animation. It is kept cheap: a beat draws only the small boxes around the stars that changed, three times a
+- That, the motes of the dust, the float of the nodes, and the wave through
+  the wires are the only motion in the editor that nobody started, and the only exceptions to the
+  rule against running animation. Each can be turned down in
+  [Settings](#settings). It is kept cheap: a beat draws only the small boxes around the stars that changed, three times a
   second (30 for a shooting star, and only the box around its streak), never
   the whole sky and never at the display's rate. It stands still while the tab is hidden, the
   window has lost the focus, the author is dragging, or the canvas is moving
@@ -502,7 +515,11 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   the float holds where it is and goes on from there once they settle, and it
   stands still where the sky does for the page: in a hidden tab or an
   unfocused window. Light mode and `prefers-reduced-motion: reduce` have none
-  of it.
+  of it. Settings can make the float stepped: the same float, but no loop
+  runs, and each beat that bends the wires puts every card where it floats
+  then, so the cards, their wires, and their dust move together three times a
+  second and the compositor draws a frame only then. A card moves about a
+  unit on a beat at most. Settings can also turn the float off.
 - A node lights up under the pointer, in keyboard focus, and in hand, and
   more when selected: the pointer gives it an `--input` border and an 18 px
   `--star-glow`, the hand `--glow`, the selection a 22 px `--primary-border`
@@ -528,6 +545,34 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   anything is dragged, panned, or moving, and when the pointer leaves. It
   fades in and out in 160 ms, at once under reduced motion, where it still
   shows.
+- A wave of light runs through the wires, which shows which way the graph
+  flows. It leaves the sources (the nodes no wire comes into) along each of
+  their wires, and a node that every wire into it has reached sends it on
+  along its own, 0.08 s later, a layer at a time, until it has reached the
+  last nodes. Then the graph rests for 5 s before the next wave; the first
+  starts 1.5 s after the sky comes alive. There is one wave at a time. A
+  wire takes about 0.65 s to carry it, from 0.4 s for the shortest to 1.6 s
+  for the longest (the square root of its length, 0.65 s at 100 units), so
+  a wave crosses the bonus ruleset in about 16 s. The wires into a rule's
+  docked results carry it at one speed, so it runs down their trunk as one
+  light and parts where each turns into its result. The light is the flashlight's, a 2 px
+  `--wire-light` core in an 8 px `--primary` glow, 44 units around a point
+  that comes out of the source node and goes into the target, at 65% of the
+  flashlight's strength so the pointer's light still stands out. A wire
+  faded by a selection, Find, or a hovered node carries it at 35%, one on a
+  file scope's boundary at 55%, and one faded out of sight or folded into its
+  hub not at all; it still runs through them, and through a compact rule or
+  a collapsed file, so it never waits for what is not drawn. The cards do not
+  light up. The light follows the wires as they bend with the float. It
+  moves 30 times a second, only while a wave is in flight, and holds with its
+  lights out while the canvas moves nodes. That costs about a tenth of a core
+  at rest, over waves and rests together (`graph/wave.ts` has the
+  measurements). It stands still where the sky
+  does, and Light mode and `prefers-reduced-motion: reduce` have none of it.
+  The rest between waves, the wave's speed, and how often its lights move are
+  settings, and so is the wave itself; the values above are their defaults.
+  Since the wave shows the direction, a wire's arrowhead in Space mode is
+  only a hint, at 40%.
 - The graph is the constellation. At rest every node shows its out port as a
   star: a 5 px `--star-cool` point with a 6 px `--star-glow`, where its wires
   leave it. Under the pointer, on focus, and on selection it grows into the
@@ -543,7 +588,7 @@ The top bar is 44 px of `--card` with a 1 px bottom border. On the left are the
 package name (14 px, 600) and the file names (12 px mono, muted). On the right,
 as ghost icon buttons: Find, the connection indicator (`wifi-off`, only while
 the server is unreachable), problems, the evaluator mark, Undo, Redo, History,
-the mode toggle, and Keys. The mode toggle shows `sun` in Light mode and
+the mode toggle, Settings (`settings`, the gear), and Keys. The mode toggle shows `sun` in Light mode and
 `moon-star` in Space mode, where it is pressed. Under 720 px the file names
 hide, under 480 px the evaluator hides, and nothing wraps.
 
@@ -556,15 +601,48 @@ has Remove (`trash`) and shows its two ends as chips with an `arrow-right`
 between them. Sections are separated by 1 px borders, with 11 px headings at
 weight 500 in `--muted-foreground`.
 
+## Settings
+
+Settings, the gear in the top bar, opens a `.popover` under it, 300 px wide
+(less on a narrow window), like History. It holds the Space mode effects
+that cost CPU or GPU while the editor is left alone or the pointer moves, so
+an author on a weaker machine can turn them down. Its heading is "Space mode
+effects", with a note at its right in Light mode ("Off in Light mode") and
+under reduced motion ("Reduced motion on"): both still win over every
+setting. Groups are split by 1 px of `--border`. Each setting has a 12 px
+label and, under it, an 11 px `--muted-foreground` hint that says what it
+costs next to the others, in words, never in numbers. An effect that is on
+or off has a `.switch` at the right of its label; one with more choices has a
+`.segmented` row under it. The wave's own choices turn off with the wave. Reset to defaults,
+a `.btn-ghost.btn-sm` with `rotate-ccw`, closes the popover's foot. A change
+applies at once and is kept in the browser.
+
+| Setting | Choices | Default | Hint |
+| --- | --- | --- | --- |
+| Floating cards | Off, Stepped, Smooth | Smooth | Smooth costs the most; Stepped about half |
+| Wave | on, off | on | Moderate cost |
+| Pause between waves | 5 s, 15 s, 30 s, 1 min | 5 s | Longer costs less |
+| Speed | 1×, 2×, 4× | 1× | Faster costs less |
+| Smoothness | 20, 30, 60 fps | 30 fps | Higher costs more |
+| Dust | on, off | on | Moderate while cards float smoothly |
+| Twinkling stars | on, off | on | Light |
+| Flashlight | on, off | on | Only while the pointer moves |
+
+The defaults are the full show described under [Space mode](#space-mode).
+Twinkling stars off stills the stars and the shooting stars; the sky's beat
+goes on for what moves on it. The springs, the glow of a node, and the
+one-shot effects of a gesture are not settings: they cost only while the
+author acts.
+
 ## Do not
 
 - No continuously running animation: no pulse, shimmer, spinner, or marching
   dashes. The springs of the canvas stop when the graph is at rest. The one
-  exception is the Space sky and the dust under its nodes, which move under
-  the sky's limits in Space mode.
+  exception is Space mode's sky, the dust and float of its nodes, and the
+  wave through its wires, which move under the sky's limits.
 - No gradients, glows, or blur, outside the Space sky, the dust, the glow of
-  a node pointed at, selected, or held, and the flashlight on a wire, all in
-  Space mode.
+  a node pointed at, selected, or held, the flashlight on a wire, and the
+  wave through the wires, all in Space mode.
 - No full sentences as permanent page text. No hint lines.
 - No raw hex colours, pixel radii, or font sizes outside `ui/tokens.css`.
 - No horizontal page scroll at any width down to 320 px. The canvas pans inside

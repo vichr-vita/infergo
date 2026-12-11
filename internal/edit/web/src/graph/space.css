@@ -84,6 +84,15 @@
 #graph-flashlight-core .stop-2 { stop-opacity: 0.3; }
 #graph-flashlight-core .stop-3 { stop-opacity: 0; }
 
+/* The wave of light through the wires (graph/wave.ts): a canvas over the view, between the wires and the nodes. It sits
+   in the scene under a transform that undoes the scene's (wave.ts, `view`). Space mode only; the wave itself runs only
+   while the sky is alive, never under reduced motion. */
+.wire-wave { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+:root:not([data-theme="space"]) .wire-wave { display: none; }
+/* The wave shows which way a wire runs, so its arrowhead is only a hint. A wire faded for any reason fades its
+   arrowhead further (graph.css), which this leaves alone. */
+:where(:root[data-theme="space"] .graph-wires .wire-arrow) { opacity: 0.4; }
+
 /* The graph is the constellation. Every node carries a star where its wires leave it: at rest its out port is a small
    point of light, and it grows into the port itself under the pointer, on focus, and on selection. Touch screens
    keep the port, which is their handle. Zoomed out furthest, where a node is only an outline, the outline glows. */

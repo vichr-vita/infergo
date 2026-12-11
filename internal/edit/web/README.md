@@ -53,6 +53,8 @@ src/dev.ts           dev entry: start(mockApi())
 src/main.ts          the shell: top bar, popovers, toast, keys dialog, global keys
 src/region.ts        the Region and Shell types
 src/theme.ts         Light and Space mode, and the top bar toggle
+src/effects.ts       the Space mode effects Settings can turn down, kept in localStorage
+src/settings.ts      the Settings popover in the top bar
 src/store.ts         State, actions, selectors
 src/derive.ts        pure graph logic: Graph, Wire, Verdict, cycle paths
 src/api.ts           Api interface, Result type, the server implementation
@@ -61,7 +63,7 @@ src/dom.ts           h, reconcile, holdsFocus, setText
 src/icons.ts         icon(name): the Lucide icons the page uses
 src/ui/              tokens.css and controls.css: the design system
 src/shell.css        base styles and the shell's layout
-src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky; dust.ts: the dust under the nodes; float.ts: the float of the nodes; flashlight.ts: the light the pointer casts on a wire)
+src/graph/           region: the canvas (physics.ts: its springs; motion.ts: their frame loop and effects; starfield.ts: the Space sky; dust.ts: the dust under the nodes; float.ts: the float of the nodes; flashlight.ts: the light the pointer casts on a wire; wave.ts: the wave of light through the wires)
 src/inspector/       region: the selected rule, fact, or edge
 src/history/         region: the undo journal, inside the History popover
 src/widgets/         shared parts: tooltip, toast, popover, context menu, combobox, inline forms
@@ -191,6 +193,19 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   API, a circle growing from the toggle for 400 ms, and is instant under
   `prefers-reduced-motion: reduce` or where the API is missing. Every change
   dispatches `infergo:theme`.
+- What Space mode moves at rest can be turned down in Settings, the gear in
+  the top bar (`src/settings.ts`, a popover like History). The choices are
+  `src/effects.ts`: one typed record, `Effects`, with the choices of each
+  effect in `effectChoices` and the defaults, the full show, in
+  `defaultEffects`. Each effect module reads `effects()` when it decides what
+  to draw and listens for `infergo:effects` to change course at once: `Float`
+  (off, stepped, or smooth), `Wave` (on or off, the rest between waves, its
+  speed, and how often its lights move), `Dust` (on or off), the sky's twinkle
+  (`Starfield`), and the flashlight (`#aimFlashlight`). The choices are kept
+  in `localStorage` under `infergo.effects`, only those that differ from the
+  defaults, read and written inside `try`; every value read back is checked
+  against `effectChoices` and falls back to its default (`parseEffects`).
+  Light mode and reduced motion still win over every choice.
 - In Space mode the canvas shows a sky (`src/graph/starfield.ts`): a
   `canvas.graph-sky` under `.graph-scene` that takes no pointer events. Its
   stars come from a fixed seed in three depths, each a tile repeated across
@@ -244,7 +259,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   route's smooth curve and only its joints move.
   `#drawPositions` and `#drawDrifted` call `Float.pause` while nodes move, which
   holds the loops until a beat finds the canvas at rest (`busy`). Positions and
-  the springs' `offsets` never include the float.
+  the springs' `offsets` never include the float. Stepped (Settings) runs no
+  loop: on each beat that bends the wires, `Float` sets every node's
+  `translate` to where it floats then, and `Float.offset` gives the wires
+  exactly that.
 - In Space mode a fine pointer over the canvas lights the nearest wire
   (`src/graph/flashlight.ts`, `#lightNearestWire` in `index.ts`). Once a
   frame it flattens each drawn wire path (`polylineOf`, kept while the path is
@@ -253,6 +271,20 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   nodes, with radial gradients centred on the pointer. It never changes the
   state and takes no pointer events; it goes out while the canvas is busy, a
   fact is held, the view pans, or the pointer leaves.
+- In Space mode a wave of light runs through the wires from the sources to the
+  last nodes, then rests (`src/graph/wave.ts`; see the note at its top).
+  `Starfield`'s `onPulse` also drives `Wave.beat`, so the wave runs only while
+  the sky is alive, and holds with its lights out while the canvas is busy.
+  As a wave starts, `waveSchedule`, a pure function, times every wire in
+  `#routes` (which names the trunk a wire into a docked result runs down,
+  `trunk`) from the
+  nodes it joins and its length, at the speed Settings asks for. Each frame,
+  `waveRate` times a second (Settings), it draws the
+  lit stretch of each wire in flight, along its path as drawn now
+  (`#waveWire`, which also says how faint a faded wire's light is), on
+  `canvas.wire-wave`: a canvas the size of the viewport, placed in the scene
+  between the wires and the nodes under a transform that undoes the scene's
+  (`Wave.view`, called beside the sky's and the dust's).
 - The canvas has springs (`src/graph/physics.ts`, driven by `Motion` in
   `src/graph/motion.ts`; see the note at its top). A node's saved position is its anchor. The
   `Simulation` holds one offset and one velocity per body, a body being a fact
@@ -366,6 +398,7 @@ Bubbling `CustomEvent`s on `document`:
 | `infergo:find-count` | `{ count }` | canvas | shell: the text of `#find-count` |
 | `infergo:find-close` | none, cancelable | shell (`Esc` in Find) | canvas: focuses the current match and cancels the event, else the shell focuses the Find button |
 | `infergo:theme` | `{ theme: 'light' \| 'space' }` | `theme.ts`, on every change of mode | the sky, which redraws in Space mode; the toggle, which redraws its icon |
+| `infergo:effects` | none; read `effects()` | `effects.ts`, on every change in Settings | the float, the wave, the dust, the sky, and the flashlight, which follow at once; the Settings popover, which redraws its controls |
 
 ## Widgets
 
@@ -450,10 +483,12 @@ Browser tests rely on these. Keep them stable.
 | `#problems-popover`, `#history-popover` | the popovers |
 | `[data-action="history"]`, `[data-action="keys"]`, `#keys` | History, the keys button, the keys dialog |
 | `[data-action="theme"]` | the Light / Space toggle; `aria-pressed` is `true` in Space mode |
+| `[data-action="settings"]`, `#settings-popover` | the Settings button and its popover; in it, `[data-setting="<effect>"]` is each effect's `.switch` or `.segmented` group (keys as in `Effects`), and `[data-action="reset-effects"]` puts them back to their defaults |
 | `:root[data-theme]` | `light` or `space`, set before the regions mount |
 | `.graph-sky`, `.graph-veil` | the sky canvas and the unseen sheet over it, shown in Space mode only |
 | `.graph-dust`, `.dust-hazes canvas`, `.dust-motes` | the dust under the nodes: one haze canvas per node and one canvas of motes, shown in Space mode only |
 | `.wire-flashlight`, `.wire-flashlight.on` | the light on the wire nearest the pointer; `.on` while it is lit |
+| `canvas.wire-wave` | the canvas the wave through the wires is drawn on, shown in Space mode only |
 | `[data-node].fresh`, `.wire.fresh` | a node just placed or a wire just joined, for 700 ms |
 | `.graph-scene.arriving` | the first draw in Space mode, for 700 ms |
 | `.graph-wires-top > .wire-spark`, `.graph-scene > .graph-ripple` | the spark along a new wire and the ripple under a placed node; each removes itself when its animation ends, and neither is added in Light mode or under reduced motion |
@@ -471,7 +506,7 @@ Browser tests rely on these. Keep them stable.
 | `.node-rule .node-count` | a rule's problem count, a `.badge` on the card's top-left corner, `hidden` without findings; `.badge-error` or `.badge-warning` |
 | `.graph-overlay > .graph-ghost` | the toolbar drag ghost, `.placeholder-rule` or `.placeholder-fact`; `.refused` over the toolbar or off the canvas |
 | `.graph-overlay > .graph-confirm` | the delete question, beside its node |
-| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest), and `float()`: `on` (nodes float: Space mode without reduced motion), `still` (the float stands still with the sky), and `offsets` (how far each floating node is drawn from where the springs put it, for its wires). `positions()` are the saved positions even while nodes are in motion |
+| `window.infergoCanvas` | read-only canvas snapshots: `positions()` (node positions by key), `transform()`, `truncated()`, the keys of nodes whose name is cut off below their maximum width, which is empty when sizing is right, `tier()`, the zoom tier: `detail`, `overview`, or `shapes`, `motion()`: `running` (a frame is requested), `frames` (drawn by the springs since load), and `offsets` (how far each moving node is drawn from its position; empty at rest), and `float()`: `on` (nodes float: Space mode without reduced motion, unless Settings turned the float off), `stepped` (they float on the sky's beat), `still` (the float stands still with the sky), and `offsets` (how far each floating node is drawn from where the springs put it, for its wires), and `wave()`, the keys of the wires the wave lights now (none in Light mode or under reduced motion). `positions()` are the saved positions even while nodes are in motion |
 | `window.infergoSky` | read-only: `draws()`, how many times the sky has been drawn since the page loaded, and `alive()`, whether its idle loop is running, so a test can tell how often it draws at rest and that it stops when it should |
 
 ## Focus rule
@@ -500,7 +535,7 @@ caret, the open picker, and the keyboard user's place.
 defines every colour, size, radius, and shadow as a custom property, for Light
 and for Space mode. `src/ui/controls.css` has the shared classes: `.btn` with `.btn-ghost`,
 `.btn-outline`, `.btn-primary`, `.btn-danger`, `.btn-icon`,
-and `.btn-sm`, plus `.field`, `.switch`, `.badge`, `.kbd`, `.tooltip`,
+and `.btn-sm`, plus `.field`, `.switch`, `.segmented`, `.badge`, `.kbd`, `.tooltip`,
 `.popover`, `.menu-row`, and `.toast`.
 
 `build.mjs` writes `editor.css` from `src/ui/*.css`, then `src/shell.css`,

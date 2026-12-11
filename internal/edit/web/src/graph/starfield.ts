@@ -16,13 +16,15 @@
 // was measured at an eighth of a CPU core with a GPU and a third without.
 // Nothing is drawn while the tab is hidden, the window has lost focus, the
 // canvas is busy moving nodes, the user prefers reduced motion, or the mode
-// is Light: see `#breathe`.
+// is Light: see `#breathe`. Settings (effects.ts) can still the stars: then
+// the beat goes on for what moves on it, and draws nothing of the sky.
 //
 // The stars are generated once from a fixed seed, so every load shows the same
 // sky, in three depths. Each depth is a square tile repeated across the
 // viewport: it shifts by a small fraction of the pan (the far one least) and
 // spreads a little with the zoom, so moving the view gives parallax and the
 // sky has no edge.
+import { effects } from '../effects';
 import { currentTheme } from '../theme';
 import type { Transform } from './view';
 
@@ -226,6 +228,13 @@ export class Starfield {
     window.addEventListener('focus', () => { this.#focused = true; this.#breathe(); });
     window.addEventListener('blur', () => { this.#focused = false; this.#breathe(); });
     this.#reduced.addEventListener('change', () => this.#breathe());
+    document.addEventListener('infergo:effects', () => {
+      if (effects().twinkle) return;
+      // Stilled, every star shows all its light, and a shooting star in flight is gone.
+      for (const light of this.#light) light.fill(1);
+      this.#meteor = undefined;
+      this.#schedule('all');
+    });
     this.#watchPixelRatio();
     this.#breathe();
   }
@@ -264,6 +273,7 @@ export class Starfield {
     const beats = Math.floor((this.#seconds + elapsed) * ambient.rate) - Math.floor(this.#seconds * ambient.rate);
     this.#seconds += elapsed;
     if (beats > 0) this.#onBeat();
+    if (!effects().twinkle) return;
     for (let change = 0; change < (beats > 0 ? Math.ceil(this.#twinkling.length * ambient.changing) : 0); change++) {
       const [layer, index] = this.#twinkling[Math.floor(this.#chance() * this.#twinkling.length)]!;
       this.#light[layer]![index] = ambient.dimmest + (1 - ambient.dimmest) * this.#chance();
