@@ -24,7 +24,7 @@ type SwitchKey = Exclude<keyof Effects, ChoiceKey>;
 const labels: { [Key in keyof Effects]: { label: string; hint: string } } = {
   float: { label: 'Floating cards', hint: 'Smooth costs the most; Stepped about half' },
   wave: { label: 'Wave', hint: 'Moderate cost' },
-  waveRest: { label: 'Pause between waves', hint: 'Longer costs less' },
+  waveInterval: { label: 'Interval', hint: 'Longer costs less' },
   waveSpeed: { label: 'Speed', hint: 'Faster costs less' },
   waveRate: { label: 'Smoothness', hint: 'Higher costs more' },
   dust: { label: 'Dust', hint: 'Moderate while cards float smoothly' },
@@ -35,7 +35,7 @@ const labels: { [Key in keyof Effects]: { label: string; hint: string } } = {
 /** How each choice of a segmented setting reads. */
 const choiceText: { [Key in ChoiceKey]: (value: Effects[Key]) => string } = {
   float: value => ({ off: 'Off', stepped: 'Stepped', smooth: 'Smooth' })[value],
-  waveRest: value => (value < 60 ? `${value} s` : `${value / 60} min`),
+  waveInterval: value => (value < 60 ? `${value} s` : `${value / 60} min`),
   waveSpeed: value => `${value}×`,
   waveRate: value => `${value} fps`,
 };
@@ -86,7 +86,7 @@ export function bindSettings(button: HTMLButtonElement, panel: HTMLElement) {
   const note = h('span', { class: 'popover-heading-note' });
   const float = choiceRow('float');
   const wave = switchRow('wave');
-  const waveChoices = [choiceRow('waveRest'), choiceRow('waveSpeed'), choiceRow('waveRate')];
+  const waveChoices = [choiceRow('waveInterval'), choiceRow('waveSpeed'), choiceRow('waveRate')];
   const others = [switchRow('dust'), switchRow('twinkle'), switchRow('flashlight')];
   const reset = h('button', { type: 'button', class: 'btn btn-ghost btn-sm settings-reset', 'data-action': 'reset-effects' }, icon('rotate-ccw', 14), 'Reset to defaults');
   reset.addEventListener('click', () => resetEffects());

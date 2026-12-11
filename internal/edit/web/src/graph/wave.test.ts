@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { litAt, pathLength, pointAlong, travelTime, waveLook, waveSchedule, type WaveWire } from './wave';
+import { advanceWaves, litAt, pathLength, pointAlong, travelTime, waveLook, waveSchedule, type WaveFlight, type WaveWire } from './wave';
 
 const wire = (from: string, to: string, length = waveLook.reach, trunk?: string): WaveWire => ({ key: `${from}>${to}`, from, to, length, trunk });
 const end = (timing: { start: number; duration: number } | undefined) => timing!.start + timing!.duration;
@@ -79,4 +79,73 @@ test('the light runs along a wire path and on past its ends', () => {
   assert.deepEqual(pointAlong(path, -4), { x: -4, y: 0 });
   assert.deepEqual(pointAlong(path, 23), { x: 10, y: 13 });
   assert.equal(pathLength('M0,0 L30,40'), 50);
+});
+
+// A wave through one wire, as long as that wire takes.
+const oneWire = (key = 'a>b') => waveSchedule([wire(...(key.split('>') as [string, string]))]);
+const flightOf = (): WaveFlight => ({ waves: [], last: undefined });
+
+test('the first wave leaves after the first calm, and the next after the interval, without waiting for it to finish', () => {
+  const flight = flightOf();
+  const schedule = oneWire();
+  const interval = schedule.length / 2;
+  let launched = 0;
+  const launch = () => { launched++; return schedule; };
+  const step = (clock: number) => advanceWaves(flight, clock, interval, launch);
+  near(step(0).untilNext, waveLook.first, 'before the first wave');
+  assert.equal(launched, 0);
+  step(waveLook.first);
+  assert.equal(launched, 1);
+  near(step(waveLook.first + interval / 2).untilNext, interval / 2, 'until the second');
+  assert.equal(launched, 1);
+  // The first wave is still in flight when the second leaves.
+  step(waveLook.first + interval);
+  assert.equal(launched, 2);
+  assert.equal(flight.waves.length, 2);
+});
+
+test('waves in flight together light their wires together, each at its own time, and one wire twice is two lights', () => {
+  const flight = flightOf();
+  const schedule = oneWire();
+  const duration = schedule.wires.get('a>b')!.duration;
+  const interval = duration / 2;
+  const at = (clock: number) => advanceWaves(flight, clock, interval, () => schedule).lit;
+  at(waveLook.first);
+  const lit = at(waveLook.first + interval);
+  assert.deepEqual(lit.map(({ key }) => key), ['a>b', 'a>b']);
+  near(lit[0]!.share, 0.5, 'the older wave');
+  near(lit[1]!.share, 0, 'the newer wave');
+});
+
+test('a wave that has finished is dropped, and with none in flight nothing is lit until the next is due', () => {
+  const flight = flightOf();
+  const schedule = oneWire();
+  const step = (clock: number) => advanceWaves(flight, clock, 60, () => schedule);
+  step(waveLook.first);
+  assert.equal(flight.waves.length, 1);
+  const done = step(waveLook.first + schedule.length);
+  assert.equal(flight.waves.length, 0);
+  assert.deepEqual(done.lit, []);
+  near(done.untilNext, 60 - schedule.length, 'until the next wave');
+});
+
+test('a shorter interval, or a clock that jumped, sends one wave, not a burst, and an empty graph sends none', () => {
+  const flight = flightOf();
+  const schedule = oneWire();
+  let launched = 0;
+  const step = (clock: number, interval: number) => advanceWaves(flight, clock, interval, () => { launched++; return schedule; });
+  step(waveLook.first, 60);
+  assert.equal(launched, 1);
+  // The interval drops from 60 s to 5 s, and the clock is far past several of them.
+  const jumped = step(waveLook.first + 100, 5);
+  assert.equal(launched, 2);
+  near(jumped.untilNext, 5, 'the next counts from this one');
+  step(waveLook.first + 100.1, 5);
+  assert.equal(launched, 2);
+
+  const empty = flightOf();
+  const result = advanceWaves(empty, waveLook.first, 5, () => waveSchedule([]));
+  assert.deepEqual(empty.waves, []);
+  assert.deepEqual(result.lit, []);
+  near(result.untilNext, 5, 'an empty graph tries again after the interval');
 });
