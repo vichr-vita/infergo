@@ -5,8 +5,8 @@ import { fixtures } from '../fixtures.check';
 import { largeModel } from '../mock';
 import type { Model } from '../protocol';
 import {
-  arrow, avoidSpacing, bentPath, besideNeighbours, bus, busTrunks, busWireRoute, detourAround, fileFrames, heldRoute, looseRoute, nearestFree, wireRoute, trunks, boundsOf, branchPoints, detour, dockedResults, elbow, elbowPoints, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
-  spacing, spread, stacked, wirePath, type Measure, type Point, type Rect, type Size,
+  arrow, avoidSpacing, backwardCurve, bentPath, besideNeighbours, branchCurve, detourCurve, detourLane, dockedCurve, fileFrames, heldRoute, looseRoute, nearestFree, wireRoute, trunks, boundsOf, dockedResults, elbow, forwardCurve, metrics, nameLines, nodeSize, organize, overlaps, reconcile, rectAt,
+  routeMidpoint, spacing, spread, stacked, turnReach, wirePath, type Curve, type Measure, type Point, type Rect, type Route, type Size,
 } from './layout';
 import { fitZoom } from './view';
 
@@ -306,81 +306,116 @@ test('a model change that adds and removes nothing reports no change', () => {
   assert.deepEqual([...result.positions], [...positions]);
 });
 
-// The corners of a wire from `from` to `to`, as wirePath routes it backwards.
-function corners(from: Rect, to: Rect): Point[] {
-  return detour({ x: from.x + from.width, y: from.y + from.height / 2 }, { x: to.x - 6, y: to.y + to.height / 2 }, from, to);
-}
-
-// Whether an axis-aligned leg from a to b passes through the inside of rect.
-function crosses(a: Point, b: Point, rect: Rect): boolean {
-  const [left, right] = [Math.min(a.x, b.x), Math.max(a.x, b.x)], [top, bottom] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
-  return left < rect.x + rect.width && right > rect.x && top < rect.y + rect.height && bottom > rect.y;
-}
-
-function assertClearDetour(from: Rect, to: Rect): Point[] {
-  const points = corners(from, to);
-  assert.ok(points[1]!.x > points[0]!.x, 'leaves the out port to the right');
-  assert.ok(points.at(-1)!.x > points.at(-2)!.x, 'enters the in port from the left');
-  // The first and last stubs touch the ports; every leg between them stays off both nodes.
-  for (let index = 1; index < points.length - 2; index++) {
-    for (const rect of [from, to]) assert.ok(!crosses(points[index]!, points[index + 1]!, rect), `leg ${index} crosses a node`);
+// Points along a curve, about `step` units apart along each segment's control polygon.
+function sampled(curve: Curve, step = 2): Point[] {
+  const points = [curve.start];
+  let from = curve.start;
+  for (const [a, b, end] of curve.segments) {
+    const count = Math.max(16, Math.ceil((Math.hypot(a.x - from.x, a.y - from.y) + Math.hypot(b.x - a.x, b.y - a.y) + Math.hypot(end.x - b.x, end.y - b.y)) / step));
+    for (let index = 1; index <= count; index++) {
+      const t = index / count, u = 1 - t;
+      points.push({
+        x: u * u * u * from.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t * t * t * end.x,
+        y: u * u * u * from.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * end.y,
+      });
+    }
+    from = end;
   }
   return points;
 }
 
+const inside = (p: Point, rect: Rect, inset = 0) =>
+  p.x > rect.x + inset && p.x < rect.x + rect.width - inset && p.y > rect.y + inset && p.y < rect.y + rect.height - inset;
+
+// One M and then only C commands.
+const smoothPath = /^M-?[\d.]+,-?[\d.]+( C-?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+)+$/;
+
+// Whether every joint of a curve is smooth: the controls on either side of it lie on one line through it, on opposite sides.
+function assertJoints(curve: Curve, label = 'curve') {
+  curve.segments.slice(0, -1).forEach(([, before, joint], index) => {
+    const after = curve.segments[index + 1]![0];
+    const inX = joint.x - before.x, inY = joint.y - before.y, outX = after.x - joint.x, outY = after.y - joint.y;
+    assert.ok(Math.abs(inX * outY - inY * outX) < 1e-6 * Math.hypot(inX, inY) * Math.hypot(outX, outY) + 1e-9, `${label}: joint ${index} has a kink`);
+    assert.ok(inX * outX + inY * outY > 0, `${label}: joint ${index} turns back`);
+  });
+}
+
+/**
+ * Asserts a wire is one smooth run of cubics that leaves its source cleanly (right out of its port, or down or up
+ * out of a rule's edge for a produce wire leaving `edge`), arrives level at the arrowhead's base, and never crosses
+ * the nodes it joins.
+ */
+function assertSmooth(route: Route, from: Rect, to: Rect, edge = false) {
+  assert.match(route.d, smoothPath, `${route.d} is M and C only`);
+  const { curve } = route;
+  assertJoints(curve, route.d);
+  const end = curve.segments.at(-1)![2], [first] = curve.segments[0]!, last = curve.segments.at(-1)![1];
+  assert.deepEqual(end, { x: to.x - arrow.length, y: to.y + to.height / 2 }, 'ends at the arrowhead');
+  assert.ok(last.y === end.y && last.x < end.x, 'arrives level from the left');
+  if (edge) {
+    assert.equal(curve.start.x, from.x + elbow.trunk, 'leaves at the trunk');
+    assert.ok(first.x === curve.start.x && first.y !== curve.start.y, 'leaves straight down or up');
+  } else {
+    assert.deepEqual(curve.start, { x: from.x + from.width, y: from.y + from.height / 2 }, 'starts at the out port');
+    assert.ok(first.y === curve.start.y && first.x > curve.start.x, 'leaves level to the right');
+  }
+  // A produce wire starts a unit inside the rule's edge, which the card paints over.
+  const points = sampled(curve);
+  assert.ok(!points.some(p => inside(p, from, edge ? 1.01 : 0)), `${route.d} crosses its source`);
+  assert.ok(!points.some(p => inside(p, to)), `${route.d} crosses its target`);
+}
+
 test('a forward wire is the plain horizontal curve', () => {
-  const d = wirePath({ x: 0, y: 0, width: 100, height: 36 }, { x: 300, y: 100, width: 80, height: 26 });
-  assert.equal(d, 'M100,18 C197,18 197,113 294,113');
+  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 300, y: 100, width: 80, height: 26 };
+  assert.equal(wirePath(from, to), 'M100,18 C197,18 197,113 294,113');
+  assertSmooth(wireRoute(from, to), from, to);
 });
 
-test('a result stacked under its rule gets a short elbow from the rule\'s bottom edge into its in port', () => {
+test('a result stacked under its rule gets a short trunk from the rule\'s bottom edge turning smoothly into its in port', () => {
   const rule = { x: 0, y: 0, width: 160, height: 36 }, result = { x: 16, y: 42, width: 180, height: 26 };
-  const [trunk, corner, end] = elbowPoints(rule, { x: result.x - 6, y: result.y + 13 });
-  // Down the trunk near the rule's left end, starting inside the card, then right into the port.
-  assert.deepEqual(trunk, { x: elbow.trunk, y: 35 });
-  assert.deepEqual(corner, { x: elbow.trunk, y: 55 });
-  assert.deepEqual(end, { x: 10, y: 55 });
-  assert.equal(wirePath(rule, result, true), 'M6,35 L6,53 Q6,55 8,55 L10,55');
+  // Down the trunk near the rule's left end, starting inside the card, then a quarter turn into the port.
+  assert.equal(wirePath(rule, result, true), 'M6,35 C6,37.7 6,40.3 6,43 C6,49.6 7.8,55 10,55');
+  assertSmooth(wireRoute(rule, result, true), rule, result, true);
+  // A result further down shares the trunk: its curve runs straight down x = 6 to the turn at its foot.
+  const lower = { x: 16, y: 120, width: 180, height: 26 };
+  const [stem, turn] = dockedCurve(rule, { x: 10, y: 133 }).segments;
+  assert.ok(stem!.every(point => point.x === elbow.trunk));
+  assert.equal(turn![0].x, elbow.trunk);
+  assertSmooth(wireRoute(rule, lower, true), rule, lower, true);
   // A result over its rule: the trunk leaves the top edge.
   assert.match(wirePath({ ...rule, y: 100 }, result, true), /^M6,101 /);
+  assertSmooth(wireRoute({ ...rule, y: 100 }, result, true), { ...rule, y: 100 }, result, true);
   // The same rects as a read, or a result moved right of the rule's out port, keep the usual paths.
   assert.ok(!wirePath(rule, result).startsWith('M6,'));
   assert.ok(wirePath(rule, { ...result, x: 200 }, true).startsWith('M160,18 C'));
-  // Too close to the trunk for the corner and the arrowhead: the backward detour, as before.
+  // Too close to the trunk for the turn and the arrowhead: not docked.
   assert.ok(!stacked(rule, { ...result, x: 8 }));
 });
 
-test('a result that cannot dock leaves the rule\'s bottom or top edge and never crosses either node', () => {
+test('a result that cannot dock leaves the rule\'s bottom or top edge in one smooth curve and never crosses either node', () => {
   const rule = { x: 200, y: 100, width: 160, height: 36 };
-  const legs = (to: Rect) => {
-    const points = branchPoints(rule, to, { x: to.x - 6, y: to.y + to.height / 2 })!;
-    assert.ok(points, 'routed');
-    // Every leg but the first (inside the card's edge) and the last (into the port) stays off both nodes.
-    for (let index = 1; index < points.length - 2; index++) {
-      for (const rect of [rule, to]) assert.ok(!crosses(points[index]!, points[index + 1]!, rect), `leg ${index} crosses a node`);
-    }
-    assert.ok(points.at(-1)!.x > points.at(-2)!.x, 'enters the in port from the left');
-    assert.equal(points[0]!.x, rule.x + elbow.trunk, 'leaves at the trunk');
-    return points;
+  const branch = (to: Rect) => {
+    const route = wireRoute(rule, to, true);
+    assertSmooth(route, rule, to, true);
+    assert.deepEqual(route.curve, branchCurve(rule, to, { x: to.x - 6, y: to.y + to.height / 2 }));
+    return route.curve;
   };
-  // Below, its left end left of the rule's: down out of the bottom edge, along the gap, into the port. No loop round the card.
-  const below = legs({ x: 150, y: 180, width: 140, height: 26 });
-  assert.equal(below[0]!.y, rule.y + rule.height - 1);
-  assert.equal(below[1]!.y, (136 + 180) / 2);
-  assert.match(wirePath(rule, { x: 150, y: 180, width: 140, height: 26 }, true), /^M206,135 /);
+  // Below, its left end left of the rule's: down out of the bottom edge, onto the gap, along it, and round into the port.
+  const below = branch({ x: 150, y: 180, width: 140, height: 26 });
+  assert.equal(below.start.y, rule.y + rule.height - 1);
+  assert.equal(below.segments[0]![2].y, (136 + 180) / 2, 'turns onto the middle of the gap');
   // Above: out of the top edge.
-  const above = legs({ x: 150, y: 20, width: 140, height: 26 });
-  assert.equal(above[0]!.y, rule.y + 1);
-  // Docked too close to the trunk for the corner: the same short path, not the backward detour.
-  legs({ x: 204, y: 142, width: 140, height: 26 });
-  // Below and just right of the card, its in port still left of the out port.
-  legs({ x: 362, y: 160, width: 100, height: 26 });
+  assert.equal(branch({ x: 150, y: 20, width: 140, height: 26 }).start.y, rule.y + 1);
+  // Docked too close to the trunk for the turn: the same short path, not the backward detour.
+  branch({ x: 204, y: 142, width: 140, height: 26 });
+  // Below and just right of the card, its in port still left of the out port: one quarter turn, down then right.
+  assert.equal(branch({ x: 362, y: 160, width: 100, height: 26 }).segments.length, 1);
   // Beside it on the left: under (or over) both, out of the bottom edge.
-  const beside = legs({ x: 0, y: 105, width: 140, height: 26 });
-  assert.ok(beside[1]!.y > 136 || beside[1]!.y < 100);
-  // Overlapping the rule's height on its right: left to the backward detour. Read wires keep it too.
-  assert.equal(branchPoints(rule, { x: 362, y: 110, width: 100, height: 26 }, { x: 356, y: 123 }), undefined);
-  assert.match(wirePath({ x: 150, y: 180, width: 140, height: 26 }, rule), /^M290,193 L298,193 Q306,193 /);
+  const beside = branch({ x: 0, y: 105, width: 140, height: 26 });
+  assert.ok(beside.segments[0]![2].y > 136 || beside.segments[0]![2].y < 100);
+  // Overlapping the rule's height on its right: left to the backward route. Read wires take it too.
+  assert.equal(branchCurve(rule, { x: 362, y: 110, width: 100, height: 26 }, { x: 356, y: 123 }), undefined);
+  assert.match(wirePath(rule, { x: 362, y: 110, width: 100, height: 26 }, true), smoothPath);
 });
 
 test('the results docked under a rule are those it alone produces, drawn as the elbow', () => {
@@ -405,9 +440,14 @@ test('a forward wire bends above or below the nodes in its way, and keeps the pl
   const card = { x: 350, y: 90, width: 120, height: 36 };
   const around = forwardCurve(start, end, [card]);
   assert.equal(around.segments.length, 3);
+  assertJoints(around);
   const lane = around.segments[1]![2].y;
   assert.equal(lane, card.y - avoidSpacing.lane);
   assert.equal(around.segments.at(-1)![2].x, end.x);
+  const from = { x: 0, y: 82, width: 100, height: 36 }, to = { x: 706, y: 87, width: 100, height: 26 };
+  const route = wireRoute(from, to, false, [card]);
+  assertSmooth(route, from, to);
+  assert.ok(!route.crosses);
   // A second card where the upper lane would run pushes that lane up past it; the lower lane is then shorter.
   const above = { x: 330, y: 40, width: 120, height: 36 };
   const lower = forwardCurve(start, end, [card, above]);
@@ -441,26 +481,78 @@ test('the trunk of a rule runs from its edge to its farthest docked result', () 
     { x: rule.x + elbow.trunk - 1, y: rule.y + rule.height, width: 2, height: result.y + result.height / 2 - rule.y - rule.height });
 });
 
-test('a backward wire goes around a node in its way when the way round is short', () => {
+test('a backward wire to a node well below sweeps back in one curve', () => {
+  // A fact in a right column feeding a rule lower down and a little to the left.
+  const fact = { x: 500, y: 0, width: 100, height: 26 }, rule = { x: 450, y: 200, width: 140, height: 36 };
+  const down = wireRoute(fact, rule);
+  assertSmooth(down, fact, rule);
+  assert.equal(down.curve.segments.length, 1);
+  const [out, into] = down.curve.segments[0]!;
+  // It swings out by a bend that grows with the height it spans, as far as the forward curves beside it.
+  assert.ok(out.x - 600 >= 32 && out.x - 600 <= 160 && Math.abs(444 - into.x - (out.x - 600)) < 1e-9);
+  // Dragged, it is the same sweep, so letting go changes nothing.
+  assert.equal(heldRoute(fact, rule).d, down.d);
+  assertSmooth(wireRoute(rule, fact), rule, fact);
+  assert.equal(wireRoute(rule, fact).curve.segments.length, 1, 'and up as well');
+  // A node across that sweep sends it round a lane instead.
+  const between = { x: 480, y: 90, width: 120, height: 36 };
+  const round = wireRoute(fact, rule, false, [between]);
+  assertSmooth(round, fact, rule);
+  assert.ok(round.curve.segments.length > 1);
+});
+
+test('a backward wire level with its target turns round under or over both in half turns, with no corner in it', () => {
+  const from = { x: 300, y: 0, width: 120, height: 36 }, to = { x: 0, y: 10, width: 120, height: 26 };
+  const route = wireRoute(from, to);
+  assertSmooth(route, from, to);
+  assert.equal(route.curve.segments.length, 3);
+  assert.equal(route.curve.segments[1]![2].y, 36 + 16, 'the lane runs just below both nodes');
+  assert.match(route.d, /^M420,18 C.* -6,23$/);
+  // Too close for one curve to clear both: around both as well.
+  const near = { x: 200, y: 0, width: 120, height: 36 }, under = { x: 0, y: 40, width: 120, height: 26 };
+  const lane = detourLane({ x: 320, y: 18 }, { x: -6, y: 53 }, near, under);
+  assert.ok(lane < 0 || lane > 66);
+  assertSmooth(wireRoute(near, under), near, under);
+});
+
+test('a backward wire between stacked nodes turns round through the gap between them', () => {
+  const from = { x: 100, y: 0, width: 120, height: 36 }, to = { x: 60, y: 100, width: 120, height: 26 };
+  assert.equal(detourLane({ x: 220, y: 18 }, { x: 54, y: 113 }, from, to), 68);
+  assert.equal(detourLane({ x: 180, y: 113 }, { x: 94, y: 18 }, to, from), 68);
+  assertSmooth(wireRoute(from, to), from, to);
+  assertSmooth(wireRoute(to, from), to, from);
+});
+
+test('a tall half turn grows no wider than its reach allows', () => {
+  const start = { x: 400, y: 0 }, end = { x: 0, y: 0 };
+  for (const lane of [40, 400, 4000]) {
+    const widest = Math.max(...sampled(detourCurve(start, end, lane)).map(p => p.x));
+    assert.ok(widest - start.x <= turnReach.max * 3 / 4 + 0.01, `lane ${lane}: ${widest}`);
+  }
+});
+
+test('a backward wire goes smoothly around a node in its way when the way round is short', () => {
   const from = { x: 600, y: 0, width: 120, height: 36 }, to = { x: 0, y: 200, width: 120, height: 26 };
   const start = { x: 720, y: 18 }, end = { x: -6, y: 213 };
-  const plain = corners(from, to);
-  // A node sits on the plain lane, between the two.
-  const block = { x: 300, y: plain[2]!.y - 20, width: 120, height: 40 };
-  const around = detourAround(start, end, from, to, [block]);
-  for (let index = 0; index < around.length - 1; index++) assert.ok(!crosses(around[index]!, around[index + 1]!, block), `leg ${index} crosses the node`);
-  assert.ok(!wireRoute(from, to, false, [block]).crosses);
-  // A node over the leg out of the source: the leg moves right of it, and the route stays clear.
+  // A node on the plain lane between the two, across the sweep too.
+  const lane = detourLane(start, end, from, to);
+  const block = { x: 300, y: lane - 20, width: 120, height: 40 };
+  const route = wireRoute(from, to, false, [block]);
+  assertSmooth(route, from, to);
+  assert.ok(!route.crosses);
+  assert.ok(!sampled(route.curve).some(p => inside(p, block, -avoidSpacing.margin)), 'keeps the margin off the node');
+  // A node over the turn out of the source: the turn moves right of it, and the route stays clear.
   const source = { x: 600, y: 300, width: 100, height: 26 }, target = { x: 0, y: 100, width: 120, height: 36 };
-  // Over the leg up out of the source, with a wide node under the source so going below is too long.
   const onLeg = { x: 705, y: 200, width: 55, height: 90 }, under = { x: 300, y: 335, width: 600, height: 400 };
-  const legs = detourAround({ x: 700, y: 313 }, { x: -6, y: 118 }, source, target, [onLeg, under]);
-  assert.ok(legs[1]!.x >= onLeg.x + onLeg.width, 'the out leg passes right of the node');
-  for (let index = 0; index < legs.length - 1; index++) assert.ok(!crosses(legs[index]!, legs[index + 1]!, onLeg), `leg ${index} crosses the node`);
+  const legs = backwardCurve({ x: 700, y: 313 }, { x: -6, y: 118 }, source, target, [onLeg, under]);
+  assert.ok(Math.max(...sampled(legs).map(p => p.x)) >= onLeg.x + onLeg.width, 'the turn out passes right of the node');
+  assert.ok(!sampled(legs).some(p => inside(p, onLeg)));
   // A wall too tall to go round within the stretch: the plain detour stays, and it runs under the node.
   const wall = { x: 300, y: -2000, width: 120, height: 4000 };
-  assert.deepEqual(detourAround(start, end, from, to, [wall]), plain);
-  assert.ok(wireRoute(from, to, false, [wall]).crosses);
+  assert.deepEqual(backwardCurve(start, end, from, to, [wall]), detourCurve(start, end, lane));
+  const under2 = wireRoute(from, to, false, [wall]);
+  assert.ok(under2.crosses);
+  assertSmooth(under2, from, to);
 });
 
 test('a rule name splits at the camel-case hump that balances the two lines', () => {
@@ -471,57 +563,67 @@ test('a rule name splits at the camel-case hump that balances the two lines', ()
   assert.deepEqual(nameLines('snake_case_name'), ['snake_', 'case_name']);
 });
 
-
-test('a backward wire between nodes side by side detours above or below both', () => {
-  const from = { x: 300, y: 0, width: 120, height: 36 }, to = { x: 0, y: 10, width: 120, height: 26 };
-  const points = assertClearDetour(from, to);
-  assert.equal(points[2]!.y, 36 + 16, 'the lane runs just below both nodes');
-  assert.match(wirePath(from, to), /^M420,18 L.* Q.*L-6,23$/);
-});
-
-test('a backward wire between stacked nodes runs through the gap between them', () => {
-  const from = { x: 100, y: 0, width: 120, height: 36 }, to = { x: 60, y: 100, width: 120, height: 26 };
-  assert.equal(assertClearDetour(from, to)[2]!.y, 68);
-  const up = assertClearDetour(to, from);
-  assert.equal(up[2]!.y, 68);
-});
-
-test('a backward wire between nodes too close for corners goes around both', () => {
-  const from = { x: 200, y: 0, width: 120, height: 36 }, to = { x: 0, y: 40, width: 120, height: 26 };
-  const lane = assertClearDetour(from, to)[2]!.y;
-  assert.ok(lane < 0 || lane > 66);
-});
-
-test('a bent wire moves with its two ends and keeps its first and last stretch level', () => {
+test('a bent wire moves with its two ends, keeps how it leaves and arrives, and stays smooth at every joint', () => {
   const still = { x: 0, y: 0 };
-  const curve = { curve: { start: { x: 0, y: 0 }, segments: [[{ x: 40, y: 0 }, { x: 60, y: 50 }, { x: 100, y: 50 }]] as [Point, Point, Point][] } };
+  const curve: Curve = { start: { x: 0, y: 0 }, segments: [[{ x: 40, y: 0 }, { x: 60, y: 50 }, { x: 100, y: 50 }]] };
   assert.equal(bentPath(curve, still, still), 'M0,0 C40,0 60,50 100,50');
   assert.equal(bentPath(curve, { x: 0, y: 10 }, { x: 4, y: -20 }), 'M0,10 C40,10 64,30 104,30');
-  // A detour of six corners: the two in the middle move by a third and two thirds of the way between the ends' shifts,
-  // and each corner is rounded where it lands, so its radius does not stretch with the wire.
-  const detour = { corners: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 60 }, { x: 90, y: 60 }, { x: 90, y: 120 }, { x: 150, y: 120 }], radius: 10 };
-  assert.equal(bentPath(detour, still, still), 'M0,0 L20,0 Q30,0 30,10 L30,50 Q30,60 40,60 L80,60 Q90,60 90,70 L90,110 Q90,120 100,120 L150,120');
-  assert.equal(
-    bentPath(detour, still, { x: 0, y: 30 }),
-    'M0,0 L20,0 Q30,0 30,10 L30,60 Q30,70 39.9,71.6 L80.1,78.4 Q90,80 90,90 L90,140 Q90,150 100,150 L150,150',
-  );
-  const from = { x: 0, y: 0, width: 100, height: 36 }, to = { x: 300, y: 80, width: 100, height: 36 };
-  const route = wireRoute(from, to);
-  assert.equal(bentPath(route.shape, still, still), route.d, 'a route unbent is the route as drawn');
+  // Every route, bent with its ends pulled apart, keeps its joints smooth and its first and last controls on the port's line.
+  const from = { x: 300, y: 0, width: 120, height: 36 }, to = { x: 0, y: 10, width: 120, height: 26 };
+  const rule = { x: 0, y: 0, width: 160, height: 36 }, docked = { x: 16, y: 120, width: 180, height: 26 };
+  for (const route of [wireRoute(from, to), wireRoute(to, from), wireRoute(rule, docked, true), wireRoute(rule, { x: -200, y: 200, width: 100, height: 26 }, true)]) {
+    assert.equal(bentPath(route.curve, still, still), route.d, 'a route unbent is the route as drawn');
+    const shift = { x: 12, y: -30 }, other = { x: -20, y: 45 };
+    const moved = route.curve.segments.length;
+    const d = bentPath(route.curve, shift, other);
+    assert.match(d, smoothPath);
+    const numbers = [...d.matchAll(/-?[\d.]+/g)].map(match => Number(match[0]));
+    const points: Point[] = [];
+    for (let index = 0; index < numbers.length; index += 2) points.push({ x: numbers[index]!, y: numbers[index + 1]! });
+    const bentCurve: Curve = { start: points[0]!, segments: Array.from({ length: moved }, (_, index) => points.slice(1 + index * 3, 4 + index * 3) as [Point, Point, Point]) };
+    assertJoints(bentCurve, d);
+    const [first] = route.curve.segments[0]!, [, last] = route.curve.segments.at(-1)!;
+    assert.deepEqual(bentCurve.segments[0]![0], { x: r1(first.x + shift.x), y: r1(first.y + shift.y) }, 'the first control moves with the start');
+    assert.deepEqual(bentCurve.segments.at(-1)![1], { x: r1(last.x + other.x), y: r1(last.y + other.y) }, 'the last control moves with the end');
+  }
 });
 
-test('a loose wire is one curve whichever way it runs; a held one turns round above its two nodes with no corner in it', () => {
+const r1 = (value: number) => Math.round(value * 10) / 10;
+
+test('the midpoint of a route is halfway along it, bent with its ends', () => {
+  const straight: Curve = { start: { x: 0, y: 0 }, segments: [[{ x: 40, y: 0 }, { x: 80, y: 0 }, { x: 120, y: 0 }]] };
+  const mid = routeMidpoint(straight);
+  assert.ok(Math.abs(mid.x - 60) < 0.5 && Math.abs(mid.y) < 1e-9);
+  const moved = routeMidpoint(straight, { x: 0, y: 10 }, { x: 0, y: 10 });
+  assert.ok(Math.abs(moved.x - 60) < 0.5 && Math.abs(moved.y - 10) < 1e-9);
+  // A detour's midpoint lies on its lane, between the two nodes.
+  const from = { x: 300, y: 0, width: 120, height: 36 }, to = { x: 0, y: 10, width: 120, height: 26 };
+  const detoured = routeMidpoint(wireRoute(from, to).curve);
+  assert.ok(Math.abs(detoured.y - 52) < 0.5 && detoured.x > 120 && detoured.x < 300);
+});
+
+test('a loose wire is one curve whichever way it runs; a held one turns round below its two nodes with no corner in it', () => {
   const left = { x: 0, y: 0, width: 100, height: 36 }, right = { x: 300, y: 80, width: 100, height: 36 };
   assert.equal(looseRoute(left, right).d, wireRoute(left, right).d);
   assert.equal(heldRoute(left, right).d, wireRoute(left, right).d);
-  assert.match(looseRoute(right, left).d, /^M400,98 C[^CLQ]+$/, 'a backward loose one loops round in a single curve');
+  assert.match(looseRoute(right, left).d, /^M400,98 C[^CLQ]+$/, 'a backward loose one sweeps back in a single curve');
+  assertJoints(looseRoute(right, left).curve);
+  assertSmooth(looseRoute(left, { x: 30, y: 60, width: 100, height: 26 }, true), left, { x: 30, y: 60, width: 100, height: 26 }, true);
   // Level with each other, that curve would be a line through both names.
   const level = { ...right, y: 0 };
   // Held, it leaves by a half turn down to the lane a detour takes, 16 below both, runs back along it, and turns up into its port.
   assert.equal(heldRoute(level, left).d, 'M400,18 C422.7,18 422.7,52 400,52 C264.7,52 129.3,52 -6,52 C-28.7,52 -28.7,18 -6,18');
+  assertSmooth(heldRoute(level, left), level, left);
+  // Let go with nothing else in the way, it keeps that shape.
+  assert.equal(wireRoute(level, left).d, heldRoute(level, left).d);
   // Nothing but its own two nodes shapes it.
   const between = { x: 150, y: 40, width: 100, height: 36 };
-  assert.ok(!wireRoute(level, left, false, [between]).d.includes(heldRoute(level, left).d));
+  assert.notEqual(wireRoute(level, left, false, [between]).d, heldRoute(level, left).d);
+  // Far below, its turns stay as narrow as their reach allows.
+  const deep = { x: 0, y: 900, width: 100, height: 36 };
+  const held = heldRoute(level, deep);
+  assertSmooth(held, level, deep);
+  assert.ok(Math.max(...sampled(held.curve).map(p => p.x)) <= 400 + turnReach.max * 3 / 4 + 0.01);
 });
 
 test('the nearest free spot is the least move up or down out of the way, in its own column however full', () => {
@@ -600,48 +702,26 @@ test('C1: fileFrames returns frames for clean multi-file bands, empty for single
   assert.equal(shown.has('decision.go'), true, 'untouched decision.go frame stays visible');
 });
 
-test('A2: busTrunks allocates parallel offset broadcast and aggregator trunks and routes whole attached orthogonal wires with obstacle fallback', () => {
-  const large = deriveGraph(largeModel());
-  const largeSizes = sizesOf(large);
-  const pos = organize(large, largeSizes);
-  const rects = new Map([...pos].map(([key, at]) => [key, rectAt(at, largeSizes.get(key)!)] as const));
-  const buses = busTrunks(large, rects);
-
-  // All 3 high-fan-out broadcast inputs get distinct parallel trunks separated by at least bus.laneGap.
-  const broadcastXs = ['fact:productTier', 'fact:applicantRegion', 'fact:referenceRateBps'].map(key => {
-    const x = buses.broadcast.get(key);
-    assert.ok(x !== undefined, `${key} has a broadcast trunk`);
-    return x;
-  }).sort((a, b) => a - b);
-  assert.ok(broadcastXs[1]! - broadcastXs[0]! >= bus.laneGap, 'first two broadcast trunks offset by laneGap');
-  assert.ok(broadcastXs[2]! - broadcastXs[1]! >= bus.laneGap, 'second and third broadcast trunks offset by laneGap');
-
-  // All 4 aggregator sink rules (>= 5 reads) get collector trunks.
-  for (const key of ['rule:RiskAssessment', 'rule:OfferTerms', 'rule:FinalDecision', 'rule:DecisionAudit']) {
-    assert.ok(buses.aggregator.has(key), `${key} has an aggregator trunk`);
+test('A2: every wire of an organized ruleset, hubs included, is one smooth run of cubics from port to port', () => {
+  for (const of of [graph, deriveGraph(largeModel())]) {
+    const ofSizes = sizesOf(of);
+    const rects = new Map([...organize(of, ofSizes)].map(([key, at]) => [key, rectAt(at, ofSizes.get(key)!)] as const));
+    const trunkOf = trunks(of, rects);
+    // Docked results belong to their rule's unit, as the canvas draws them.
+    const unitOf = new Map<string, string>();
+    for (const id of of.rules.keys()) for (const result of dockedResults(of, id, rects)) unitOf.set(result, ruleKey(id));
+    for (const edge of of.edges) {
+      const produce = edge.kind === 'produce';
+      const from = produce ? ruleKey(edge.rule) : factKey(edge.fact), to = produce ? factKey(edge.fact) : ruleKey(edge.rule);
+      const own = new Set([from, to, unitOf.get(from), unitOf.get(to)]);
+      const nodes = [...rects].flatMap(([key, rect]) => own.has(key) ? [] : [rect]);
+      const others = [...trunkOf].flatMap(([unit, trunk]) => own.has(unit) ? [] : [trunk]);
+      const source = rects.get(from)!, target = rects.get(to)!;
+      const route = wireRoute(source, target, produce, nodes, others);
+      const edgeOut = produce && (stacked(source, target) || route.curve.start.x !== source.x + source.width);
+      assertSmooth(route, source, target, edgeOut);
+    }
   }
-
-  // Verify port attachment and cornered shape on a broadcast wire and an aggregator wire.
-  const fromRect = rects.get('fact:applicantRegion')!;
-  const toRect = rects.get('rule:AgeEligible')!;
-  const trunkX = buses.broadcast.get('fact:applicantRegion')!;
-  const route = busWireRoute(fromRect, toRect, trunkX, [])!;
-  assert.ok(route, 'bus route produced');
-  assert.ok('corners' in route.shape, 'bus route uses cornered shape');
-  assert.equal(route.shape.radius, bus.radius);
-  assert.deepEqual(route.shape.corners[0], { x: fromRect.x + fromRect.width, y: fromRect.y + fromRect.height / 2 });
-  assert.deepEqual(route.shape.corners.at(-1), { x: toRect.x - arrow.length, y: toRect.y + toRect.height / 2 });
-  // Works cleanly with bentPath during Space-mode drags.
-  assert.equal(bentPath(route.shape, { x: 0, y: 0 }, { x: 0, y: 0 }), route.d);
-
-  // Graceful fallback to undefined (so caller falls back to wireRoute):
-  // 1) Span too narrow.
-  assert.equal(busWireRoute({ x: 0, y: 0, width: 100, height: 26 }, { x: 120, y: 80, width: 120, height: 36 }, 110, []), undefined);
-  // 2) Backward wire.
-  assert.equal(busWireRoute({ x: 400, y: 0, width: 100, height: 26 }, { x: 100, y: 80, width: 120, height: 36 }, 250, []), undefined);
-  // 3) Unrelated obstacle intersecting the vertical trunk segment.
-  const obstacle: Rect = { x: trunkX - 20, y: Math.min(fromRect.y, toRect.y), width: 40, height: Math.abs(toRect.y - fromRect.y) + 40 };
-  assert.equal(busWireRoute(fromRect, toRect, trunkX, [obstacle]), undefined);
 });
 
 test('D2: compact mode reduces organized vertical height while preserving valid docked v1 positions for folded facts', () => {

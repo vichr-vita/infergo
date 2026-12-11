@@ -298,13 +298,16 @@ screen size at any zoom. The delete question opens beside its node.
   under the pointer it grows to 12 px, fills with `--primary`, and shows cursor
   `crosshair`. Its hit area is 20 px.
 - A wire is a 1.5 px `--edge` line from the source's right edge to the target's
-  left edge, with a small arrowhead and no label. Forward wires are horizontal
-  curves; high-fan-out broadcast facts (4+ forward reads) and high-fan-in
-  aggregator rules (5+ forward reads) share parallel orthogonal vertical trunks
-  ("buses") with rounded corners when the corridor is clear, falling back to
-  curves otherwise. A wire into a result stacked under its rule is an elbow,
-  like a branch in a tree view. Backward wires turn with rounded corners. Wires
-  at rest paint under the nodes and never cross the nodes they join.
+  left edge, with a small arrowhead and no label. Every wire is one smooth
+  curve, with no straight leg ending in a corner: it leaves its port level (or
+  straight down or up out of a rule's edge, for a result) and arrives level.
+  Forward wires are horizontal S-curves, hubs' wires included, and bend over or
+  under a node in their way. A wire into a result stacked under its rule runs
+  down a short trunk and turns smoothly into the result, like a branch in a
+  tree view. A backward wire sweeps back in one curve when its target lies
+  well above or below, else turns round in narrow half turns along a lane
+  between or around the two nodes. Wires at rest paint under the nodes and
+  never cross the nodes they join.
 - Every wire is drawn whole, from port to port, at every zoom and during every
   drag: never cut into ends, never hidden at rest unless the author explicitly
   folds a high-degree hub (6+ fan-out or fan-in). A foldable hub carries a
@@ -492,8 +495,8 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   disc's edge. It is a copy of the wire stroked with radial gradients centred
   on the pointer, so a move of the pointer only moves their centre. No other
   wire changes, even where it crosses the disc, and with no wire in reach
-  nothing lights. Wires that run together at the nearest point, as bus wires
-  do along their trunk, are one line there and light together. A dimmed
+  nothing lights. Wires that run together at the nearest point, as the wires
+  into a rule's docked results do along their trunk, are one line there and light together. A dimmed
   wire, one faded by a hovered node, and one folded into its hub never
   light; a collapsed file's bundle lights as one wire. It is only a look: it
   changes no selection and takes no pointer events. It shows for a fine pointer over

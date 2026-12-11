@@ -158,16 +158,22 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   docked under or over it that only it produces (`dockedResults` in
   `src/graph/layout.ts`). Dragging a result moves only that result. The move
   saves every position once, when it ends.
-- Wire routes are computed in `src/graph/layout.ts`. A wire into a docked
-  result is an elbow down a trunk 6 units inside the rule's left edge
-  (`elbow`). A forward wire whose curve would cross a node bends to a level
-  lane 16 units clear of it, but only if the route stays 12 units from every
-  other node and trunk and is at most 1.35 times as long (`avoidSpacing`). A
-  backward wire leaves to the right, turns with 8 px corners, and runs through
-  the gap between the two nodes or 16 units above or below both
-  (`detourSpacing`); a route around nodes in its way may be up to 1.6 times as
-  long (`detourStretch`). Every wire is drawn whole at every zoom and during
-  every gesture. A wire that still runs under a node it does not join has
+- Wire routes are computed in `src/graph/layout.ts`. Every route is a
+  `Curve`, one run of cubic Béziers joined without a kink, so its path is an
+  `M` and then only `C` commands. A wire into a docked result runs down a
+  trunk 6 units inside the rule's left edge and makes a 12-unit quarter turn
+  into the port (`elbow`, `dockedCurve`); a result that cannot dock gets the
+  same start and turns onto a lane between the nodes (`branchCurve`). A
+  forward wire whose curve would cross a node bends to a level lane 16 units
+  clear of it, but only if the route stays 12 units from every other node,
+  trunk, and file frame's label and collapse button (which lie under the
+  wires and take clicks) and is at most 1.35 times as long (`avoidSpacing`). A backward wire
+  sweeps back in one curve when that keeps 6 units off every node; otherwise
+  it turns round in half turns through the gap between the two nodes or 16
+  units above or below both (`detourSpacing`), each turn reaching at most 48
+  units out however tall (`turnReach`); a route around nodes in its way may be
+  up to 1.6 times as long (`detourStretch`). Every wire is drawn whole at
+  every zoom and during every gesture. A wire that still runs under a node it does not join has
   `.crosses`; it, and a wire that is lit, selected, pointed at, in error, or on
   a cycle, is copied into `svg.graph-wires-top`, above the nodes.
 - The last pan and zoom are kept in `localStorage` under
@@ -257,8 +263,8 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   saved.
 - A wire is routed between its nodes' anchors (`#drawWires`, kept in
   `#routes`) and drawn bent to where they are now (`#bend`, `bentPath` in
-  `layout.ts`, which moves the points of the route's `shape` and never reads
-  a path string). A frame of motion only bends; it never routes. A drag
+  `layout.ts`, which moves the points of the route's `curve`, each joint with
+  the controls beside it, and never reads a path string). A frame of motion only bends; it never routes. A drag
   routes only the dragged node's own wires, around nothing but their own two
   nodes and with no corner (`heldRoute`), and every wire is routed again
   when it is let go

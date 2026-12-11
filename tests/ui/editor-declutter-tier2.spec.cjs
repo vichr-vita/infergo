@@ -1,5 +1,5 @@
 // Tier 2 decluttering: multi-file band layout + passive file frames (C1),
-// shared-trunk orthogonal bus routing (A2), and opt-in hub wire folding (A3).
+// smooth whole wires across high-fan-out and high-fan-in hubs (A2), and opt-in hub wire folding (A3).
 const { spawn } = require('node:child_process');
 const { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -150,8 +150,10 @@ test('C1: multi-file ruleset renders non-overlapping file frames, frame labels t
     }
 
     // Clicking a file frame label activates B2's file scope and dims non-scoped frames and rules.
+    // A wire may run across a label's middle, over the frame, so the click lands on its left end.
     const alphaLabel = page.locator('.graph-group-label[data-group-file="alpha.go"]');
-    await alphaLabel.click();
+    const labelEnd = { position: { x: 4, y: 8 } };
+    await alphaLabel.click(labelEnd);
     await expect(alphaLabel).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#files [data-file="alpha.go"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.graph-group[data-group="alpha.go"]')).toHaveClass(/active/);
@@ -160,7 +162,7 @@ test('C1: multi-file ruleset renders non-overlapping file frames, frame labels t
     await expect(ruleNode(page, 'AlphaOne')).not.toHaveClass(/dim/);
 
     // Clicking the same frame label again clears the scope.
-    await alphaLabel.click();
+    await alphaLabel.click(labelEnd);
     await expect(alphaLabel).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('.graph-group[data-group="beta.go"]')).not.toHaveClass(/dim/);
 
@@ -177,7 +179,7 @@ test('C1: multi-file ruleset renders non-overlapping file frames, frame labels t
   }
 });
 
-test('A2: high-fan-out broadcast and high-fan-in aggregator hubs route via whole attached orthogonal bus wires with parallel trunks', async ({ page }) => {
+test('A2: high-fan-out broadcast and high-fan-in aggregator hubs draw whole, attached, smooth curved wires', async ({ page }) => {
   const server = await startMultiFileEditor();
   try {
     await page.goto(server.url);
@@ -201,28 +203,16 @@ test('A2: high-fan-out broadcast and high-fan-in aggregator hubs route via whole
       expect(Math.hypot(wire.end.x - (middle.x - 6 * k), wire.end.y - middle.y), `${wire.edge} line reaches arrowhead`).toBeLessThan(1.5);
     }
 
-    // Broadcast hubs (region, tier) and aggregator hub (AssembleDecision) use orthogonal bus routing with distinct parallel trunks.
-    const busPaths = await page.locator('.graph-wires:not(.graph-wires-top) [data-route="bus"]').evaluateAll(groups =>
+    // Every wire, the broadcast hubs' (region, tier) and the aggregator's (AssembleDecision) included, is one smooth
+    // run of cubic Béziers: a single M and then only C commands, with no straight legs or cornered bends.
+    const paths = await page.locator('.graph-wires:not(.graph-wires-top) [data-edge]').evaluateAll(groups =>
       groups.map(group => ({ edge: group.dataset.edge, d: group.querySelector('.wire-line').getAttribute('d') })));
-    const regionBus = busPaths.filter(item => item.edge.startsWith('read:region>'));
-    const tierBus = busPaths.filter(item => item.edge.startsWith('read:tier>'));
-    const decisionBus = busPaths.filter(item => item.edge.endsWith('>AssembleDecision'));
-    expect(regionBus.length).toBeGreaterThanOrEqual(4);
-    expect(tierBus.length).toBeGreaterThanOrEqual(4);
-    expect(decisionBus.length).toBeGreaterThanOrEqual(5);
-
-    // Extract the vertical trunk X (first Q corner X) from orthogonal cornered paths and verify shared per-hub trunk & parallel offset.
-    const trunkXOf = d => {
-      const match = /Q(-?[\d.]+),/.exec(d);
-      return match ? Number(match[1]) : null;
-    };
-    const regionTrunks = [...new Set(regionBus.map(item => trunkXOf(item.d)).filter(v => v !== null))];
-    const tierTrunks = [...new Set(tierBus.map(item => trunkXOf(item.d)).filter(v => v !== null))];
-    const decisionTrunks = [...new Set(decisionBus.map(item => trunkXOf(item.d)).filter(v => v !== null))];
-    expect(regionTrunks).toHaveLength(1);
-    expect(tierTrunks).toHaveLength(1);
-    expect(decisionTrunks).toHaveLength(1);
-    expect(Math.abs(regionTrunks[0] - tierTrunks[0])).toBeGreaterThanOrEqual(8);
+    const smooth = /^M-?[\d.]+,-?[\d.]+( C-?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+)+$/;
+    for (const { edge, d } of paths) expect(d, `${edge} is one smooth curve`).toMatch(smooth);
+    expect(paths.filter(item => item.edge.startsWith('read:region>')).length).toBeGreaterThanOrEqual(4);
+    expect(paths.filter(item => item.edge.startsWith('read:tier>')).length).toBeGreaterThanOrEqual(4);
+    expect(paths.filter(item => item.edge.endsWith('>AssembleDecision')).length).toBeGreaterThanOrEqual(5);
+    await expect(page.locator('[data-route]')).toHaveCount(0);
   } finally {
     expect(await server.stop()).toBe(0);
   }
@@ -278,7 +268,10 @@ test('A3: foldable hubs show degree badges without truncation, fold/unfold resti
     // Selecting downstream rule FinalSummary unfurls transitive lineage wires through the folded hub.
     await ruleNode(page, 'FinalSummary').click();
     await expect(regionWire).not.toHaveClass(/hub-folded/);
-    await page.mouse.click(empty.x, empty.y);
+    // Selecting opens the inspector and moves the view, so the empty spot is found again once it has come to rest.
+    await nodeBoxesAtRest(page);
+    const emptyBesideSelection = await emptySpot(page);
+    await page.mouse.click(emptyBesideSelection.x, emptyBesideSelection.y);
     await expect.poll(() => page.locator('.graph-wires:not(.graph-wires-top) .wire.hub-folded').count()).toBe(6);
 
     // Folded state persists across page reload via localStorage (infergo.prefs:...).
