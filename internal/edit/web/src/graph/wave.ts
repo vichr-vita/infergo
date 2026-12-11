@@ -24,9 +24,12 @@
 // crosses the graph a layer at a time. It is a function of the wires alone,
 // so a folded hub's wires, a compact rule, and a collapsed file's bundle carry
 // the wave on like any other wire: the wave goes through what is drawn and
-// never waits for what is not. Wires along one bus trunk travel at one speed,
-// leaving together from a broadcast fact and arriving together at an
-// aggregating rule, so their lights run along the trunk as one. A wire added
+// never waits for what is not. The wires into a rule's docked results run
+// down one trunk out of the rule (layout.ts, `dockedCurve`), and their lights
+// move at one speed, so they run down it as one light and part only where
+// each wire turns into its result. Other wires share no more than a port, and
+// leave or reach it level, so they part within a few units; each keeps its own
+// time. A wire added
 // during a wave waits for the next one, and a wire removed simply goes out.
 //
 // How it is drawn, and why. Each frame draws the stretch of every wire in
@@ -85,8 +88,8 @@ export const waveLook = {
   core: [1, 0.75, 0.3, 0] as readonly number[],
 };
 
-/** A wire as the wave sees it: the nodes it joins, its length, and whether it runs on a bus trunk out of its source or into its target. */
-export type WaveWire = { key: string; from: string; to: string; length: number; bus?: 'out' | 'in' };
+/** A wire as the wave sees it: the nodes it joins, its length, and the trunk it runs down with others, if any (any name the wires on it share). */
+export type WaveWire = { key: string; from: string; to: string; length: number; trunk?: string };
 
 /** When the wave leaves a wire's source and how long it takes to reach its target, in seconds from the wave's start. */
 export type WaveTiming = { start: number; duration: number };
@@ -104,9 +107,9 @@ export function travelTime(length: number): number {
  * The wave through `wires`, `speed` times faster than its own pace. Every
  * node no wire comes into sends it at once; any other sends it
  * `waveLook.through` after the last wire into it has brought it. A wire
- * carries it from the time its source sends it, in its travel time, except that wires on one bus trunk share a speed (that of
- * their mean length), and those arriving at one node on a trunk all arrive
- * when the last of them could. Wires that close a cycle, which a ruleset
+ * carries it from the time its source sends it, in its travel time, except
+ * that the light on wires down one trunk moves at one speed (that of their
+ * mean length), so it is at one point of the trunk on all of them. Wires that close a cycle, which a ruleset
  * should not have, cannot all wait for each other: the node of a cycle that
  * would be ready first is sent on without them.
  */
@@ -120,30 +123,29 @@ export function waveSchedule(wires: readonly WaveWire[], speed = 1): WaveSchedul
     (into.get(wire.to) ?? into.set(wire.to, []).get(wire.to)!).push(wire);
     (out.get(wire.from) ?? out.set(wire.from, []).get(wire.from)!).push(wire);
   }
-  // Each wire's travel time; a trunk's wires at one speed.
+  // Each wire's travel time; a trunk's wires at one speed. The light's centre runs `waveLook.radius` past each end
+  // (Wave.#draw), so that is the distance a speed is over.
   const duration = new Map<string, number>();
   const trunks = new Map<string, WaveWire[]>();
   for (const wire of wires) {
-    if (!wire.bus) { duration.set(wire.key, travelTime(wire.length) / speed); continue; }
-    const trunk = `${wire.bus}:${wire.bus === 'out' ? wire.from : wire.to}`;
-    (trunks.get(trunk) ?? trunks.set(trunk, []).get(trunk)!).push(wire);
+    if (!wire.trunk) { duration.set(wire.key, travelTime(wire.length) / speed); continue; }
+    (trunks.get(wire.trunk) ?? trunks.set(wire.trunk, []).get(wire.trunk)!).push(wire);
   }
+  const run = (length: number) => length + 2 * waveLook.radius;
   for (const members of trunks.values()) {
     const mean = members.reduce((sum, wire) => sum + wire.length, 0) / members.length;
-    const pace = mean / travelTime(mean);
-    for (const wire of members) duration.set(wire.key, (pace > 0 ? wire.length / pace : travelTime(wire.length)) / speed);
+    const pace = run(mean) / travelTime(mean);
+    for (const wire of members) duration.set(wire.key, run(wire.length) / pace / speed);
   }
 
   const timings = new Map<string, WaveTiming>();
   const sent = new Map<string, number>();
   const waiting = new Map<string, number>();
   for (const node of nodes) waiting.set(node, into.get(node)?.length ?? 0);
-  // When each wire into `node` arrives, from the sources already sent: on a trunk into it, all with the last.
+  // When each wire into `node` arrives, from the sources already sent.
   const arrivals = (node: string) => {
     const ready = (into.get(node) ?? []).filter(wire => sent.has(wire.from));
     const arrive = new Map(ready.map(wire => [wire.key, sent.get(wire.from)! + duration.get(wire.key)!]));
-    const trunk = Math.max(-Infinity, ...ready.filter(wire => wire.bus === 'in').map(wire => arrive.get(wire.key)!));
-    for (const wire of ready) if (wire.bus === 'in') arrive.set(wire.key, trunk);
     return { ready, arrive };
   };
   const send = (node: string, at: number) => {
@@ -236,8 +238,8 @@ export function litAt(wave: WaveSchedule, time: number): { key: string; share: n
 
 /** What the wave needs from the canvas: the wires drawn now, and whether it is moving nodes. */
 export interface WaveStage {
-  /** Every wire drawn now, with its path; `bus` for one on a bus trunk out of its source or into its target. */
-  wires(): Iterable<{ key: string; from: string; to: string; d: string; bus?: 'out' | 'in' }>;
+  /** Every wire drawn now, with its path; `trunk` names the trunk a wire runs down with others, if any. */
+  wires(): Iterable<{ key: string; from: string; to: string; d: string; trunk?: string }>;
   /** Wire `key`'s path as drawn now and how strongly the wave lights it, from 0 (not at all) to 1, if it is still drawn. */
   wire(key: string): { d: string; strength: number } | undefined;
   /** Whether the canvas is moving nodes or the author is dragging: the wave holds meanwhile. */
@@ -382,7 +384,7 @@ export class Wave {
       if (this.#clock < rest) { this.#after(rest - this.#clock); return; }
       this.#clock = 0;
       this.#first = false;
-      const wires = [...this.#stage.wires()].map(({ key, from, to, d, bus }) => ({ key, from, to, bus, length: pathLength(d) }));
+      const wires = [...this.#stage.wires()].map(({ key, from, to, d, trunk }) => ({ key, from, to, trunk, length: pathLength(d) }));
       this.#wave = waveSchedule(wires, effects().waveSpeed);
     }
     if (this.#clock >= this.#wave.length) {

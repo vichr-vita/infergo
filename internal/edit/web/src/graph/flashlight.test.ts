@@ -40,8 +40,8 @@ test('only the nearest wire within reach lights, even when another also comes wi
   assert.deepEqual(nearestWire({ x: 95, y: 5 }, [['diagonal', diagonal]], 70)?.keys, ['diagonal']);
 });
 
-test('wires that run together where the pointer is, like the wires of a bus on their trunk, light together', () => {
-  // Two bus wires share a stub and a trunk at x = 100, then part for their targets.
+test('wires that run together where the pointer is, like the wires down the trunk to docked results, light together', () => {
+  // Two wires share a stub and a trunk at x = 100, then part for their targets.
   const high = polylineOf('M0,0 L100,0 L100,-80 L200,-80'), low = polylineOf('M0,0 L100,0 L100,80 L200,80');
   const wires = [['high', high], ['low', low]] as const;
   assert.deepEqual(nearestWire({ x: 50, y: 10 }, wires, 72)?.keys, ['high', 'low']);

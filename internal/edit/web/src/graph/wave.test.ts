@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { litAt, pathLength, pointAlong, travelTime, waveLook, waveSchedule, type WaveWire } from './wave';
 
-const wire = (from: string, to: string, length = waveLook.reach, bus?: 'out' | 'in'): WaveWire => ({ key: `${from}>${to}`, from, to, length, bus });
+const wire = (from: string, to: string, length = waveLook.reach, trunk?: string): WaveWire => ({ key: `${from}>${to}`, from, to, length, trunk });
 const end = (timing: { start: number; duration: number } | undefined) => timing!.start + timing!.duration;
 const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 1e-9, `${what}: ${actual}, not ${expected}`);
 
@@ -36,22 +36,25 @@ test('a layer lights only after the one before it, and the wave is over, and dar
   near(travelTime(1), waveLook.wireTime * waveLook.scale[0], 'a short wire');
 });
 
-test('wires on one trunk travel at one speed: out of a broadcast fact they leave together, into an aggregating rule they arrive together', () => {
+test('the lights down one trunk, into a rule\'s docked results, are at one point of it on every wire; other wires keep their own time', () => {
+  const radius = waveLook.radius;
   const wave = waveSchedule([
-    wire('in', 'fact'), wire('fact', 'x', 2 * waveLook.reach, 'out'), wire('fact', 'y', 4 * waveLook.reach, 'out'),
-    wire('early', 'sum', 3 * waveLook.reach, 'in'), wire('in', 'mid'), wire('mid', 'late'), wire('late', 'sum', waveLook.reach, 'in'),
+    wire('in', 'rule'), wire('rule', 'short', 30, 'rule:below'), wire('rule', 'long', 90, 'rule:below'),
+    wire('in', 'x', 2 * waveLook.reach), wire('in', 'y', 4 * waveLook.reach),
   ]);
-  const x = wave.wires.get('fact>x')!, y = wave.wires.get('fact>y')!;
-  assert.equal(x.start, y.start);
-  near(y.duration, 2 * x.duration, 'one speed');
-  const early = wave.wires.get('early>sum')!, late = wave.wires.get('late>sum')!;
-  near(end(early), end(late), 'arrive together');
-  near(early.duration, 3 * late.duration, 'one speed');
-  assert.ok(early.start > 0, 'the early wire waits at its source');
+  const short = wave.wires.get('rule>short')!, long = wave.wires.get('rule>long')!;
+  assert.equal(short.start, long.start);
+  // The light's centre runs from `radius` before a wire's start to `radius` past its end (Wave.#draw).
+  const centre = (timing: { start: number; duration: number }, length: number, time: number) =>
+    -radius + (time - timing.start) / timing.duration * (length + 2 * radius);
+  for (const time of [0.05, 0.2, 0.35]) near(centre(short, 30, short.start + time), centre(long, 90, long.start + time), `at ${time} s`);
+  // Off a trunk, a wire's time follows its own length, even out of one node.
+  near(wave.wires.get('in>x')!.duration, travelTime(2 * waveLook.reach), 'x');
+  near(wave.wires.get('in>y')!.duration, travelTime(4 * waveLook.reach), 'y');
 });
 
 test('a faster wave keeps its order and takes that many times less time throughout', () => {
-  const wires = [wire('a', 'r1'), wire('b', 'r1', 300), wire('r1', 'f'), wire('f', 'sum', 200, 'in'), wire('a', 'sum', 50, 'in')];
+  const wires = [wire('a', 'r1'), wire('b', 'r1', 300), wire('r1', 'f'), wire('f', 'sum', 200), wire('r1', 'res', 40, 'r1:below'), wire('r1', 'res2', 70, 'r1:below')];
   const usual = waveSchedule(wires), fast = waveSchedule(wires, 4);
   near(fast.length, usual.length / 4, 'the whole wave');
   for (const [key, { start, duration }] of usual.wires) {

@@ -263,6 +263,11 @@ test('in Space every node floats around its anchor at rest with its wires on it,
   expect(await positions(page)).toEqual(anchors);
   expect((await motion(page)).running).toBe(false);
   expectAttached(await drawnWires(page), (await transform(page)).k, floatLag);
+  // Bent to their floating ends, the wires are still each one smooth run of cubic Béziers (bentPath).
+  const smooth = /^M-?[\d.]+,-?[\d.]+( C-?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+)+$/;
+  for (const d of await page.locator('.graph-wires:not(.graph-wires-top) [data-edge] .wire-line').evaluateAll(lines => lines.map(line => line.getAttribute('d')))) {
+    expect(d).toMatch(smooth);
+  }
 
   // Selected, a rule eases onto its anchor and holds still there, and so does the result docked under it.
   const rule = await centre(ruleNode(page, 'BaseBonus'));

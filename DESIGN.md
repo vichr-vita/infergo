@@ -310,13 +310,16 @@ screen size at any zoom. The delete question opens beside its node.
   `crosshair`. Its hit area is 20 px.
 - A wire is a 1.5 px `--edge` line from the source's right edge to the target's
   left edge, with a small arrowhead (only a hint in Space mode, where a wave of
-  light shows the direction) and no label. Forward wires are horizontal
-  curves; high-fan-out broadcast facts (4+ forward reads) and high-fan-in
-  aggregator rules (5+ forward reads) share parallel orthogonal vertical trunks
-  ("buses") with rounded corners when the corridor is clear, falling back to
-  curves otherwise. A wire into a result stacked under its rule is an elbow,
-  like a branch in a tree view. Backward wires turn with rounded corners. Wires
-  at rest paint under the nodes and never cross the nodes they join.
+  light shows the direction) and no label. Every wire is one smooth
+  curve, with no straight leg ending in a corner: it leaves its port level (or
+  straight down or up out of a rule's edge, for a result) and arrives level.
+  Forward wires are horizontal S-curves, hubs' wires included, and bend over or
+  under a node in their way. A wire into a result stacked under its rule runs
+  down a short trunk and turns smoothly into the result, like a branch in a
+  tree view. A backward wire sweeps back in one curve when its target lies
+  well above or below, else turns round in narrow half turns along a lane
+  between or around the two nodes. Wires at rest paint under the nodes and
+  never cross the nodes they join.
 - Every wire is drawn whole, from port to port, at every zoom and during every
   drag: never cut into ends, never hidden at rest unless the author explicitly
   folds a high-degree hub (6+ fan-out or fan-in). A foldable hub carries a
@@ -497,7 +500,8 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   phase of its own, so no two cards move in step. A rule and the results
   docked under it float as one. Nothing turns or tilts, the text stays
   sharp enough to read, and the saved position never changes. The card's
-  dust floats with it and its wires stay on its ports. A card the author is
+  dust floats with it and its wires stay on its ports, each still one smooth
+  curve that bends with its two cards as it does in a drag. A card the author is
   working with holds still: selected, pressed or dragged with what it
   carries, being renamed, or at either end of a wire in hand, it eases onto
   its anchor in 0.5 s, and when let go it eases back into its float. The
@@ -532,8 +536,8 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   disc's edge. It is a copy of the wire stroked with radial gradients centred
   on the pointer, so a move of the pointer only moves their centre. No other
   wire changes, even where it crosses the disc, and with no wire in reach
-  nothing lights. Wires that run together at the nearest point, as bus wires
-  do along their trunk, are one line there and light together. A dimmed
+  nothing lights. Wires that run together at the nearest point, as the wires
+  into a rule's docked results do along their trunk, are one line there and light together. A dimmed
   wire, one faded by a hovered node, and one folded into its hub never
   light; a collapsed file's bundle lights as one wire. It is only a look: it
   changes no selection and takes no pointer events. It shows for a fine pointer over
@@ -549,9 +553,9 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   starts 1.5 s after the sky comes alive. There is one wave at a time. A
   wire takes about 0.65 s to carry it, from 0.4 s for the shortest to 1.6 s
   for the longest (the square root of its length, 0.65 s at 100 units), so
-  a wave crosses the bonus ruleset in about 16 s. Wires on one
-  bus trunk travel at one speed and leave or arrive together, so their
-  lights run along the trunk as one. The light is the flashlight's, a 2 px
+  a wave crosses the bonus ruleset in about 16 s. The wires into a rule's
+  docked results carry it at one speed, so it runs down their trunk as one
+  light and parts where each turns into its result. The light is the flashlight's, a 2 px
   `--wire-light` core in an 8 px `--primary` glow, 44 units around a point
   that comes out of the source node and goes into the target, at 65% of the
   flashlight's strength so the pointer's light still stands out. A wire
