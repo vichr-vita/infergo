@@ -31,7 +31,7 @@ test('a layer lights only after the one before it, and the wave is over, and dar
   assert.deepEqual(halfway.map(({ key }) => key), ['f>r2']);
   near(halfway[0]!.share, 0.5, 'halfway along');
   assert.deepEqual(lit(wave.length), []);
-  assert.deepEqual(lit(wave.length + waveLook.rest), []);
+  assert.deepEqual(lit(wave.length + 5), []);
   // A short wire is quicker, but never more than the least share of the usual time.
   near(travelTime(1), waveLook.wireTime * waveLook.scale[0], 'a short wire');
 });
@@ -48,6 +48,16 @@ test('wires on one trunk travel at one speed: out of a broadcast fact they leave
   near(end(early), end(late), 'arrive together');
   near(early.duration, 3 * late.duration, 'one speed');
   assert.ok(early.start > 0, 'the early wire waits at its source');
+});
+
+test('a faster wave keeps its order and takes that many times less time throughout', () => {
+  const wires = [wire('a', 'r1'), wire('b', 'r1', 300), wire('r1', 'f'), wire('f', 'sum', 200, 'in'), wire('a', 'sum', 50, 'in')];
+  const usual = waveSchedule(wires), fast = waveSchedule(wires, 4);
+  near(fast.length, usual.length / 4, 'the whole wave');
+  for (const [key, { start, duration }] of usual.wires) {
+    near(fast.wires.get(key)!.start, start / 4, `${key} starts`);
+    near(fast.wires.get(key)!.duration, duration / 4, `${key} travels`);
+  }
 });
 
 test('a cycle never holds the wave up for good', () => {

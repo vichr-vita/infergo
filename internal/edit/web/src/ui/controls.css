@@ -109,6 +109,44 @@
   .switch::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; translate: -50% -50%; }
 }
 
+/* A choice of a few: a row of segments, each a label around a visually hidden native radio, so the arrow keys move
+   through them. The chosen one takes the --accent fill, an --input edge, and the foreground; the others are muted. */
+.segmented {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+.segment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  font: 500 var(--text-2xs)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms, color 120ms;
+}
+.segment:hover { color: var(--foreground); }
+.segment:has(:checked) { background: var(--accent); box-shadow: inset 0 0 0 1px var(--input); color: var(--foreground); }
+.segment:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
+.segment:has(:disabled) { opacity: 0.5; cursor: not-allowed; }
+.segment:has(:disabled):hover { color: var(--muted-foreground); }
+@media (pointer: coarse) {
+  .segment::after { content: ""; position: absolute; left: 50%; top: 50%; width: 100%; height: 44px; translate: -50% -50%; }
+}
+
 .mono { font-family: var(--font-mono); }
 
 .badge {

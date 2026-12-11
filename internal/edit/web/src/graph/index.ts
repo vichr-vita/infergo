@@ -63,6 +63,7 @@ import { Wave } from './wave';
 import { besideBox, clampBox, clearOf, fitTransform, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
 import { currentTheme } from '../theme';
+import { effects } from '../effects';
 
 declare global {
   interface Window {
@@ -75,8 +76,8 @@ declare global {
       positions(): Record<string, Point>; transform(): Transform; truncated(): string[]; tier(): Tier;
       /** Whether the frame loop is running, the frames it has drawn since the page opened, and each node's offset from its anchor now. */
       motion(): { running: boolean; frames: number; offsets: Record<string, Point> };
-      /** Whether nodes float (Space mode), whether the float stands still with the sky, and how far each node floats for its wires now. */
-      float(): { on: boolean; still: boolean; offsets: Record<string, Point> };
+      /** Whether nodes float (Space mode) and whether stepped, whether the float stands still with the sky, and how far each node floats for its wires now. */
+      float(): { on: boolean; stepped: boolean; still: boolean; offsets: Record<string, Point> };
       /** The keys of the wires the wave through the wires (wave.ts) lights now. */
       wave(): string[];
     };
@@ -480,7 +481,7 @@ class Canvas implements CanvasCommands {
     return this.#motion.snapshot();
   }
 
-  float(): { on: boolean; still: boolean; offsets: Record<string, Point> } {
+  float(): { on: boolean; stepped: boolean; still: boolean; offsets: Record<string, Point> } {
     return this.#float.snapshot();
   }
 
@@ -2232,16 +2233,16 @@ class Canvas implements CanvasCommands {
     return { d, strength };
   }
 
-  /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Light mode asks for no frame. */
+  /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Light mode, or the flashlight turned off in Settings, asks for no frame. */
   #aimFlashlight() {
-    if (this.#aimFrame !== undefined || (!this.#flashlight.lit && (!this.#pointer || currentTheme() !== 'space'))) return;
+    if (this.#aimFrame !== undefined || (!this.#flashlight.lit && (!this.#pointer || currentTheme() !== 'space' || !effects().flashlight))) return;
     this.#aimFrame = requestAnimationFrame(() => { this.#aimFrame = undefined; this.#lightNearestWire(); });
   }
 
   /**
    * Lights the wire nearest the pointer, inside the flashlight's disc
-   * (flashlight.ts), or none when no wire comes within it. Only in Space mode,
-   * for a fine pointer over the canvas, and never while something is moving or
+   * (flashlight.ts), or none when no wire comes within it. Only in Space mode
+   * with the flashlight on in Settings (effects.ts), for a fine pointer over the canvas, and never while something is moving or
    * dragged, panned, or held: the light would slide along a wire that moves
    * under it. A wire dimmed (by a selection, Find, a file scope, a hovered
    * node) or folded into its hub is never lit; a collapsed file's bundle is
@@ -2250,7 +2251,7 @@ class Canvas implements CanvasCommands {
   #lightNearestWire() {
     const pointer = this.#pointer;
     const idle = !this.#busy() && !this.#store.state.held && !this.#viewport.classList.contains('panning');
-    if (!pointer || currentTheme() !== 'space' || !finePointer.matches || !idle) { this.#flashlight.hide(); return; }
+    if (!pointer || currentTheme() !== 'space' || !effects().flashlight || !finePointer.matches || !idle) { this.#flashlight.hide(); return; }
     const at = this.#view.toGraph(pointer);
     const reach = flashlight.radius / this.#view.transform.k;
     const polylines = new Map<string, { d: string; polyline: Polyline }>();
@@ -2580,6 +2581,7 @@ class Canvas implements CanvasCommands {
       this.#aimFlashlight();
     }, { passive: true });
     this.#viewport.addEventListener('pointerleave', () => { this.#pointer = undefined; this.#aimFlashlight(); });
+    document.addEventListener('infergo:effects', () => this.#aimFlashlight());
 
     // A fact pulled out of its port and released on empty canvas starts a rule that reads it.
     this.#viewport.addEventListener('infergo:drop', event => {

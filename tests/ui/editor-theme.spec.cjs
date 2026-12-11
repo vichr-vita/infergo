@@ -327,3 +327,80 @@ test('in Space mode a wave of light leaves the sources first and runs on through
   expect(await lit()).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('Settings turn the float and the wave off at once, keep the choice over a reload, and Reset brings back the defaults', async ({ page, editor }) => {
+  const errors = await open(page, editor, 'dark');
+  const float = () => page.evaluate(() => window.infergoCanvas.float());
+  const lit = () => page.evaluate(() => window.infergoCanvas.wave());
+  /** Animations running on the nodes: the smooth float's loops and eases. */
+  const running = () => page.evaluate(() => [...document.querySelectorAll('.graph-nodes .node')].flatMap(node => node.getAnimations()).filter(animation => animation.playState === 'running').length);
+  const button = page.locator('[data-action="settings"]');
+  const panel = page.locator('#settings-popover');
+  const segment = (setting, text) => panel.locator(`[data-setting="${setting}"] .segment`, { hasText: text });
+  const waveSwitch = panel.locator('[data-setting="wave"]');
+
+  expect(await float()).toMatchObject({ on: true, stepped: false });
+  await expect.poll(async () => (await lit()).length).toBeGreaterThan(0);
+
+  // The popover opens on the float's choice; the arrow keys move through the choices.
+  await button.click();
+  await expect(panel).toBeVisible();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.locator('[data-setting="float"] input:checked')).toBeFocused();
+  await expect(panel.locator('[data-setting="float"] input:checked')).toHaveValue('smooth');
+
+  // Stepped: no animation runs, and a card moves only on the sky's beat, three times a second.
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => (await float()).stepped).toBe(true);
+  await expect.poll(running).toBe(0);
+  const moves = await page.evaluate(() => new Promise(resolve => {
+    const node = document.querySelector('.graph-nodes .node');
+    const times = [];
+    let last = node.style.translate;
+    const start = performance.now();
+    const sample = () => {
+      const now = performance.now();
+      if (node.style.translate !== last) { last = node.style.translate; times.push(now); }
+      if (now - start < 2500) requestAnimationFrame(sample); else resolve(times);
+    };
+    sample();
+  }));
+  expect(moves.length).toBeGreaterThanOrEqual(4);
+  expect(moves.length).toBeLessThanOrEqual(9);
+  for (let i = 1; i < moves.length; i++) expect(moves[i] - moves[i - 1], 'a beat apart').toBeGreaterThan(250);
+
+  // Off: the cards rest on their anchors at once, and so do their wires.
+  await segment('float', 'Off').click();
+  await expect.poll(float).toMatchObject({ on: false, offsets: {} });
+  expect(await running()).toBe(0);
+  // The wave goes out at once and stays out.
+  await waveSwitch.click();
+  await expect(waveSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(panel.locator('[data-setting="waveRate"] input').first()).toBeDisabled();
+  await expect.poll(lit).toEqual([]);
+  await page.waitForTimeout(600);
+  expect(await lit()).toEqual([]);
+
+  // A reload keeps both, before the first wave would have started.
+  await page.reload();
+  await ready(page);
+  expect(await float()).toMatchObject({ on: false });
+  await page.waitForTimeout(2500);
+  expect(await lit()).toEqual([]);
+  await button.click();
+  await expect(panel.locator('[data-setting="float"] input:checked')).toHaveValue('off');
+  await expect(waveSwitch).toHaveAttribute('aria-checked', 'false');
+
+  // Reset: everything is as it was, and nothing is kept.
+  await panel.locator('[data-action="reset-effects"]').click();
+  await expect.poll(float).toMatchObject({ on: true, stepped: false });
+  await expect(waveSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(panel.locator('[data-setting="float"] input:checked')).toHaveValue('smooth');
+  await expect.poll(async () => (await lit()).length).toBeGreaterThan(0);
+  expect(await page.evaluate(() => localStorage.getItem('infergo.effects'))).toBeNull();
+  // Esc closes it and gives the focus back to its button.
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(button).toBeFocused();
+  expect(errors).toEqual([]);
+});

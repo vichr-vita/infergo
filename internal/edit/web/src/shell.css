@@ -151,6 +151,17 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 .problems-empty { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; color: var(--muted-foreground); font-size: var(--text-xs); }
 .problems-empty > svg { color: var(--success-foreground); }
 
+/* Settings (settings.ts): the Space mode effects, in groups split by 1 px borders. A setting's label and hint sit
+   left of its switch, or over its segments. */
+.settings-popover { width: min(300px, calc(100vw - 16px)); }
+.settings-group { padding: 4px 0; border-top: 1px solid var(--border); }
+.setting { display: flex; align-items: center; gap: 12px; padding: 4px 8px; }
+.setting-choice { flex-direction: column; align-items: stretch; gap: 4px; }
+.setting-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.setting-label { font-size: var(--text-xs); line-height: 16px; }
+.setting-hint { color: var(--muted-foreground); font-size: var(--text-2xs); line-height: 16px; overflow-wrap: anywhere; }
+.settings-foot { display: flex; justify-content: flex-end; padding: 4px 4px 0; border-top: 1px solid var(--border); }
+
 /* ---- Toast ------------------------------------------------------------------------ */
 
 /* While the inspector is a bottom sheet, main.ts lifts the toast above it with --toast-lift; while it is a panel,
