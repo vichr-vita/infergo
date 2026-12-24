@@ -392,8 +392,9 @@ export class Wave {
     this.#since = now;
   }
 
+  /** Steps again in `seconds`, rounded up to a whole millisecond: a step that comes early only sets another timer, for ever on a test's clock that stands still. */
   #after(seconds: number) {
-    this.#timer = window.setTimeout(() => { this.#timer = undefined; this.#step(); }, Math.max(0, seconds) * 1000);
+    this.#timer = window.setTimeout(() => { this.#timer = undefined; this.#step(); }, Math.ceil(Math.max(0, seconds) * 1000));
   }
 
   /** One frame of the waves, or the start of the next, and the timer of the next. Busy, it puts its lights out and waits for a beat. */
