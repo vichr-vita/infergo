@@ -133,6 +133,11 @@ h1, h2, h3, p { margin: 0; font: inherit; }
   .topbar[data-find-open] .topbar-actions, .topbar[data-find-open] .find, .topbar[data-find-open] .find-field { flex: 1 1 auto; }
   .topbar[data-find-open] .find-field .field { width: 100%; }
 }
+@media (max-width: 340px) {
+  /* The field gives its magnifier's place to what is typed. */
+  .find-field > svg { display: none; }
+  .find-field .field { padding-left: 8px; padding-right: 32px; }
+}
 
 /* ---- Popovers the top bar opens ------------------------------------------------ */
 

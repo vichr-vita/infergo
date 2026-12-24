@@ -173,6 +173,135 @@ test('darkness closes in on the switch from the far corners, and light opens out
   expect(errors).toEqual([]);
 });
 
+/**
+ * Presses the switch on a paused clock and stops `ms` later, with both modes on the page. Returns `agree`, which
+ * runs the clock on by each of `steps` and expects the switch's empty track to be as light as the page under it.
+ */
+async function pausedEclipse(page, ms) {
+  const box = await toggle(page).boundingBox();
+  const spots = [{ x: Math.round(box.x + box.width - 14), y: Math.round(box.y + box.height / 2) }, { x: Math.round(box.x + box.width / 2), y: 64 }];
+  const picture = async run => { await page.clock.runFor(run); await lightChanging(page); await page.waitForTimeout(150); };
+  const start = await theme(page) === 'light' ? 700 : 2650;
+  await toggle(page).evaluate(button => button.click());
+  await picture(start);
+  await page.clock.runFor(ms - start);
+  const agree = async (what, ...steps) => {
+    for (const step of steps) {
+      await page.clock.runFor(step);
+      const [track, around] = await brightness(page, spots);
+      expect(Math.abs(track - around), `${what}, ${step} ms on: the track is ${track.toFixed(0)}, the page ${around.toFixed(0)}`).toBeLessThan(25);
+    }
+  };
+  return { agree, picture };
+}
+
+/** Opens the editor in `scheme` with nothing moving, on a clock that stands still. */
+async function openPaused(page, editor, scheme) {
+  await page.clock.install();
+  const errors = await open(page, editor, scheme);
+  await atRest(page);
+  await page.mouse.move(700, 600);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
+  return errors;
+}
+
+/** Runs the paused clock to the end of the eclipse. */
+async function finish(page) {
+  await page.clock.runFor(5000);
+  await landed(page);
+}
+
+for (const [from, to, ms] of [['light', 'space', 1200], ['space', 'light', 3100]]) {
+  test(`the switch is as light as the page around it when the author cuts the change to ${to} short, and turns it round`, async ({ page, editor }) => {
+    const errors = await openPaused(page, editor, from === 'light' ? 'light' : 'dark');
+    // The author moves the canvas half-way through the change, so the picture fades and the page is in the new mode early.
+    const { agree, picture } = await pausedEclipse(page, ms);
+    await agree('before the wheel', 1);
+    await page.mouse.wheel(0, 1);
+    await agree('after the wheel', 60, 60, 60, 120);
+    // Turned round now, the page needs a second picture, of the mode it is in.
+    await toggle(page).evaluate(button => button.click());
+    await picture(20);
+    await agree('turned round', 40, 60, 60, 200);
+    await finish(page);
+    expect(await theme(page)).toBe(from);
+    expect(errors).toEqual([]);
+  });
+
+  test(`the switch is as light as the page around it when a resize ends the change to ${to}`, async ({ page, editor }) => {
+    const errors = await openPaused(page, editor, from === 'light' ? 'light' : 'dark');
+    const { agree } = await pausedEclipse(page, ms);
+    // The browser itself drops the picture of a page that changes size.
+    await page.setViewportSize({ width: 1440, height: 880 });
+    await page.waitForTimeout(150);
+    await agree('resized', 40, 200, 300);
+    await finish(page);
+    expect(await theme(page)).toBe(to);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a modifier key alone does not cut the change of light short', async ({ page, editor }) => {
+  await openPaused(page, editor, 'light');
+  await pausedEclipse(page, 1000);
+  for (const key of ['Shift', 'Control', 'Alt', 'Meta']) await page.keyboard.press(key);
+  await page.clock.runFor(350);
+  // Still one gradient, from the switch to the far corner.
+  const box = await toggle(page).boundingBox();
+  const [near, corner] = await brightness(page, [{ x: Math.round(box.x + box.width / 2), y: 70 }, { x: 20, y: 640 }]);
+  expect(near).toBeGreaterThan(corner + 40);
+});
+
+test('a menu lies over the switch and takes the clicks there, at rest and while the light changes', async ({ page, editor }) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  const errors = await open(page, editor, 'light');
+  await atRest(page);
+  await showNode(page, 'rule:BaseBonus');
+  const box = await toggle(page).boundingBox();
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const name = ruleNode(page, 'BaseBonus').locator('.node-name');
+  const menu = page.locator('.menu');
+  /** Pans the rule to where its menu has room only upwards and to the left, over the switch, with nothing selected. */
+  const place = async () => {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#inspector')).toBeHidden();
+    const from = await centre(name), empty = await emptySpot(page);
+    await drag(page, empty, { x: empty.x + middle.x + 55 - from.x, y: empty.y + 215 - from.y });
+  };
+  const onTop = () => page.evaluate(({ x, y }) => { const hit = document.elementFromPoint(x, y); return hit?.closest('.menu') ? 'menu' : hit?.closest('button')?.dataset.action; }, middle);
+
+  const openMenu = async () => {
+    const at = await centre(name);
+    await page.mouse.click(at.x, at.y, { button: 'right' });
+    await expect(menu).toBeVisible();
+    const over = await menu.boundingBox();
+    expect(over.x < middle.x && over.x + over.width > middle.x && over.y < middle.y, 'the menu reaches over the switch').toBe(true);
+  };
+  await place();
+  await openMenu();
+  expect(await onTop()).toBe('menu');
+  await page.keyboard.press('Escape');
+
+  for (const to of ['space', 'light']) {
+    await place();
+    expect(await onTop()).toBe('theme');
+    await toggle(page).click();
+    await lightChanging(page);
+    await openMenu();
+    expect(await onTop()).toBe('menu');
+    // A click where the two overlap is the menu's.
+    const pressed = await toggle(page).getAttribute('aria-pressed');
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    expect(await toggle(page).getAttribute('aria-pressed')).toBe(pressed);
+    if (await menu.isVisible()) await page.keyboard.press('Escape');
+    await landed(page);
+    expect(await theme(page)).toBe(to);
+  }
+  expect(errors).toEqual([]);
+});
+
 test('a press in mid-flight turns the eclipse round from where it is, and rapid presses end in the mode picked last', async ({ page, editor }) => {
   const errors = await open(page, editor, 'light');
   const resting = await drawing(page);
@@ -298,20 +427,22 @@ test('without the View Transitions API the mode changes at once', async ({ page,
 
 test('the top bar fits narrow windows with the switch in it, with Find open and closed', async ({ page, editor }) => {
   await open(page, editor, 'light');
-  for (const width of [360, 390, 480, 481, 720]) {
+  for (const width of [320, 360, 390, 480, 481, 720]) {
     await page.setViewportSize({ width, height: 700 });
     for (const finding of [false, true]) {
       if (finding) await page.locator('[data-action="find"]').click();
       await expect(page.locator('#find')).toBeVisible({ visible: finding });
       await expectFits(page);
-      const { outside, control, find } = await page.evaluate(() => {
+      const { overlap, outside, control, find } = await page.evaluate(() => {
         const box = selector => document.querySelector(selector).getBoundingClientRect();
         const parts = [...document.querySelectorAll('.topbar button, .topbar .field')].map(part => part.getBoundingClientRect()).filter(part => part.width);
-        return { outside: parts.filter(part => part.left < 0 || part.right > innerWidth).length, control: box('[data-action="theme"]').toJSON(), find: box('#find').width };
+        const ends = parts.map(part => part.right), starts = parts.map(part => part.left);
+        return { overlap: Math.max(...parts.slice(1).map((_, index) => ends[index] - starts[index + 1])), outside: parts.filter(part => part.left < 0 || part.right > innerWidth).length, control: box('[data-action="theme"]').toJSON(), find: box('#find').width };
       });
       expect(outside, `controls outside the window at ${width}`).toBe(0);
+      expect(overlap, `controls over each other at ${width}`).toBeLessThanOrEqual(0);
       expect(control.width / control.height).toBeCloseTo(2.32, 1);
-      if (finding) expect(find, `the Find field at ${width}`).toBeGreaterThan(90);
+      if (finding) expect(find, `the Find field at ${width}`).toBeGreaterThan(80);
       // The press reaches a finger's width above and below, whatever the size of the switch.
       const hit = y => page.evaluate(([x, at]) => !!document.elementFromPoint(x, at)?.closest('[data-action="theme"]'), [control.x + control.width / 2, y]);
       expect([await hit(control.y + control.height / 2 - 21), await hit(control.y + control.height / 2 + 20)]).toEqual([true, true]);

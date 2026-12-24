@@ -11,7 +11,7 @@
 // frame. The mode itself changes when the page's light starts to. A press in
 // mid-flight turns the clock round.
 import { h } from './dom';
-import { canTakePictures, lightAlong, PageLight } from './eclipse/pagelight';
+import { canTakePictures, halfWidth, PageLight } from './eclipse/pagelight';
 import { drawSwitch } from './eclipse/switch';
 import { advance, cardsHome, eclipseAt, eclipseEnd, landed, lightChange, type Flight } from './eclipse/timeline';
 
@@ -157,9 +157,10 @@ export function bindThemeButton(button: HTMLButtonElement) {
     }
     pageLight?.show(now.reach, elapsed);
     shade.style.opacity = currentTheme() === 'space' ? String(now.dim) : '0';
-    const box = button.getBoundingClientRect();
-    // The thumb's glass darkens a little ahead of the track around it.
-    draw(now, { track: lightAlong(box, now.reach), thumb: lightAlong(box, now.reach - 0.08)[1] });
+    // The switch is as light as the page shows itself around it. The thumb's glass darkens a little ahead of the track.
+    const lightAt = (reach: number, distance: number) => pageLight?.lightAt(reach, distance) ?? (currentTheme() === 'light' ? 1 : 0);
+    const end = lightAt(now.reach, halfWidth(button.getBoundingClientRect()));
+    draw(now, { track: [end, lightAt(now.reach, 0), end], thumb: lightAt(now.reach - 0.08, 0) });
   };
 
   const run = (last: number) => {

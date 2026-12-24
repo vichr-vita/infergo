@@ -206,7 +206,11 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 - While the light changes, a picture of the page in its old mode lies over the
   live page, masked by the light. It comes from the View Transitions API, with
   only the old page captured: a browser does not hit-test what it captures, so
-  the live page must have no `view-transition-name`. `skyHeld()` keeps the sky,
+  the live page must have no `view-transition-name`. The picture has a hole at
+  the switch, which draws its own light: `PageLight.lightAt` says how light the
+  page is there, picture and live page together, so take the switch's light
+  from it and never from the timeline. The shade is at `z-index` 40 and the
+  switch at 41, below everything that opens over the page. `skyHeld()` keeps the sky,
   the dust, the float, and the wave still meanwhile, and `leavingSpace()` calls
   the floating cards to their anchors; `infergo:eclipse` says that one of them
   changed.

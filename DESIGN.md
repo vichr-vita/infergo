@@ -129,7 +129,7 @@ outside touch fields, larger than 14 px.
 | `--control-sm` | 24 px | Controls inside a node or a dense row. |
 | `--topbar` | 44 px | Height of the top bar. |
 | `--theme-switch` | 36 px | Height of the mode switch; its width is 2.32 times that. |
-| `--theme-switch-sm` | 28 px | The same on a window up to 380 px wide. |
+| `--theme-switch-sm` | 28 px | The same on a window up to 380 px wide. Up to 340 px it is `--control-sm`. |
 | `--inspector` | 280 px | Width of the inspector. |
 | Spacing | 4, 8, 12, 16, 24 px | Gaps and padding. Nothing else. |
 | `--ease` | `cubic-bezier(0.32, 0.72, 0, 1)` | Transitions that move something. |
@@ -609,6 +609,11 @@ its keyframes are in `eclipse/timeline.ts`.
   lozenge thumb holds the icon of the current mode, solid: a sun at the left
   in Corpo mode, a crescent moon at the right in Space mode. The icon of the
   other mode waits at the other end as an outline.
+- By night the thumb's rim is a broken hairline. It catches the light at the
+  upper left, along the top, and in gold at the lower right, with a hot spot
+  where each straight edge meets its curve, and is almost gone between them.
+  The rim and the ring are about a pixel wide on an ordinary screen. On a
+  screen with finer pixels the ring is 7% of its radius, as in the film.
 - **To Space mode, 4.3 s.** The thumb dips under the press and sets off
   slowly. The sun's disc swells to 1.8 times its size, while the outline moon
   fades. At about 1.55 s the rays turn gold from their tips inwards and go
@@ -619,8 +624,8 @@ its keyframes are in `eclipse/timeline.ts`.
   overshoots by under 1% of the switch's height, and its rim flashes once as
   it lands.
 - **To Corpo mode, 4.6 s.** This way has its own keyframes and is not the
-  other one played backwards. A gold shimmer runs along the moon's edge at the
-  press, the dark disc covers the moon again, the glint flares at 2.5 s, and
+  other one played backwards. A gold band runs along the inside of the moon's
+  outer edge at the press, from the upper horn to the lower, the dark disc covers the moon again, the glint flares at 2.5 s, and
   the rays grow out of the ring.
 - The page's light changes from 0.7 s to 2 s on the way to Space mode, and
   from 2.6 s to 4.1 s on the way back. Darkness closes in from the far corners
@@ -633,7 +638,12 @@ its keyframes are in `eclipse/timeline.ts`.
   and the switch says so to a screen reader. The canvas pans, drags, and takes
   keys, in the new mode. The old mode is a still picture on top of it, and
   fades in 200 ms if the author acts on the page while it shows, because it is
-  out of date then.
+  out of date then. A modifier key alone does not count.
+- The switch is always as light as the page shows itself around it, also when
+  the picture fades early or a resize ends it. Its gold rays show only in the
+  dark.
+- Popovers, menus, tooltips, toasts, and dialogs lie over the switch and are
+  not dimmed.
 - A second press turns the eclipse round from where it is, easing over 240 ms.
   However many presses, the page ends in the mode picked last.
 - So that no frame is lost to them, the sky, the dust, the float, and the wave
@@ -655,7 +665,7 @@ a 36 px glass pill (see [The eclipse](#the-eclipse)), pressed in Space mode;
 its tooltip names the mode and the one a press picks: "Corpo mode. Press for
 Space mode". Under 720 px the file names hide and an open Find field shrinks,
 under 480 px the evaluator hides, and up to 380 px wide the switch is 28 px
-tall. Nothing wraps.
+tall, up to 340 px 24 px, where the Find field also drops its magnifier. Nothing wraps.
 
 The inspector is a 280 px `--card` panel at the canvas's right edge with a 1 px
 left border, shown while something is selected. Under 720 px it is a sheet at

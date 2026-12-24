@@ -7,9 +7,8 @@
 // on top and is masked by the light. Only the picture is captured: the live
 // page has no `view-transition-name` of its own once it is switched, because
 // a browser neither hit-tests nor paints in place what a transition captures.
-// The picture has a hole where the switch is, which draws its own light.
+// The picture has a hole where the switch is, which draws the same light itself.
 import type { Theme } from '../theme';
-import { switchBox } from './switch';
 import { lightAt } from './timeline';
 
 /** The normalised distance from the middle of the reference's page to its corner: `lightAt` is measured in these. */
@@ -20,6 +19,9 @@ const tallness = 1.35;
 
 /** How long a new picture takes to give way to the light where the light has already changed, and how long one that is out of date takes to fade. */
 const catchUpMs = 150, fadeMs = 200;
+
+/** Keys that change nothing on the page by themselves. */
+const modifierKeys = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'NumLock', 'Fn']);
 
 /** Stops along the light's gradient. */
 const stops = 24;
@@ -35,16 +37,13 @@ function light(control: DOMRect) {
   return { x, y, radiusX: corner * innerWidth, radiusY: corner * tallness * innerHeight };
 }
 
-/** How light the page is around the ends and the middle of `control`, while its light reaches `reach`. */
-export function lightAlong(control: DOMRect, reach: number): [number, number, number] {
-  const end = lightAt(reach, control.width / 2 / light(control).radiusX * cornerDistance);
-  return [end, lightAt(reach, 0), end];
-}
+/** How far the ends of `control` are from its middle, in the distances of `lightAt`. */
+export const halfWidth = (control: DOMRect) => control.width / 2 / light(control).radiusX * cornerDistance;
 
-/** The whole page with the pill `control` cut out of it, as a path. The cut keeps a pixel inside the pill's rim, where the browser draws the rim to whole pixels. */
+/** The whole page with the pill `control` cut out of it, as a path. The cut keeps one of the screen's pixels inside the pill's rim, because the browser draws the rim to whole pixels. */
 function aroundPill(control: DOMRect): string {
-  const height = control.height - 2, radius = height / 2, straight = control.width - control.height;
-  return `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z M${control.left + 1 + radius} ${control.top + 1}h${straight}a${radius} ${radius} 0 0 1 0 ${height}h${-straight}a${radius} ${radius} 0 0 1 0 ${-height}Z")`;
+  const inset = 1 / devicePixelRatio, height = control.height - 2 * inset, radius = height / 2, straight = control.width - control.height;
+  return `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z M${control.left + inset + radius} ${control.top + inset}h${straight}a${radius} ${radius} 0 0 1 0 ${height}h${-straight}a${radius} ${radius} 0 0 1 0 ${-height}Z")`;
 }
 
 /** Whether this browser can hold a picture of the page over the live page. Without it the mode changes at once. */
@@ -93,6 +92,7 @@ export class PageLight {
   /** The author does something to the page the picture does not show: the picture fades, so the live page is all there is. */
   #outdate = (event: Event) => {
     if (event instanceof PointerEvent && event.type === 'pointermove' && !event.buttons) return;
+    if (event instanceof KeyboardEvent && modifierKeys.has(event.key)) return;
     if (event.target instanceof Node && this.#control.contains(event.target)) return;
     this.#fading = true;
   };
@@ -100,17 +100,26 @@ export class PageLight {
   /** Whether the picture went out of date and has faded out for good. */
   get faded() { return this.#faded >= fadeMs; }
 
+  /** How much of the picture shows at `distance` from the switch while the light reaches `reach`: all of it until it is there to be masked. */
+  #kept(reach: number, distance: number): number {
+    if (!this.#look) return 1;
+    const lit = lightAt(reach, distance), own = this.#theme === 'light' ? lit : 1 - lit;
+    const arrived = Math.min(1, this.#age / catchUpMs), faded = Math.min(1, this.#faded / fadeMs);
+    return (1 - (1 - own) * arrived) * (1 - faded);
+  }
+
+  /** How light the page is at `distance` from the switch, picture and live page together: `lightAt(reach, distance)`, unless the picture is still arriving or fades. */
+  lightAt(reach: number, distance: number): number {
+    const kept = this.#kept(reach, distance);
+    return this.#theme === 'light' ? kept : 1 - kept;
+  }
+
   /** One frame, `elapsed` ms after the last: the light reaches `reach`. */
   show(reach: number, elapsed: number) {
     if (!this.#look) return;
     this.#age += elapsed;
     if (this.#fading) this.#faded += elapsed;
-    const arrived = Math.min(1, this.#age / catchUpMs), kept = Math.max(0, 1 - this.#faded / fadeMs);
-    const opacities = Array.from({ length: stops + 1 }, (_, index) => {
-      const lit = lightAt(reach, index / stops * cornerDistance);
-      const own = this.#theme === 'light' ? lit : 1 - lit;
-      return (1 - (1 - own) * arrived) * kept;
-    });
+    const opacities = Array.from({ length: stops + 1 }, (_, index) => this.#kept(reach, index / stops * cornerDistance));
     const control = this.#control.getBoundingClientRect();
     const { x, y, radiusX, radiusY } = light(control);
     const gradient = `radial-gradient(ellipse ${radiusX}px ${radiusY}px at ${x}px ${y}px, ${opacities.map(opacity => `rgb(0 0 0 / ${opacity.toFixed(4)})`).join(', ')})`;
