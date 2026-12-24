@@ -66,14 +66,18 @@ what, stays until you dismiss it, and offers Edit. A crossed-out signal icon in
 the top bar means the page cannot reach the command. Hover over a control for
 its name and key.
 
-The page comes in two modes, Light and Space. Space mode is dark, with a field
+The page comes in two modes, Corpo and Space. Space mode is dark, with a field
 of stars and two faint clouds of colour behind the graph. The stars shift a
 little as you pan and zoom. Each node floats on a small cloud of lit dust,
 which brightens when you point at the node and more when you select it, and
 the pointer lights the part of the nearest wire around it like a flashlight.
-The sun or moon button in the top bar switches between them. On your first visit the page
-follows your system's light or dark setting, and once you pick a mode with the
-button, the browser remembers it.
+Corpo mode is light and still.
+
+The sun and moon switch in the top bar changes the mode with a short eclipse.
+You can go on working while it runs, and pressing the switch again turns it
+back. If your system asks for reduced motion, the mode changes at once. On
+your first visit the page follows your system's light or dark setting, and once
+you pick a mode with the switch, the browser remembers it.
 
 ## Compose rules
 
@@ -155,7 +159,7 @@ wired to it leans after it, the nearest nodes most, and a node in its way
 steps aside. When you let go, only the node you dragged stays where you put
 it. The others swing back to their own places, wobble for about a second, and
 come to rest there. A new wire pulls its two ends together for a moment and
-sends a spark along itself, and a new node lands with a small ripple. Light
+sends a spark along itself, and a new node lands with a small ripple. Corpo
 mode has none of that: a drag moves only the node you hold. In both modes
 Organize glides the graph into its new layout, and a node you let go on top
 of another slides straight up or down to the nearest free spot in its column,

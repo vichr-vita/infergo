@@ -246,7 +246,7 @@ test('a body the held one comes at from the side steps up or down, never as far 
   assert.ok(Math.abs(aside.x) < 1 && aside.y < -(36 - 4), `it hangs above the held body, on its own column: ${aside.x}, ${aside.y}`);
 });
 
-test('in Light nothing follows the held body or steps aside for it', () => {
+test('in Corpo mode nothing follows the held body or steps aside for it', () => {
   const simulation = new Simulation();
   simulation.calm = true;
   const bodies: Body[] = [
@@ -337,7 +337,7 @@ test('a body the author let go of stays where it was put while its neighbours se
   assert.equal(simulation.offset('n1'), undefined);
 });
 
-test('in Light a kick moves nothing and a glide is over in a third of a second', () => {
+test('in Corpo mode a kick moves nothing and a glide is over in a third of a second', () => {
   const simulation = new Simulation();
   simulation.calm = true;
   const { bodies, links } = chain(2);

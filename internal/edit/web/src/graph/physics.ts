@@ -17,7 +17,7 @@
 //   every other body     swings on its anchor spring and, while a body is held, on its wires;
 //                        it never comes closer to another than it rests (#keepApart) and never passes the node
 //                        it is wired from (#keepFlow)
-// In Light mode only the first two exist, and a glide (Organize, its Undo, the first draw) moves every body as a
+// In Corpo mode only the first two exist, and a glide (Organize, its Undo, the first draw) moves every body as a
 // placed one.
 import { overlaps, type Point, type Rect } from './layout';
 
@@ -53,7 +53,7 @@ export const springs = {
    */
   reach: 70,
   /**
-   * Light mode is still: no wire pulls, nothing is kicked, and nothing steps aside for the held body. Only a glide
+   * Corpo mode is still: no wire pulls, nothing is kicked, and nothing steps aside for the held body. Only a glide
    * moves there, and it is over in a third of a second.
    */
   calmGlideStiffness: 1600,
@@ -134,7 +134,7 @@ export class Simulation {
   /** Time handed to advance and not yet stepped through. */
   #owed = 0;
 
-  /** Whether the springs are the calm ones of Light mode. The canvas sets it. */
+  /** Whether the springs are the calm ones of Corpo mode. The canvas sets it. */
   calm = false;
 
   /** Whether another step would move anything. The canvas runs its frame loop only while this is true. */
@@ -237,7 +237,7 @@ export class Simulation {
 
   /**
    * Adds `velocity` to the body holding node `key`: the tug of a new wire, the shock of a node landing. The body
-   * swings on its own spring and its wires pull nothing along. Nothing in Light.
+   * swings on its own spring and its wires pull nothing along. Nothing in Corpo mode.
    */
   kick(key: string, velocity: Point) {
     const index = this.#index.get(key);
@@ -305,7 +305,7 @@ export class Simulation {
     if (this.#held >= 0) {
       // Held still, nothing more needs drawing until the pointer moves again (drag wakes the simulation).
       this.#quiet = shift < springs.restShift ? this.#quiet + 1 : 0;
-      // In Light nothing swings, so the first quiet frame is the last.
+      // In Corpo mode nothing swings, so the first quiet frame is the last.
       if (this.#quiet >= (this.calm ? 1 : springs.restFrames) || this.#elapsed > springs.timeout) this.#awake = false;
     } else if ((speed < springs.restSpeed && offset < springs.restOffset) || this.#elapsed > springs.timeout) {
       this.rest();
@@ -345,7 +345,7 @@ export class Simulation {
     }
     if (this.#gliding) return;
     // What the others step aside for: the held body, or one just let go of that is still sliding to its anchor.
-    // In Light nothing steps aside: the held body passes over the others, as it does without the springs.
+    // In Corpo mode nothing steps aside: the held body passes over the others, as it does without the springs.
     const wall = calm ? -1 : held >= 0 ? held : states.findIndex((state, index) => fixed[index] && (state.x || state.y));
     this.#inTheWay = wall < 0 ? undefined : this.#makeRoom(wall);
     this.#keepApart(this.#inTheWay ?? (held < 0 ? undefined : new Set([held])));

@@ -14,7 +14,7 @@ the review rounds, which is kept outside the repository.
 The product owner's decisions, in the order they were taken:
 
 1. The dark theme is called Space mode. A toggle in the top bar switches
-   between Light and Space; a first visit follows `prefers-color-scheme` and
+   between Corpo and Space; a first visit follows `prefers-color-scheme` and
    the choice is kept in `localStorage`.
 2. A node stays where its author puts it. A saved position is an anchor and
    motion never changes one, except for the node the author dragged and for
@@ -31,7 +31,7 @@ The product owner's decisions, in the order they were taken:
 5. A node set down on top of another slides to the nearest free spot in its
    own column, however far, in both modes, and that spot is saved. It never
    covers a name and never changes column.
-6. Light mode is still: no forces and no ambient motion.
+6. Corpo mode is still: no forces and no ambient motion.
 7. `prefers-reduced-motion` gets none of the motion.
 
 ## Positions stay the author's
@@ -82,7 +82,7 @@ The springs, in canvas units and seconds:
 | --- | --- | --- |
 | Anchor stiffness and damping | 200 and 7 | A period of 0.44 s and a damping ratio of 0.25. A body that leaned 57 units swings 25 past its anchor, 9 back, 5 past again, and rests after about 1.3 s. |
 | Wire coupling and reach | 360 and 70 | While a body is held every wire pulls its two ends' offsets together, and feels a difference of at most 70 units. With the held node 300 units from where it was picked up, a chain of nodes wired one to the next leans 57, 22, 10, 5, and 3 units. In a real graph a node leans less where its other wires hold it back or a neighbour stands in its way. |
-| Glide stiffness and damping | 600 and 46, in Light 1600 and 80 | Close to critically damped. Organize, its Undo, the first draw, and a placed body rest in about 0.4 s, in Light 0.3 s, without passing their anchors. |
+| Glide stiffness and damping | 600 and 46, in Corpo mode 1600 and 80 | Close to critically damped. Organize, its Undo, the first draw, and a placed body rest in about 0.4 s, in Corpo mode 0.3 s, without passing their anchors. |
 
 When the held body is let go the wires stop pulling, and every body swings
 home on its own spring. All have the same period, so the graph wobbles in
@@ -109,7 +109,7 @@ the nodes it passes step aside for it where they have room. That is the one
 case where the saved position is not the exact drop point. The mode is a
 display preference and never decides what is saved.
 
-**Light mode.** No wire pulls, nothing steps aside, nothing is kicked, and the
+**Corpo mode.** No wire pulls, nothing steps aside, nothing is kicked, and the
 first draw is in place. A drag moves the dragged node and nothing else. Only
 Organize, its Undo, and the slide off another node move.
 
@@ -167,7 +167,7 @@ twinkle, and that cost an eighth of a CPU core with a GPU and a third
 without (see Measurements): every draw made the browser put the whole
 window together again. The loop is a timer, not a frame loop, so the page
 runs no code between beats. It stops while the tab is hidden, the window is unfocused, the user
-prefers reduced motion, or the mode is Light, and it skips a draw while the
+prefers reduced motion, or the mode is Corpo, and it skips a draw while the
 author is dragging or the canvas is moving nodes, so the sky never adds to a
 frame of motion. Tests in `tests/ui/editor-theme.spec.cjs` check each of
 those.
@@ -226,12 +226,12 @@ times and include one shooting star.
 | Space, software | 9.6 ms/s | 41.9 ms/s, 4.2% of one core |
 | main | 0.2 ms/s | 2 ms/s |
 
-Light mode at rest runs nothing, as on `main`.
+Corpo mode at rest runs nothing, as on `main`.
 
 **The standing drag.** EmploymentEligible dragged 120 moves with the whole
 graph in view, software renderer, the measure every earlier round used:
 
-| | Space | Light | main |
+| | Space | Corpo | main |
 | --- | --- | --- | --- |
 | Task per move | 21.0 ms | 8.8 ms | 18.6 ms |
 | Frame, median / p95 | 16.7 / 16.7 ms | 16.7 / 16.7 ms | 16.7 / 16.8 ms |
@@ -241,7 +241,7 @@ graph in view, software renderer, the measure every earlier round used:
 | Frame at 4x, p95 | 33.4 ms | 16.8 ms | 33.4 ms |
 | Settle at 4x | 473 ms | 176 ms | 148 ms |
 
-Light mode costs half of `main` per move, because the canvas now writes only
+Corpo mode costs half of `main` per move, because the canvas now writes only
 the nodes and wires that moved. The settle is longer than on `main` in both
 modes: it is the wobble itself, spread over about a second in Space.
 
@@ -253,7 +253,7 @@ repository: `perf.cjs` for the standing drag, `gpu/perf-gpu.cjs` for the rest.
 Each round a fresh reviewer (Claude Opus, report only) read the frame sheets
 and screenshots of that round, drove the running page, and read the diff.
 
-| Round | Overall | Fun | DAG shape | Readability | Space visuals | Light calm | Performance | Code |
+| Round | Overall | Fun | DAG shape | Readability | Space visuals | Corpo calm | Performance | Code |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 6.5 | 7 | 7 | 5 | 6 | 5 | 8 | 8 |
 | 2 | 7 | 6.5 | 8 | 5.5 | 7.5 | 6 | 8.5 | 7.5 |

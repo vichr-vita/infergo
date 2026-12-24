@@ -7,7 +7,7 @@
 // The choices live in this one module. Every effect reads `effects()` when it
 // decides what to do, and listens for `infergo:effects` on document to change
 // course at once, as they all do for `infergo:theme` (theme.ts). The choices
-// only ever take motion away: Light mode and prefers-reduced-motion still
+// only ever take motion away: Corpo mode and prefers-reduced-motion still
 // turn the effects off whatever they say.
 //
 // They are kept per browser in localStorage. Storage may be missing, blocked,

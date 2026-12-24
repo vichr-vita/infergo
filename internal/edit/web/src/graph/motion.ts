@@ -71,7 +71,7 @@ export type Held = { keys: readonly string[]; picked: ReadonlyMap<string, Rect>;
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** Whether the mode is Light, where the springs are the calm ones (physics.ts). */
+/** Whether the mode is Corpo, where the springs are the calm ones (physics.ts). */
 const calmTheme = () => currentTheme() === 'light';
 
 /** One-shot impulses, in canvas units per second, and how far a landing node's shock reaches. */
@@ -109,7 +109,7 @@ export class Motion {
 
   constructor(stage: Stage) {
     this.#stage = stage;
-    // Light has the calm springs; a switch in the middle of a motion changes them at once.
+    // Corpo mode has the calm springs; a switch in the middle of a motion changes them at once.
     document.addEventListener('infergo:theme', () => { this.#sim.calm = calmTheme(); });
   }
 
@@ -290,7 +290,7 @@ export class Motion {
     this.#drawAll();
   }
 
-  /** The first draw in Space: the graph fades in as it gathers from a spread about its middle. Light draws it in place. */
+  /** The first draw in Space: the graph fades in as it gathers from a spread about its middle. Corpo mode draws it in place. */
   arrive() {
     if (!this.#lively() || this.#sim.calm || !this.#stage.anchors().size) return;
     const scene = this.#stage.scene;

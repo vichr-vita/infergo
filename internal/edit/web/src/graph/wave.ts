@@ -442,7 +442,7 @@ export class Wave {
       const stretch = stretchOf(path, centre - waveLook.radius, centre + waveLook.radius);
       if (!stretch) continue;
       this.#lit.push(light);
-      // Read only when there is a light to draw: Light mode has no such tokens, and clearing needs none.
+      // Read only when there is a light to draw: Corpo mode has no such tokens, and clearing needs none.
       const colours = this.#colours ??= readColours();
       // On the canvas, in CSS pixels.
       const at = pointAlong(path, centre);

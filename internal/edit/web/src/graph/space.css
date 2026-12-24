@@ -38,7 +38,7 @@
 /* Every node is a compositor layer of its own in Space mode. A drag there moves the whole chain wired to the held
    node, some twenty nodes in a frame, and nodes painted into one shared layer made the browser paint most of that
    layer again for each of those frames. Measured with a GPU on a drag through a crowd: 61 ms of GPU-process time per
-   pointer move and every second frame dropped in one layer, 20 ms and none dropped with a layer each. Light mode
+   pointer move and every second frame dropped in one layer, 20 ms and none dropped with a layer each. Corpo mode
    moves one node at a time and keeps the shared layer.
    shortcut: a layer per node, fine for the tens of nodes a ruleset has; give layers only to the nodes that are
    moving when rulesets reach many hundreds. */
