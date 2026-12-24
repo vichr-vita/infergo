@@ -1,6 +1,6 @@
 /* Design tokens. DESIGN.md at the repository root documents every one. The
    names and values follow T3 Code (apps/web/src/index.css, MIT). Regions use
-   these and never a raw colour, radius, or font size. Light is the default;
+   these and never a raw colour, radius, or font size. Corpo mode is the default;
    Space mode overrides the colours under :root[data-theme="space"], which
    theme.ts sets before the page is shown. */
 :root {
@@ -59,6 +59,8 @@
   --control: 28px;
   --control-sm: 24px;
   --topbar: 44px;
+  --theme-switch: 36px;
+  --theme-switch-sm: 28px;
   --inspector: 280px;
 
   --shadow-xs: 0 1px 2px rgb(0 0 0 / 5%);
@@ -66,6 +68,29 @@
   --shadow-lg: 0 12px 32px -8px rgb(0 0 0 / 18%), 0 2px 4px rgb(0 0 0 / 6%);
 
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* The switch between the modes and its eclipse (eclipse/eclipse.css). It shows both modes at once while it changes,
+     so its colours are the same in both: the glass by day and by night, the sun, the gold of totality, the moon. */
+  --eclipse-track-day: #f4f3f2;
+  --eclipse-edge-day: #d6d2ce;
+  --eclipse-glass-day: #f1eeeb;
+  --eclipse-glass-day-low: #dcd7d2;
+  --eclipse-bevel-day: #aaa29b;
+  --eclipse-shadow: rgb(60 52 45 / 14%);
+  --eclipse-track-night: #0e0d0c;
+  --eclipse-edge-night: #6f6963;
+  --eclipse-glass-night: #141311;
+  --eclipse-glass-night-high: #383430;
+  --eclipse-idle-night: #d8d2cb;
+  --eclipse-sun: #3c342d;
+  --eclipse-disc: #14120f;
+  --eclipse-gold: #ffeed7;
+  --eclipse-gold-low: #fbd39d;
+  --eclipse-gold-deep: #e1ad75;
+  --eclipse-gold-shimmer: #f7c877;
+  --eclipse-glint: #fff9ec;
+  --eclipse-moon: #fcf7f4;
+  --eclipse-shade: #000;
 }
 
 /* Until theme.ts sets data-theme, a page on a dark system is already black, so

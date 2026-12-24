@@ -1,0 +1,100 @@
+/* The switch between Corpo and Space mode, and the light on the page while the mode changes. DESIGN.md, "The
+   eclipse", is the specification. eclipse/switch.ts draws the switch and sets every length and opacity; here are its
+   size and its colours. It looks the same in both modes' styles: what differs between them is drawn twice, by day
+   and by night, and the drawing says how much of each shows. */
+.eclipse-switch {
+  appearance: none;
+  position: relative;
+  /* Above the shade (.eclipse-shade): the switch shows its own light. */
+  z-index: 90;
+  flex: none;
+  height: var(--theme-switch);
+  aspect-ratio: 232 / 100;
+  margin: 0 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.eclipse-switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.eclipse-switch::after { content: ""; position: absolute; left: 0; top: 50%; width: 100%; height: 44px; translate: 0 -50%; }
+.eclipse-drawing { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+
+.eclipse-track { fill: var(--eclipse-track-night); }
+.eclipse-track-day { fill: url(#eclipse-track-day); }
+#eclipse-track-day stop { stop-color: var(--eclipse-track-day); }
+.eclipse-track-edge { fill: none; stroke: var(--eclipse-edge-night); stroke-width: 2.8; }
+.eclipse-track-edge-day { stroke: var(--eclipse-edge-day); }
+
+.eclipse-shadow { fill: var(--eclipse-shadow); }
+.eclipse-day .eclipse-thumb { fill: url(#eclipse-thumb-day); }
+#eclipse-thumb-day .stop-0 { stop-color: var(--eclipse-glass-day); }
+#eclipse-thumb-day .stop-1 { stop-color: var(--eclipse-glass-day-low); }
+.eclipse-day .eclipse-edge { fill: none; stroke: var(--eclipse-bevel-day); stroke-width: 2; }
+.eclipse-day .eclipse-bevel { fill: none; stroke: var(--eclipse-glint); stroke-width: 4; stroke-opacity: 0.8; }
+.eclipse-night .eclipse-thumb { fill: url(#eclipse-thumb-night); }
+#eclipse-thumb-night .stop-0, #eclipse-thumb-night .stop-1 { stop-color: var(--eclipse-glass-night); }
+#eclipse-thumb-night .stop-1 { stop-opacity: 0.92; }
+#eclipse-thumb-night .stop-2 { stop-color: var(--eclipse-glass-night-high); }
+.eclipse-sheen { fill: url(#eclipse-sheen); }
+#eclipse-sheen stop { stop-color: var(--eclipse-gold); }
+#eclipse-sheen .stop-0 { stop-opacity: 0.2; }
+#eclipse-sheen .stop-1, #eclipse-sheen .stop-2 { stop-opacity: 0; }
+#eclipse-sheen .stop-3 { stop-opacity: 0.32; }
+.eclipse-night .eclipse-edge, .eclipse-flash { fill: none; stroke: url(#eclipse-rim); stroke-width: 2.4; }
+.eclipse-flash { stroke-width: 4; }
+/* The rim is brightest at the upper left and the lower right. */
+#eclipse-rim stop { stop-color: var(--eclipse-glint); }
+#eclipse-rim .stop-0 { stop-opacity: 0.3; }
+#eclipse-rim .stop-1 { stop-opacity: 0.75; }
+#eclipse-rim .stop-2 { stop-opacity: 0.18; }
+#eclipse-rim .stop-3 { stop-opacity: 0.85; }
+#eclipse-rim .stop-4 { stop-opacity: 0.35; }
+
+.eclipse-idle-sun, .eclipse-idle-moon { fill: none; stroke: var(--eclipse-idle-night); stroke-width: 2.9; stroke-linecap: round; stroke-linejoin: round; }
+.eclipse-idle-moon { stroke: var(--eclipse-sun); }
+
+.eclipse-rays { fill: none; stroke: var(--eclipse-sun); stroke-width: 3.5; stroke-linecap: round; }
+.eclipse-gold { stroke: var(--eclipse-gold); }
+.eclipse-disc { fill: var(--eclipse-disc); }
+.eclipse-sunlit { fill: var(--eclipse-sun); }
+.eclipse-ring { fill: none; stroke: url(#eclipse-ring); stroke-width: 2.9; }
+#eclipse-ring .stop-0 { stop-color: var(--eclipse-glint); }
+#eclipse-ring .stop-1 { stop-color: var(--eclipse-gold); }
+#eclipse-ring .stop-2 { stop-color: var(--eclipse-gold-low); }
+#eclipse-ring .stop-3 { stop-color: var(--eclipse-gold-deep); }
+.eclipse-glow { fill: url(#eclipse-glow); }
+#eclipse-glow stop { stop-color: var(--eclipse-gold-low); }
+#eclipse-glow .stop-0 { stop-opacity: 0.4; }
+#eclipse-glow .stop-1 { stop-opacity: 0.22; }
+#eclipse-glow .stop-2 { stop-opacity: 0.08; }
+#eclipse-glow .stop-3 { stop-opacity: 0; }
+.eclipse-glint { fill: url(#eclipse-glint); }
+#eclipse-glint stop { stop-color: var(--eclipse-glint); }
+#eclipse-glint .stop-0 { stop-opacity: 1; }
+#eclipse-glint .stop-1 { stop-opacity: 1; }
+#eclipse-glint .stop-2 { stop-color: var(--eclipse-gold); stop-opacity: 0.55; }
+#eclipse-glint .stop-3 { stop-color: var(--eclipse-gold-low); stop-opacity: 0.18; }
+#eclipse-glint .stop-4 { stop-color: var(--eclipse-gold-low); stop-opacity: 0; }
+.eclipse-moon { fill: var(--eclipse-moon); }
+.eclipse-warmth { fill: var(--eclipse-gold); }
+.eclipse-shimmer { fill: url(#eclipse-shimmer); }
+#eclipse-shimmer stop { stop-color: var(--eclipse-gold-shimmer); }
+#eclipse-shimmer .stop-0 { stop-opacity: 1; }
+#eclipse-shimmer .stop-1 { stop-opacity: 0.8; }
+#eclipse-shimmer .stop-2 { stop-opacity: 0.3; }
+#eclipse-shimmer .stop-3 { stop-opacity: 0; }
+
+@media (max-width: 380px) { .eclipse-switch { height: var(--theme-switch-sm); margin: 0 2px; } }
+
+/* Space mode is at its darkest while the sun is covered: a black sheet over the whole page, there only during the eclipse. */
+.eclipse-shade { position: fixed; inset: 0; z-index: 80; background: var(--eclipse-shade); pointer-events: none; }
+
+/* The picture of the old mode over the live page (eclipse/pagelight.ts), which takes no input and does not move. */
+::view-transition { pointer-events: none; }
+::view-transition-group(eclipse), ::view-transition-old(eclipse) { animation: none; mix-blend-mode: normal; }
+/* The instant the mode flips (theme.ts), no control or node fades to its new colours on its own. */
+:root.switching-theme *, :root.switching-theme *::before, :root.switching-theme *::after { transition: none !important; }

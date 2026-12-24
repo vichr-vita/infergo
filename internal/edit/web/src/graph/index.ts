@@ -62,7 +62,7 @@ import { Starfield } from './starfield';
 import { Wave } from './wave';
 import { besideBox, clampBox, clearOf, fitTransform, keepPlace, placeKeeper, revealShift, showsAny, tierOf, View, type Insets, type Tier, type Transform } from './view';
 import { focusQuietly } from '../widgets/tooltip';
-import { currentTheme } from '../theme';
+import { currentTheme, leavingSpace } from '../theme';
 import { effects } from '../effects';
 
 declare global {
@@ -1839,8 +1839,9 @@ class Canvas implements CanvasCommands {
    * Tells the float (float.ts) every node drawn now, the body it floats with (a
    * rule and the results docked under it are one, as in the springs), and the
    * nodes held still: the selected one, the one pressed or dragged with what
-   * it carries, the ends of a wire in hand, and the one being renamed. Called
-   * whenever one of those may have changed.
+   * it carries, the ends of a wire in hand, and the one being renamed, or all
+   * of them on the way to Corpo mode. Called whenever one of those may have
+   * changed.
    */
   #syncFloat() {
     const state = this.#store.state;
@@ -1863,6 +1864,7 @@ class Canvas implements CanvasCommands {
       if (held.over) still.add(ruleKey(held.over));
     }
     if (this.#renaming) still.add(this.#renaming);
+    if (leavingSpace()) for (const [key] of this.#nodes.entries()) still.add(key);
     this.#float.sync([...this.#nodes.entries()].map(([key, { element }]) => ({ key, seed: bodyOf.get(key) ?? key, element })), still);
   }
 
@@ -2227,7 +2229,7 @@ class Canvas implements CanvasCommands {
     return { d, strength };
   }
 
-  /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Light mode, or the flashlight turned off in Settings, asks for no frame. */
+  /** Aims the flashlight on the next frame: once a frame, however many pointer moves and redraws ask. Corpo mode, or the flashlight turned off in Settings, asks for no frame. */
   #aimFlashlight() {
     if (this.#aimFrame !== undefined || (!this.#flashlight.lit && (!this.#pointer || currentTheme() !== 'space' || !effects().flashlight))) return;
     this.#aimFrame = requestAnimationFrame(() => { this.#aimFrame = undefined; this.#lightNearestWire(); });
@@ -2576,6 +2578,7 @@ class Canvas implements CanvasCommands {
     }, { passive: true });
     this.#viewport.addEventListener('pointerleave', () => { this.#pointer = undefined; this.#aimFlashlight(); });
     document.addEventListener('infergo:effects', () => this.#aimFlashlight());
+    document.addEventListener('infergo:eclipse', () => this.#syncFloat());
 
     // A fact pulled out of its port and released on empty canvas starts a rule that reads it.
     this.#viewport.addEventListener('infergo:drop', event => {

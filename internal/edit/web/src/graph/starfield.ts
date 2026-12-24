@@ -1,7 +1,7 @@
 // The sky behind the graph in Space mode. The canvas inserts `element` and
 // then `veil` (an unseen sheet that keeps motion over the sky cheap: see
 // graph/space.css) as the viewport's first children and calls `view` whenever the pan, the zoom, or the
-// canvas size changes. In Light mode the element is hidden (graph/space.css)
+// canvas size changes. In Corpo mode the element is hidden (graph/space.css)
 // and `view` returns at once.
 //
 // The sky is what moves in the editor while nobody touches it: some of its
@@ -16,7 +16,7 @@
 // was measured at an eighth of a CPU core with a GPU and a third without.
 // Nothing is drawn while the tab is hidden, the window has lost focus, the
 // canvas is busy moving nodes, the user prefers reduced motion, or the mode
-// is Light: see `#breathe`. Settings (effects.ts) can still the stars: then
+// is Corpo: see `#breathe`. Settings (effects.ts) can still the stars: then
 // the beat goes on for what moves on it, and draws nothing of the sky.
 //
 // The stars are generated once from a fixed seed, so every load shows the same
@@ -25,7 +25,7 @@
 // spreads a little with the zoom, so moving the view gives parallax and the
 // sky has no edge.
 import { effects } from '../effects';
-import { currentTheme } from '../theme';
+import { currentTheme, skyHeld } from '../theme';
 import type { Transform } from './view';
 
 type Size = { width: number; height: number };
@@ -224,6 +224,7 @@ export class Starfield {
       this.#draw('all');
       this.#breathe();
     });
+    document.addEventListener('infergo:eclipse', () => this.#breathe());
     document.addEventListener('visibilitychange', () => this.#breathe());
     window.addEventListener('focus', () => { this.#focused = true; this.#breathe(); });
     window.addEventListener('blur', () => { this.#focused = false; this.#breathe(); });
@@ -241,11 +242,11 @@ export class Starfield {
 
   /**
    * Starts or stops the beats to match the page: alive only in Space
-   * mode, in a visible tab of a focused window, for a user who has not asked
+   * mode, while no eclipse holds the sky still, in a visible tab of a focused window, for a user who has not asked
    * for reduced motion. Called whenever one of those changes.
    */
   #breathe() {
-    const alive = currentTheme() === 'space' && !document.hidden && this.#focused && !this.#reduced.matches;
+    const alive = currentTheme() === 'space' && !skyHeld() && !document.hidden && this.#focused && !this.#reduced.matches;
     if (alive === (this.#timer !== undefined)) return;
     // The first draw comes a beat later, never from within this call: the canvas that says whether it is busy may
     // still be under construction.

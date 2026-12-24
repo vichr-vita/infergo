@@ -1,10 +1,10 @@
-// Light and Space mode: which one a first visit opens in, the top bar toggle
-// and the choice it keeps, and the sky behind the canvas in Space mode, which
+// Corpo (light) and Space mode: which one a first visit opens in, the switch in
+// the top bar, the choice it keeps, and the eclipse it plays, and the sky behind the canvas in Space mode, which
 // twinkles while the window is looked at, otherwise draws only when the view
 // changes, and never shows through what sits above it, the flashlight that
 // lights the wire nearest the pointer there, and the wave of light that runs
 // through the wires.
-const { test, expect, ready, emptySpot, drag, atRest, centre, fit, ruleNode, showNode } = require('./editor-fixture.cjs');
+const { test, expect, ready, emptySpot, drag, atRest, centre, fit, ruleNode, showNode, expectFits } = require('./editor-fixture.cjs');
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -60,7 +60,267 @@ test('a first visit follows the system until the toggle picks a mode, which a re
   expect(errors).toEqual([]);
 });
 
-test('the sky twinkles in Space mode a few times a second while the window is looked at, and stands still unfocused, hidden, under reduced motion, and in Light', async ({ page, editor }) => {
+/** The mode by everything that says it: the page, the switch, its tooltip, and what a reload will open in. */
+const mode = page => page.evaluate(() => {
+  const button = document.querySelector('[data-action="theme"]');
+  return { theme: document.documentElement.dataset.theme, pressed: button.getAttribute('aria-pressed'), tip: button.dataset.tip, kept: localStorage.getItem('infergo.theme') };
+});
+const corpo = { theme: 'light', pressed: 'false', tip: 'Corpo mode. Press for Space mode', kept: 'light' };
+const space = { theme: 'space', pressed: 'true', tip: 'Space mode. Press for Corpo mode', kept: 'space' };
+
+/** What the eclipse leaves on the page while it runs: the shade over it, and the picture of the old mode. Both are gone at rest. */
+const leftovers = page => page.evaluate(() => ({
+  shade: document.querySelectorAll('.eclipse-shade').length,
+  pictures: document.getAnimations().filter(animation => animation.effect.pseudoElement?.includes('view-transition')).length,
+  style: document.documentElement.style.length,
+}));
+const clean = { shade: 0, pictures: 0, style: 0 };
+
+/** Waits for the eclipse to be over. */
+const landed = page => expect.poll(() => leftovers(page)).toEqual(clean);
+
+/** Waits until both modes show at once: the picture of the old one lies over the new one. */
+const lightChanging = page => expect.poll(async () => (await leftovers(page)).pictures).toBe(1);
+
+/** The switch as it is drawn, to tell whether two moments look the same. Its size aside, it is drawn the same for the same moment. */
+const drawing = page => toggle(page).locator('svg').evaluate(svg => svg.outerHTML);
+
+/** The mean brightness, 0 to 255, of a box of empty page around each of `points`, as painted. */
+async function brightness(page, points) {
+  const shot = (await page.screenshot()).toString('base64');
+  return page.evaluate(async ([data, at]) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return at.map(({ x, y }) => {
+      const { data: pixels } = context.getImageData(x - 6, y - 6, 12, 12);
+      return pixels.reduce((sum, value, index) => (index % 4 === 3 ? sum : sum + value), 0) / (pixels.length / 4 * 3);
+    });
+  }, [shot, points]);
+}
+
+test('a press picks the mode at once, names it, and keeps it, and the page follows; the keyboard presses it too', async ({ page, editor }) => {
+  const errors = await open(page, editor, 'light');
+  expect(await mode(page)).toEqual({ ...corpo, kept: null });
+  const button = toggle(page);
+  await expect(button).toHaveAccessibleName('Space mode');
+  const resting = await drawing(page);
+
+  await button.focus();
+  await page.keyboard.press('Enter');
+  // The pick is made on the press; the page is still in the old mode.
+  expect(await mode(page)).toEqual({ ...space, theme: 'light' });
+  await landed(page);
+  expect(await mode(page)).toEqual(space);
+  await expect(button).toBeFocused();
+  expect(await drawing(page)).not.toBe(resting);
+
+  await page.keyboard.press('Space');
+  expect(await mode(page)).toEqual({ ...corpo, theme: 'space' });
+  // A reload in mid-flight opens in the mode that was picked, at rest.
+  await lightChanging(page);
+  await page.reload();
+  await ready(page);
+  expect(await mode(page)).toEqual(corpo);
+  expect(await leftovers(page)).toEqual(clean);
+  expect(await drawing(page)).toBe(resting);
+
+  // The tooltip shows the mode's name.
+  await button.hover();
+  await expect(page.locator('.tooltip')).toHaveText('Corpo mode. Press for Space mode');
+  expect(errors).toEqual([]);
+});
+
+test('darkness closes in on the switch from the far corners, and light opens out from it', async ({ page, editor }) => {
+  // A clock that stands still at the moments looked at. It runs the page's frames; the browser's own work goes on.
+  await page.clock.install();
+  const errors = await open(page, editor, 'light');
+  await atRest(page);
+  const box = await toggle(page).boundingBox();
+  // Three places with nothing on them, from near the switch to the far corner.
+  const spots = [{ x: Math.round(box.x + box.width / 2), y: 70 }, { x: 1010, y: 700 }, { x: 20, y: 640 }];
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 100);
+
+  await toggle(page).evaluate(button => button.click());
+  await page.clock.runFor(700);
+  await lightChanging(page);
+  const [, , cornerBefore] = await brightness(page, spots);
+  expect(cornerBefore).toBeGreaterThan(245);
+  await page.clock.runFor(650);
+  const [near, middle, corner] = await brightness(page, spots);
+  expect(near).toBeGreaterThan(middle + 15);
+  expect(middle).toBeGreaterThan(corner + 15);
+  await page.clock.runFor(600);
+  for (const value of await brightness(page, spots)) expect(value).toBeLessThan(20);
+  await page.clock.runFor(3500);
+  await landed(page);
+  expect(await theme(page)).toBe('space');
+
+  await toggle(page).evaluate(button => button.click());
+  await page.clock.runFor(2650);
+  await lightChanging(page);
+  await page.clock.runFor(700);
+  const [nearBack, middleBack, cornerBack] = await brightness(page, spots);
+  expect(nearBack).toBeGreaterThan(middleBack + 15);
+  expect(middleBack).toBeGreaterThan(cornerBack + 15);
+  await page.clock.runFor(3000);
+  await landed(page);
+  expect(await mode(page)).toEqual(corpo);
+  expect(errors).toEqual([]);
+});
+
+test('a press in mid-flight turns the eclipse round from where it is, and rapid presses end in the mode picked last', async ({ page, editor }) => {
+  const errors = await open(page, editor, 'light');
+  const resting = await drawing(page);
+  // Where the thumb is on every frame until the eclipse is over.
+  await page.evaluate(() => {
+    window.thumbs = [];
+    const thumb = document.querySelector('.eclipse-shadow').parentElement;
+    const watch = () => { window.thumbs.push(thumb.transform.baseVal.getItem(0).matrix.e); window.watching = requestAnimationFrame(watch); };
+    watch();
+  });
+  await toggle(page).click();
+  await lightChanging(page);
+  await page.waitForTimeout(500);
+  await toggle(page).click();
+  expect(await mode(page)).toMatchObject({ pressed: 'false', kept: 'light' });
+  await landed(page);
+  expect(await mode(page)).toEqual(corpo);
+  expect(await drawing(page)).toBe(resting);
+  const thumbs = await page.evaluate(() => { cancelAnimationFrame(window.watching); return window.thumbs; });
+  const furthest = Math.max(...thumbs);
+  // Out part of the way and back: it never got to the moon's end, and moved by small steps, the longest a frame that took 100 ms or more.
+  expect(furthest).toBeGreaterThan(65);
+  expect(furthest).toBeLessThan(170);
+  for (let index = 1; index < thumbs.length; index++) expect(Math.abs(thumbs[index] - thumbs[index - 1])).toBeLessThan(6);
+
+  for (let press = 0; press < 5; press++) { await toggle(page).click(); await page.waitForTimeout(press * 90); }
+  expect(await mode(page)).toMatchObject({ pressed: 'true', kept: 'space' });
+  await landed(page);
+  expect(await mode(page)).toEqual(space);
+
+  // Turned round on the way back too, once light has begun to open.
+  await toggle(page).click();
+  await lightChanging(page);
+  await toggle(page).click();
+  await landed(page);
+  expect(await mode(page)).toEqual(space);
+  expect(errors).toEqual([]);
+});
+
+test('the canvas and the fields work while the light changes, and the graph keeps its state', async ({ page, editor }) => {
+  const errors = await open(page, editor, 'light');
+  await atRest(page);
+  const transform = () => page.evaluate(() => window.infergoCanvas.transform());
+  const positions = () => page.evaluate(() => window.infergoCanvas.positions());
+  const [view, places] = [await transform(), await positions()];
+  const spot = await emptySpot(page);
+  const rule = await centre(ruleNode(page, 'BaseBonus').locator('.node-name'));
+
+  // The eclipse alone changes nothing on the canvas.
+  await toggle(page).click();
+  await lightChanging(page);
+  expect(await transform()).toEqual(view);
+  expect(await positions()).toEqual(places);
+
+  // With both modes on the page, a node lights under the pointer and is selected, and a drag pans.
+  await page.mouse.move(rule.x, rule.y);
+  expect(await ruleNode(page, 'BaseBonus').evaluate(node => node.matches(':hover'))).toBe(true);
+  await page.mouse.click(rule.x, rule.y);
+  await expect(page.locator('#inspector')).toHaveAttribute('data-kind', 'rule');
+  await drag(page, spot, { x: spot.x - 90, y: spot.y - 60 });
+  const panned = await transform();
+  expect(panned.x - view.x).toBeCloseTo(-90, 0);
+  expect(panned.y - view.y).toBeCloseTo(-60, 0);
+  await landed(page);
+  expect(await transform()).toEqual(panned);
+  expect(await positions()).toEqual(places);
+  expect(await mode(page)).toEqual(space);
+
+  // Typing, on the way back.
+  await toggle(page).click();
+  await lightChanging(page);
+  await page.keyboard.press('/');
+  await page.keyboard.type('bonus');
+  await expect(page.locator('#find')).toHaveValue('bonus');
+  await landed(page);
+  await expect(page.locator('#find')).toHaveValue('bonus');
+  expect(await mode(page)).toEqual(corpo);
+  expect(errors).toEqual([]);
+});
+
+test('a resize, a hidden tab, and reduced motion in mid-flight all leave the page whole in the mode picked', async ({ page, editor }) => {
+  const errors = await open(page, editor, 'light');
+  await toggle(page).click();
+  await lightChanging(page);
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await landed(page);
+  expect(await mode(page)).toEqual(space);
+
+  // The system's own mode changes nothing once one is picked.
+  await toggle(page).click();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await lightChanging(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  // Ended at once, not when the eclipse would have been over.
+  expect(await mode(page)).toEqual(corpo);
+  expect(await leftovers(page)).toEqual(clean);
+
+  await toggle(page).click();
+  await lightChanging(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(() => leftovers(page), { timeout: 1000 }).toEqual(clean);
+  expect(await mode(page)).toEqual(space);
+  // From now on a press changes the mode at once.
+  await toggle(page).click();
+  expect(await mode(page)).toEqual(corpo);
+  expect(await leftovers(page)).toEqual(clean);
+  expect(errors).toEqual([]);
+});
+
+test('without the View Transitions API the mode changes at once', async ({ page, editor }) => {
+  await page.addInitScript(() => { delete Document.prototype.startViewTransition; });
+  const errors = await open(page, editor, 'light');
+  await toggle(page).click();
+  expect(await mode(page)).toEqual(space);
+  expect(await leftovers(page)).toEqual(clean);
+  expect(errors).toEqual([]);
+});
+
+test('the top bar fits narrow windows with the switch in it, with Find open and closed', async ({ page, editor }) => {
+  await open(page, editor, 'light');
+  for (const width of [360, 390, 480, 481, 720]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const finding of [false, true]) {
+      if (finding) await page.locator('[data-action="find"]').click();
+      await expect(page.locator('#find')).toBeVisible({ visible: finding });
+      await expectFits(page);
+      const { outside, control, find } = await page.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect();
+        const parts = [...document.querySelectorAll('.topbar button, .topbar .field')].map(part => part.getBoundingClientRect()).filter(part => part.width);
+        return { outside: parts.filter(part => part.left < 0 || part.right > innerWidth).length, control: box('[data-action="theme"]').toJSON(), find: box('#find').width };
+      });
+      expect(outside, `controls outside the window at ${width}`).toBe(0);
+      expect(control.width / control.height).toBeCloseTo(2.32, 1);
+      if (finding) expect(find, `the Find field at ${width}`).toBeGreaterThan(90);
+      // The press reaches a finger's width above and below, whatever the size of the switch.
+      const hit = y => page.evaluate(([x, at]) => !!document.elementFromPoint(x, at)?.closest('[data-action="theme"]'), [control.x + control.width / 2, y]);
+      expect([await hit(control.y + control.height / 2 - 21), await hit(control.y + control.height / 2 + 20)]).toEqual([true, true]);
+      if (finding) await page.keyboard.press('Escape');
+    }
+  }
+});
+
+test('the sky twinkles in Space mode a few times a second while the window is looked at, and stands still unfocused, hidden, under reduced motion, and in Corpo', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
   await expect(page.locator('.graph-sky')).toBeVisible();
   await expect.poll(() => litPixels(page)).toBeGreaterThan(100);
@@ -130,7 +390,7 @@ test('the sky twinkles in Space mode a few times a second while the window is lo
   });
   expect(burst).toBe(1);
 
-  // In Light mode the sky is hidden and a pan does not draw it. With reduced
+  // In Corpo mode the sky is hidden and a pan does not draw it. With reduced
   // motion the switch is instant, so the canvas takes the pan at once.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await toggle(page).click();
@@ -142,7 +402,7 @@ test('the sky twinkles in Space mode a few times a second while the window is lo
   await page.evaluate(() => new Promise(requestAnimationFrame));
   expect(await draws(page)).toBe(inLight);
 
-  // With the focus back, Light stays still, and so does Space for a user who asked for reduced motion.
+  // With the focus back, Corpo stays still, and so does Space for a user who asked for reduced motion.
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   expect(await alive()).toBe(false);
   await toggle(page).click();
@@ -231,7 +491,7 @@ test('in Space mode a drag keeps every node and its dust in compositor layers of
   await page.mouse.up();
 });
 
-test('in Space mode the pointer lights only the nearest wire within the flashlight, and nothing once it leaves the canvas or in Light', async ({ page, editor }) => {
+test('in Space mode the pointer lights only the nearest wire within the flashlight, and nothing once it leaves the canvas or in Corpo', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
   await fit(page);
   await atRest(page);
@@ -280,7 +540,7 @@ test('in Space mode the pointer lights only the nearest wire within the flashlig
   expect(errors).toEqual([]);
 });
 
-test('in Space mode a wave of light leaves the sources first and runs on through the wires, and stops under reduced motion and in Light', async ({ page, editor }) => {
+test('in Space mode a wave of light leaves the sources first and runs on through the wires, and stops under reduced motion and in Corpo', async ({ page, editor }) => {
   const errors = await open(page, editor, 'dark');
   const lit = () => page.evaluate(() => window.infergoCanvas.wave());
   // The nodes no wire comes into, and the node each wire leaves, from the wire keys (derive.ts, edgeKey).
@@ -319,7 +579,7 @@ test('in Space mode a wave of light leaves the sources first and runs on through
   expect(await lit()).toEqual([]);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect.poll(async () => (await lit()).length).toBeGreaterThan(0);
-  // In Light there is no wave.
+  // In Corpo there is no wave.
   await page.emulateMedia({ colorScheme: 'light' });
   await expect.poll(() => theme(page)).toBe('light');
   await expect.poll(lit).toEqual([]);
