@@ -8,8 +8,10 @@
   /* Above the shade (.eclipse-shade), because the switch shows its own light, and like it below everything that opens over the page: the popovers are at 50. */
   z-index: 41;
   flex: none;
-  height: var(--theme-switch);
-  aspect-ratio: 232 / 100;
+  /* A width of its own and no aspect-ratio: Safari lays the bar out for the old width when only the height changes. */
+  --height: var(--theme-switch);
+  width: calc(var(--height) * 2.32);
+  height: var(--height);
   margin: 0 4px;
   padding: 0;
   border: 0;
@@ -110,8 +112,8 @@
   .eclipse-ring { stroke-width: 1.7; }
 }
 
-@media (max-width: 380px) { .eclipse-switch { height: var(--theme-switch-sm); margin: 0 2px; } }
-@media (max-width: 340px) { .eclipse-switch { height: var(--control-sm); } }
+@media (max-width: 380px) { .eclipse-switch { --height: var(--theme-switch-sm); margin: 0 2px; } }
+@media (max-width: 340px) { .eclipse-switch { --height: var(--control-sm); } }
 
 /* Space mode is at its darkest while the sun is covered: a black sheet over the page, below its popovers, menus, tooltips and toasts, there only during the eclipse. */
 .eclipse-shade { position: fixed; inset: 0; z-index: 40; background: var(--eclipse-shade); pointer-events: none; }
