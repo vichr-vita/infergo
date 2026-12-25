@@ -76,8 +76,8 @@ const leftovers = page => page.evaluate(() => ({
 }));
 const clean = { shade: 0, pictures: 0, style: 0 };
 
-/** Waits for the eclipse to be over. */
-const landed = page => expect.poll(() => leftovers(page)).toEqual(clean);
+/** Waits for the eclipse to be over. Its clock slows down where frames take over 100 ms, as without a graphics card on a busy computer. */
+const landed = page => expect.poll(() => leftovers(page), { timeout: 30_000 }).toEqual(clean);
 
 /** Waits until both modes show at once: the picture of the old one lies over the new one. */
 const lightChanging = page => expect.poll(async () => (await leftovers(page)).pictures).toBe(1);
@@ -231,15 +231,111 @@ for (const [from, to, ms] of [['light', 'space', 1200], ['space', 'light', 3100]
   test(`the switch is as light as the page around it when a resize ends the change to ${to}`, async ({ page, editor }) => {
     const errors = await openPaused(page, editor, from === 'light' ? 'light' : 'dark');
     const { agree } = await pausedEclipse(page, ms);
-    // The browser itself drops the picture of a page that changes size.
+    // The browser itself drops the picture of a page that changes size. The switch follows in the same frame, so already while the clock stands still.
     await page.setViewportSize({ width: 1440, height: 880 });
-    await page.waitForTimeout(150);
-    await agree('resized', 40, 200, 300);
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(880);
+    await expect.poll(async () => (await leftovers(page)).pictures).toBe(0);
+    await agree('resized', 0, 40, 200, 300);
     await finish(page);
     expect(await theme(page)).toBe(to);
     expect(errors).toEqual([]);
   });
 }
+
+/** Things an author does to the page that put the picture of it out of date. */
+const act = {
+  wheel: page => page.mouse.wheel(0, 20),
+  key: page => page.keyboard.press('ArrowDown'),
+  click: page => page.mouse.click(700, 600),
+  drag: async page => { await page.mouse.down(); await page.mouse.move(712, 604); await page.mouse.up(); },
+  resize: async page => {
+    const height = page.viewportSize().height === 900 ? 880 : 900;
+    await page.setViewportSize({ width: 1440, height });
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(height);
+  },
+};
+
+// Whatever the author does, and however often they press, the page only ever gets nearer to the mode picked last.
+for (const from of ['light', 'space']) {
+  // The light changes from 733 ms to 2 s after the press to Space mode, and from 2.6 s to 4.1 s after the one to Corpo mode.
+  const changing = from === 'light' ? 1150 : 3100, dark = from === 'light' ? 2300 : 3900;
+  for (const [what, ...steps] of [
+    ['turned round, then a scroll', [changing, 'press'], [250, 'wheel']],
+    ['turned round late, then a drag when the light is back', [dark, 'press'], [from === 'light' ? 1700 : 1500, 'drag']],
+    ['turned round, then a resize', [changing, 'press'], [250, 'resize']],
+    ['a click, then turned round while the picture fades', [changing, 'click'], [100, 'press']],
+    ['turned round three times with a scroll between, then a key', [changing, 'press'], [200, 'wheel'], [100, 'press'], [300, 'press'], [200, 'key']],
+  ]) {
+    test(`no swing to the other mode and back, from ${from}: ${what}`, async ({ page, editor }) => {
+      // Only the light matters here, and the effects of Space mode are slow to draw without a graphics card.
+      await page.addInitScript(() => localStorage.setItem('infergo.effects', JSON.stringify({ float: 'off', wave: false, twinkle: false, dust: false })));
+      const errors = await openPaused(page, editor, from === 'light' ? 'light' : 'dark');
+      const box = await toggle(page).boundingBox();
+      // Empty page near the switch and in the far corner, the first and the last to change.
+      const spots = [{ x: Math.round(box.x + box.width / 2), y: 64 }, { x: 20, y: 640 }];
+      let target = from, nearest;
+      const away = async () => (await brightness(page, spots)).map(value => (target === 'light' ? 255 - value : value));
+      const press = async () => {
+        await toggle(page).evaluate(button => button.click());
+        target = target === 'light' ? 'space' : 'light';
+        nearest = await away();
+      };
+      /** Runs the clock on by `ms`, and gives the browser the time to take a picture whenever the page asks for one. */
+      const run = async (ms, look = true) => {
+        const step = look ? 100 : 200;
+        for (let left = ms; left > 0; left -= step) {
+          await page.clock.runFor(Math.min(step, left));
+          await page.waitForFunction(() => !window.taking);
+          if (!look) continue;
+          const now = await away();
+          // It may go on a little the old way while the clock turns round. A swing is most of the 255.
+          now.forEach((value, index) => expect(value, `${index ? 'far corner' : 'near the switch'}, on the way to ${target}: ${value.toFixed(0)} from it, and was ${nearest[index].toFixed(0)}`).toBeLessThan(nearest[index] + 45));
+          nearest = nearest.map((value, index) => Math.min(value, now[index]));
+        }
+      };
+      await page.evaluate(() => {
+        const start = document.startViewTransition.bind(document);
+        document.startViewTransition = change => {
+          window.taking = true;
+          const transition = start(change), taken = () => { window.taking = false; };
+          transition.ready.then(taken, taken);
+          return transition;
+        };
+      });
+      await press();
+      await run(steps[0][0], false);
+      nearest = await away();
+      for (const [index, [ms, what]] of steps.entries()) {
+        if (index) await run(ms);
+        if (what === 'press') await press();
+        else await act[what](page);
+      }
+      await run(900);
+      await finish(page);
+      expect(await theme(page)).toBe(target);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+test('a second press counts while the browser takes the picture for the first', async ({ page, editor }) => {
+  // The browser holds the page still meanwhile and sends the switch no pointer events. Here it takes 400 ms, as it can on a busy computer.
+  await page.addInitScript(() => {
+    const start = Document.prototype.startViewTransition;
+    Document.prototype.startViewTransition = function (change) {
+      return start.call(this, async () => { change(); window.taking = true; await new Promise(done => { setTimeout(done, 400); }); window.taking = false; });
+    };
+  });
+  const errors = await open(page, editor, 'light');
+  await toggle(page).click();
+  const box = await toggle(page).boundingBox();
+  await page.waitForFunction(() => window.taking, null, { polling: 10 });
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => mode(page).then(({ kept }) => kept)).toBe('light');
+  await landed(page);
+  expect(await mode(page)).toEqual(corpo);
+  expect(errors).toEqual([]);
+});
 
 test('a modifier key alone does not cut the change of light short', async ({ page, editor }) => {
   await openPaused(page, editor, 'light');

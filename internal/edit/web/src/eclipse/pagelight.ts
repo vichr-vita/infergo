@@ -17,8 +17,17 @@ const cornerDistance = 0.64;
 /** The light's contours are ellipses this much taller than wide, on a page as tall as it is wide. */
 const tallness = 1.35;
 
-/** How long a new picture takes to give way to the light where the light has already changed, and how long one that is out of date takes to fade. */
-const catchUpMs = 150, fadeMs = 200;
+/**
+ * What the picture is to do: `follow` the light, `clear` to show the live page everywhere, or `cover` it everywhere, so
+ * that the live page can change unseen. Each is reached from any look in `ms`, and keeps `everywhere` + `lit` × the
+ * light's own share of the picture.
+ */
+export type Aim = 'follow' | 'clear' | 'cover';
+const aims: Record<Aim, { everywhere: number; lit: number; ms: number }> = {
+  follow: { everywhere: 0, lit: 1, ms: 150 },
+  clear: { everywhere: 0, lit: 0, ms: 200 },
+  cover: { everywhere: 1, lit: 0, ms: 200 },
+};
 
 /** Keys that change nothing on the page by themselves. */
 const modifierKeys = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'NumLock', 'Fn']);
@@ -53,21 +62,29 @@ export const canTakePictures = () => typeof document.startViewTransition === 'fu
 export class PageLight {
   /** The picture was dropped, by the browser too (a resized page), and the live page shows. */
   gone = false;
+  /** Whether the author did something to the page that the picture does not show. */
+  stale = false;
   /** The mode in the picture. */
-  readonly #theme: Theme;
+  readonly theme: Theme;
+  /** Settles once the browser has taken the picture, or would not. Until then it sends every pointer event to the root element. */
+  readonly taken: Promise<void>;
   readonly #control: Element;
   readonly #transition: ViewTransition;
   /** What `show` sets on the picture, once there is one. Its animation runs nothing: it is paused, and keeps the picture for as long as it is there. */
   #look: KeyframeEffect | undefined;
   #hold: Animation | undefined;
-  #age = 0;
-  #fading = false;
-  #faded = 0;
+  /** The light reached this far when it was last shown. */
+  #reach = 0;
+  /** A new picture covers the page, and is on its way to `#aim` for `#left` ms more. */
+  #everywhere = 1;
+  #lit = 0;
+  #aim: Aim | undefined;
+  #left = 0;
   #shown = '';
 
   /** Takes the picture of the page in `theme`, then has `change` switch the live page. */
   constructor(theme: Theme, control: Element, change: () => void) {
-    this.#theme = theme;
+    this.theme = theme;
     this.#control = control;
     const root = document.documentElement;
     root.style.setProperty('view-transition-name', pictureName);
@@ -75,50 +92,66 @@ export class PageLight {
       root.style.setProperty('view-transition-name', 'none');
       change();
     });
-    this.#transition.ready.then(() => {
+    this.taken = this.#transition.ready.then(() => {
       if (this.gone) return;
       this.#look = new KeyframeEffect(root, null, { duration: 1, fill: 'both', pseudoElement: `::view-transition-old(${pictureName})` });
       this.#hold = new Animation(this.#look);
       this.#hold.pause();
-      document.addEventListener('pointerdown', this.#outdate, true);
-      document.addEventListener('pointermove', this.#outdate, true);
-      document.addEventListener('wheel', this.#outdate, { capture: true, passive: true });
-      document.addEventListener('keydown', this.#outdate, true);
     }, () => { /* the browser would not take the picture (a hidden or resized page); `finished` follows */ });
+    document.addEventListener('pointerdown', this.#outdate, true);
+    document.addEventListener('pointermove', this.#outdate, true);
+    document.addEventListener('wheel', this.#outdate, { capture: true, passive: true });
+    document.addEventListener('keydown', this.#outdate, true);
     // Rejects only when `change` throws, which then also reaches the page's error handler.
     void this.#transition.finished.finally(() => this.drop());
   }
 
-  /** The author does something to the page the picture does not show: the picture fades, so the live page is all there is. */
+  /** The author does something to the page. What went to the root element, while the picture was taken, did nothing. */
   #outdate = (event: Event) => {
     if (event instanceof PointerEvent && event.type === 'pointermove' && !event.buttons) return;
     if (event instanceof KeyboardEvent && modifierKeys.has(event.key)) return;
+    if (event.target === document.documentElement) return;
     if (event.target instanceof Node && this.#control.contains(event.target)) return;
-    this.#fading = true;
+    this.stale = true;
   };
 
-  /** Whether the picture went out of date and has faded out for good. */
-  get faded() { return this.#faded >= fadeMs; }
-
-  /** How much of the picture shows at `distance` from the switch while the light reaches `reach`: all of it until it is there to be masked. */
+  /** How much of the picture shows at `distance` from the switch while the light reaches `reach`. */
   #kept(reach: number, distance: number): number {
-    if (!this.#look) return 1;
-    const lit = lightAt(reach, distance), own = this.#theme === 'light' ? lit : 1 - lit;
-    const arrived = Math.min(1, this.#age / catchUpMs), faded = Math.min(1, this.#faded / fadeMs);
-    return (1 - (1 - own) * arrived) * (1 - faded);
+    const lit = lightAt(reach, distance);
+    return this.#everywhere + this.#lit * (this.theme === 'light' ? lit : 1 - lit);
   }
 
-  /** How light the page is at `distance` from the switch, picture and live page together: `lightAt(reach, distance)`, unless the picture is still arriving or fades. */
+  /** How light the page is at `distance` from the switch, picture and live page together: `lightAt(reach, distance)`, unless the picture is still arriving, clears, or covers. */
   lightAt(reach: number, distance: number): number {
     const kept = this.#kept(reach, distance);
-    return this.#theme === 'light' ? kept : 1 - kept;
+    return this.theme === 'light' ? kept : 1 - kept;
   }
 
-  /** One frame, `elapsed` ms after the last: the light reaches `reach`. */
-  show(reach: number, elapsed: number) {
+  /** How much of the picture shows at the switch and at the far corner, one of which has the most of it and the other the least. */
+  get #ends() { return [this.#kept(this.#reach, 0), this.#kept(this.#reach, cornerDistance)] as const; }
+
+  /** Whether the browser has taken the picture, and it lies over the page. */
+  get ready() { return this.#look !== undefined; }
+
+  /** Whether the picture shows as much of itself as the light says. */
+  get arrived() { return this.#lit === 1; }
+
+  /** Whether the picture hides the live page everywhere. */
+  get covers() { return Math.min(...this.#ends) > 0.999; }
+
+  /** Whether anything of the picture can be seen. */
+  get visible() { return Math.max(...this.#ends) > 0.01; }
+
+  /** One frame, `elapsed` ms after the last: the light reaches `reach`, and the picture is to do `aim`. */
+  show(reach: number, elapsed: number, aim: Aim) {
+    this.#reach = reach;
     if (!this.#look) return;
-    this.#age += elapsed;
-    if (this.#fading) this.#faded += elapsed;
+    const { everywhere, lit, ms } = aims[aim];
+    if (aim !== this.#aim) { this.#aim = aim; this.#left = ms; }
+    const step = this.#left > elapsed ? elapsed / this.#left : 1;
+    this.#everywhere += (everywhere - this.#everywhere) * step;
+    this.#lit += (lit - this.#lit) * step;
+    this.#left -= elapsed;
     const opacities = Array.from({ length: stops + 1 }, (_, index) => this.#kept(reach, index / stops * cornerDistance));
     const control = this.#control.getBoundingClientRect();
     const { x, y, radiusX, radiusY } = light(control);

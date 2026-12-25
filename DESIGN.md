@@ -638,7 +638,10 @@ its keyframes are in `eclipse/timeline.ts`.
   and the switch says so to a screen reader. The canvas pans, drags, and takes
   keys, in the new mode. The old mode is a still picture on top of it, and
   fades in 200 ms if the author acts on the page while it shows, because it is
-  out of date then. A modifier key alone does not count.
+  out of date then. A modifier key alone does not count. If a press has turned
+  the eclipse round, the picture shows the mode picked last. It then first
+  covers the page, in up to 200 ms, and fades once the page under it is back in
+  that mode. The page never swings to the other mode and back.
 - The switch is always as light as the page shows itself around it, also when
   the picture fades early or a resize ends it. Its gold rays show only in the
   dark.

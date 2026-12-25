@@ -149,18 +149,28 @@ export function bindThemeButton(button: HTMLButtonElement) {
     ask(target === 'space' ? 'stillness' : to === 'space' || ms >= cardsHome ? 'anchors' : undefined);
     // Once its light is to change, the live page switches to `target` under a picture of the mode it was in. That
     // picture serves both ways and stays until the eclipse lands, transparent or not: taking one away costs a frame
-    // or two, which nobody sees at rest. Only one the browser dropped, or one that has faded, makes room for another.
-    const leaving = currentTheme() !== target;
-    if (pageLight?.gone || (pageLight?.faded && leaving)) dropPicture();
-    if (!pageLight && leaving && (to === target ? ms >= lightChange[to].start : ms <= lightChange[to].end)) {
+    // or two, which nobody sees at rest. One the browser dropped makes room for another, and so does one that cannot
+    // hide the live page's next switch: it shows the mode the page is in, or is out of date and not to be seen.
+    const { start, end } = lightChange[to], leaving = currentTheme() !== target;
+    if (pageLight?.gone || (leaving && pageLight?.ready && (pageLight.theme === currentTheme() || (pageLight.stale && !pageLight.visible)))) dropPicture();
+    if (!pageLight && leaving && (to === target ? ms >= start : ms <= end)) {
       pageLight = new PageLight(currentTheme(), button, () => apply(target));
     }
-    pageLight?.show(now.reach, elapsed);
+    if (pageLight) {
+      // A picture out of date goes, and the light with it, at once to `target`. Where the picture is what shows
+      // `target`, because a press turned the eclipse round, it first covers the live page, which is in the mode turned
+      // away from and must not show. So does one that was still on its way to the light.
+      const back = pageLight.theme === target && leaving, late = pageLight.stale || !(pageLight.arrived || pageLight.covers);
+      const aim = pageLight.theme === currentTheme() ? 'clear' : back && late ? 'cover' : pageLight.stale ? 'clear' : 'follow';
+      pageLight.show(now.reach, elapsed, aim);
+      // Under it the page switches back, in time to be the one that shows when the eclipse lands.
+      if (back && pageLight.ready && pageLight.covers && (aim === 'cover' || ms <= start || ms >= end)) apply(target);
+    }
     shade.style.opacity = currentTheme() === 'space' ? String(now.dim) : '0';
     // The switch is as light as the page shows itself around it. The thumb's glass darkens a little ahead of the track.
     const lightAt = (reach: number, distance: number) => pageLight?.lightAt(reach, distance) ?? (currentTheme() === 'light' ? 1 : 0);
-    const end = lightAt(now.reach, halfWidth(button.getBoundingClientRect()));
-    draw(now, { track: [end, lightAt(now.reach, 0), end], thumb: lightAt(now.reach - 0.08, 0) });
+    const side = lightAt(now.reach, halfWidth(button.getBoundingClientRect()));
+    draw(now, { track: [side, lightAt(now.reach, 0), side], thumb: lightAt(now.reach - 0.08, 0) });
   };
 
   const run = (last: number) => {
@@ -176,7 +186,7 @@ export function bindThemeButton(button: HTMLButtonElement) {
 
   label();
   rest();
-  button.addEventListener('click', () => {
+  const press = () => {
     target = other(target);
     remember(target);
     label();
@@ -186,6 +196,22 @@ export function bindThemeButton(button: HTMLButtonElement) {
     document.body.append(shade);
     show(flight, 0);
     run(performance.now());
+  };
+  button.addEventListener('click', press);
+  // While the browser takes the picture, a click on the switch goes to the root element. It counts once the picture is taken.
+  document.addEventListener('click', event => {
+    if (event.target !== document.documentElement) return;
+    void pageLight?.taken.then(() => { if (button.contains(document.elementFromPoint(event.clientX, event.clientY))) press(); });
+  });
+  // The browser drops the picture of a page that changes size, after this frame is drawn. So it goes here already, and the
+  // switch is redrawn with it. If it was the picture that showed `target`, the page has to now. One not taken yet has
+  // `apply` to come, and goes with the next frame.
+  addEventListener('resize', () => {
+    if (!flight || !pageLight) return;
+    if (pageLight.theme === target && pageLight.visible) apply(target);
+    if (!pageLight.ready) return;
+    dropPicture();
+    show(flight, 0);
   });
   // The system changed the mode while none was picked: there is no press to play the eclipse for.
   document.addEventListener('infergo:theme', () => {

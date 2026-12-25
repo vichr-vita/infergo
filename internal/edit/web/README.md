@@ -206,7 +206,11 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
 - While the light changes, a picture of the page in its old mode lies over the
   live page, masked by the light. It comes from the View Transitions API, with
   only the old page captured: a browser does not hit-test what it captures, so
-  the live page must have no `view-transition-name`. The picture has a hole at
+  the live page must have no `view-transition-name`. `theme.ts` tells the picture on
+  every frame to follow the light, to clear, or to cover the page, so that the
+  live page is never seen in a mode that was turned away from. A browser may
+  send all clicks to the root element while it takes the picture, so `theme.ts` hands
+  one on the switch over afterwards. The picture has a hole at
   the switch, which draws its own light: `PageLight.lightAt` says how light the
   page is there, picture and live page together, so take the switch's light
   from it and never from the timeline. The shade is at `z-index` 40 and the
