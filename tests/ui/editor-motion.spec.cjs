@@ -101,7 +101,7 @@ test('in Space a dragged rule tugs the nodes wired to it and nudges aside the on
   expect((await motion(page)).frames).toBe(frames);
 });
 
-test('in Light a drag moves only the dragged rule', async ({ app: page }) => {
+test('in Corpo mode a drag moves only the dragged rule', async ({ app: page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await atRest(page);
   const before = await positions(page);
@@ -165,7 +165,7 @@ test('under reduced motion a drag moves only the dragged node, Organize jumps, n
 });
 
 // The mode is a display preference: it must not decide what goes into the saved layout.
-test('a rule set down on top of another slides to the nearest free spot, the same one in Space and in Light, and that spot is what is saved', async ({ page, editor }) => {
+test('a rule set down on top of another slides to the nearest free spot, the same one in Space and in Corpo mode, and that spot is what is saved', async ({ page, editor }) => {
   const second = await startEditor();
   try {
     const rest = {};
@@ -230,7 +230,7 @@ test('in Space a new wire carries one spark along it and a placed rule sends out
   expect(await page.evaluate(() => window.effects)).toEqual(['wire-spark', 'graph-ripple']);
 });
 
-test('in Light a new wire and a placed rule spark nothing, ripple nothing, and move nothing', async ({ app: page }) => {
+test('in Corpo mode a new wire and a placed rule spark nothing, ripple nothing, and move nothing', async ({ app: page }) => {
   await atRest(page);
   const frames = (await motion(page)).frames;
   await watchEffects(page);
@@ -240,7 +240,7 @@ test('in Light a new wire and a placed rule spark nothing, ripple nothing, and m
 });
 
 // The float of Space mode (graph/float.ts): a look on the compositor, which never moves an anchor.
-test('in Space every node floats around its anchor at rest with its wires on it, and holds still selected or in hand; Light and reduced motion float nothing', async ({ page, editor }) => {
+test('in Space every node floats around its anchor at rest with its wires on it, and holds still selected or in hand; Corpo and reduced motion float nothing', async ({ page, editor }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(editor.url);
   await ready(page);
@@ -289,7 +289,7 @@ test('in Space every node floats around its anchor at rest with its wires on it,
   await page.mouse.up();
   await expect.poll(async () => (await look('fact:performanceScore')).floats).toBe(true);
 
-  // Under reduced motion, and in Light mode, nothing floats.
+  // Under reduced motion, and in Corpo mode, nothing floats.
   const floating = () => page.locator('[data-node]').evaluateAll(nodes => nodes.filter(element => element.getAnimations().some(animation => animation.effect.getKeyframes().some(frame => 'translate' in frame))).length);
   expect(await floating()).toBeGreaterThan(60);
   await page.emulateMedia({ reducedMotion: 'reduce' });

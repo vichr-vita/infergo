@@ -1,7 +1,7 @@
 // The dust under the nodes in Space mode. Every node floats on a small cloud
 // of lit haze that spreads past its edges onto the sky, with a few motes of
 // light in it that wander and twinkle, slowly: in Space mode the canvas may
-// spend a little for that, and Light mode draws none of it. A node under the
+// spend a little for that, and Corpo mode draws none of it. A node under the
 // pointer, in keyboard focus, or in hand lights its cloud up, and a selected
 // node more (`glowLight`). Settings (effects.ts) can turn the dust off, and
 // then none of it is drawn or placed.
@@ -275,9 +275,9 @@ export class Dust {
    * Puts every node's haze where the node is drawn now, at its light, and
    * draws the motes: a new haze is made, one whose node changed size is
    * painted again, and one whose node went away is removed. While a light is
-   * still easing it runs again on the next frame. In Light mode, or with the
+   * still easing it runs again on the next frame. In Corpo mode, or with the
    * dust turned off, it does nothing; the dust is hidden then (by space.css
-   * in Light mode, by its `hidden` attribute when off).
+   * in Corpo mode, by its `hidden` attribute when off).
    */
   #update() {
     // A beat's draw of the motes, or a step of an ease, that was due on the next frame is done here instead.

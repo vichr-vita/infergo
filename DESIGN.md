@@ -12,7 +12,7 @@ routing, and labels is in the
 
 ## Principles
 
-1. **Calm neutral surfaces.** The page is near-white in Light mode and true
+1. **Calm neutral surfaces.** The page is near-white in Corpo mode and true
    black in Space mode. Colour marks state (selected, error, warning) and the
    one accent.
 2. **Icons before words.** A control is an icon with a tooltip unless its
@@ -28,12 +28,14 @@ routing, and labels is in the
 6. **Still unless touched.** No animation loops. Transitions run once, for
    120 to 200 ms. The canvas answers a hand with springs that come to rest
    within about a second (see [Motion](#motion)), and one-shot effects there
-   last up to 640 ms. The switch between Light and Space mode, the one change
-   of the whole page, takes 400 ms.
+   last up to 640 ms. The switch between Corpo and Space mode is the one long
+   transition: an eclipse of about 4.3 s, which the author can work through
+   (see [The eclipse](#the-eclipse)).
 
 ## Tokens
 
-The page has two modes, Light and Space. Space is the dark theme, with a sky
+The page has two modes, Corpo and Space. Corpo mode is the light theme, and
+its value in the code and in storage is `light`. Space is the dark theme, with a sky
 behind the canvas (see [Space mode](#space-mode)). Its values live under
 `:root[data-theme="space"]`, written once. A first visit follows
 `prefers-color-scheme` until the author picks a mode. Names match T3 Code's so
@@ -41,7 +43,7 @@ its component recipes translate directly.
 
 ### Colour
 
-| Token | Light | Space | Use |
+| Token | Corpo | Space | Use |
 | --- | --- | --- | --- |
 | `--background` | `oklch(99.2% 0 0)` | `#000` | The canvas and the page. |
 | `--foreground` | `#18181b` | `#f5f5f5` | Text. |
@@ -72,7 +74,7 @@ its component recipes translate directly.
 The status colours have a base for fills, borders, and dots, and a
 foreground for text and icons:
 
-| Tokens | Base, Light and Space | Foreground Light | Foreground Space | Use |
+| Tokens | Base, Corpo and Space | Foreground Corpo | Foreground Space | Use |
 | --- | --- | --- | --- | --- |
 | `--error`, `--error-foreground` | `#fb2c36`; Space mixed with 10% `#fff` | `#c10007` | `#ff6467` | Errors, destructive actions. |
 | `--warning`, `--warning-foreground` | `#fe9a00` | `#bb4d00` | `#ffb900` | Warnings, refusals. |
@@ -82,6 +84,20 @@ foreground for text and icons:
 Space mode departs from T3 Code's dark theme in one value: `--accent` is 6%
 white, not 4%, so a hover shows on black. `--edge` is the canvas's own token,
 tuned so wires stay visible but quiet on black.
+
+The mode switch shows both modes at once while it changes, so its colours are
+the same in both:
+
+| Tokens | Value | Use |
+| --- | --- | --- |
+| `--eclipse-track-day`, `--eclipse-edge-day` | `#f4f3f2`, `#d6d2ce` | The track by day. |
+| `--eclipse-glass-day`, `--eclipse-glass-day-low`, `--eclipse-bevel-day`, `--eclipse-shadow` | `#f1eeeb`, `#dcd7d2`, `#aaa29b`, `rgb(60 52 45)` at 14% | The glass thumb by day: its fill from top to bottom, its edge, and its shadow. |
+| `--eclipse-track-night`, `--eclipse-edge-night` | `#0e0d0c`, `#6f6963` | The track by night. |
+| `--eclipse-glass-night`, `--eclipse-glass-night-high`, `--eclipse-idle-night` | `#141311`, `#383430`, `#d8d2cb` | The glass by night, its lit end, and the outline sun beside it. |
+| `--eclipse-sun`, `--eclipse-disc` | `#3c342d`, `#14120f` | The sun and the outline moon by day; the dark disc of totality. |
+| `--eclipse-gold`, `--eclipse-gold-low`, `--eclipse-gold-deep`, `--eclipse-gold-shimmer` | `#ffeed7`, `#fbd39d`, `#e1ad75`, `#f7c877` | The gilt rays, the ring from its bright to its dim side, the glow, and the shimmer on the moon. |
+| `--eclipse-glint`, `--eclipse-moon` | `#fff9ec`, `#fcf7f4` | The glint and the rim's highlights; the moon. |
+| `--eclipse-shade` | `#000` | The sheet that dims Space mode at totality. |
 
 ### Type
 
@@ -112,11 +128,13 @@ outside touch fields, larger than 14 px.
 | `--control` | 28 px | Height of buttons and fields. |
 | `--control-sm` | 24 px | Controls inside a node or a dense row. |
 | `--topbar` | 44 px | Height of the top bar. |
+| `--theme-switch` | 36 px | Height of the mode switch; its width is 2.32 times that. |
+| `--theme-switch-sm` | 28 px | The same on a window up to 380 px wide. Up to 340 px it is `--control-sm`. |
 | `--inspector` | 280 px | Width of the inspector. |
 | Spacing | 4, 8, 12, 16, 24 px | Gaps and padding. Nothing else. |
 | `--ease` | `cubic-bezier(0.32, 0.72, 0, 1)` | Transitions that move something. |
 
-| Shadow | Light | Space | Use |
+| Shadow | Corpo | Space | Use |
 | --- | --- | --- | --- |
 | `--shadow-xs` | `0 1px 2px` 5% | `0 1px 2px` 40% | Nodes, outline buttons. |
 | `--shadow-md` | `0 4px 12px -2px` 10%, `0 1px 2px` 6% | `0 6px 16px -4px` 70% | The toolbar, toasts, tooltips. |
@@ -400,7 +418,7 @@ saved position.
   once. A pushed node swings alone: it pulls nothing along its wires.
 - Organize, its Undo, and the first draw in Space mode glide every node to
   its place with no bounce, all in step, so no wire turns round on the way.
-  The glide rests in about 0.4 s in Space mode and 0.3 s in Light mode.
+  The glide rests in about 0.4 s in Space mode and 0.3 s in Corpo mode.
   On the first draw in Space mode the graph also fades in over 200 ms as it
   gathers from a wider spread.
 - A wire keeps the shape of its route and bends with its two nodes while they
@@ -408,13 +426,13 @@ saved position.
   dragged node go around nothing but their own two nodes until it is let go,
   and then every wire takes its route again. Text never moves
   inside its node, and nothing blurs.
-- In Light mode no node or wire moves at rest. The canvas draws frames only
+- In Corpo mode no node or wire moves at rest. The canvas draws frames only
   while a node is away from its anchor, and every effect on the graph is
   one-shot. The things that move by themselves are Space mode's: the sky, the
   dust under the nodes, and the float of the nodes (see Space mode).
 - With `prefers-reduced-motion: reduce` there is none of this: a drag moves
   only the dragged node, Organize jumps, and nothing pops, sparks, or ripples.
-- Light mode is still. A drag moves only the dragged node. Nothing steps
+- Corpo mode is still. A drag moves only the dragged node. Nothing steps
   aside, sparks, ripples, pops, or is pushed, and the first draw is in place.
   Only Organize, its Undo, and a node sliding off the one it was set down on
   glide.
@@ -474,7 +492,7 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   second (30 for a shooting star, and only the box around its streak), never
   the whole sky and never at the display's rate. It stands still while the tab is hidden, the
   window has lost the focus, the author is dragging, or the canvas is moving
-  nodes, and always under `prefers-reduced-motion: reduce` and in Light
+  nodes, and always under `prefers-reduced-motion: reduce` and in Corpo
   mode. Otherwise it draws only when the view or the mode changes.
 - Everything above it is opaque: nodes, the toolbar, the zoom group, the
   minimap, the inspector, popovers, and toasts. No star shows through, and
@@ -514,7 +532,7 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   measurements). While the canvas moves nodes (a drag, the springs, a glide)
   the float holds where it is and goes on from there once they settle, and it
   stands still where the sky does for the page: in a hidden tab or an
-  unfocused window. Light mode and `prefers-reduced-motion: reduce` have none
+  unfocused window. Corpo mode and `prefers-reduced-motion: reduce` have none
   of it. Settings can make the float stepped: the same float, but no loop
   runs, and each beat that bends the wires puts every card where it floats
   then, so the cards, their wires, and their dust move together three times a
@@ -570,7 +588,7 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   lights out while the canvas moves nodes. That costs about a tenth of a core
   at rest, over waves and the gaps between them together (`graph/wave.ts` has the
   measurements). It stands still where the sky
-  does, and Light mode and `prefers-reduced-motion: reduce` have none of it.
+  does, and Corpo mode and `prefers-reduced-motion: reduce` have none of it.
   The interval between waves, the wave's speed, and how often its lights move are
   settings, and so is the wave itself; the values above are their defaults.
   Since the wave shows the direction, a wire's arrowhead in Space mode is
@@ -580,9 +598,64 @@ it. The sky is a backdrop: a reader notices it and then stops noticing it.
   leave it. Under the pointer, on focus, and on selection it grows into the
   port. Touch screens keep the port. At the far zoom, where a node is only an
   outline, the outline has the same glow.
-- Switching modes reveals the new one in a circle that grows from the toggle,
-  once, in 400 ms. With reduced motion, or where the browser cannot, it is
-  instant.
+
+### The eclipse
+
+The switch between Corpo and Space mode is a small eclipse, and the light of
+the whole page follows it. The motion was measured on a reference film, and
+its keyframes are in `eclipse/timeline.ts`.
+
+- The switch is a glass pill in the top bar, 2.32 times as wide as tall. A
+  lozenge thumb holds the icon of the current mode, solid: a sun at the left
+  in Corpo mode, a crescent moon at the right in Space mode. The icon of the
+  other mode waits at the other end as an outline.
+- By night the thumb's rim is a broken hairline. It catches the light at the
+  upper left, along the top, and in gold at the lower right, with a hot spot
+  where each straight edge meets its curve, and is almost gone between them.
+  The rim and the ring are about a pixel wide on an ordinary screen. On a
+  screen with finer pixels the ring is 7% of its radius, as in the film.
+- **To Space mode, 4.3 s.** The thumb dips under the press and sets off
+  slowly. The sun's disc swells to 1.8 times its size, while the outline moon
+  fades. At about 1.55 s the rays turn gold from their tips inwards and go
+  out, and an uneven gold ring closes around the dark disc. At 2.1 s, with the
+  thumb almost still at the middle, one glint flares at the ring's upper
+  right. The dark disc then slides off to the upper right at 46° and leaves a
+  crescent moon, which cools from gold to white. The thumb speeds up again,
+  overshoots by under 1% of the switch's height, and its rim flashes once as
+  it lands.
+- **To Corpo mode, 4.6 s.** This way has its own keyframes and is not the
+  other one played backwards. A gold band runs along the inside of the moon's
+  outer edge at the press, from the upper horn to the lower, the dark disc covers the moon again, the glint flares at 2.5 s, and
+  the rays grow out of the ring.
+- The page's light changes from 0.7 s to 2 s on the way to Space mode, and
+  from 2.6 s to 4.1 s on the way back. Darkness closes in from the far corners
+  and reaches the switch last; light opens out from the switch. It is one
+  smooth gradient as wide as the page, an ellipse around the switch, so no
+  edge ever shows. The content does not move, scale, or blur.
+- Space mode is dimmed while the sun is covered: to 60% of its light on the
+  way there and 44% on the way back. It brightens as the crescent opens.
+- The page works all the time. A press on the switch picks the mode at once,
+  and the switch says so to a screen reader. The canvas pans, drags, and takes
+  keys, in the new mode. The old mode is a still picture on top of it, and
+  fades in 200 ms if the author acts on the page while it shows, because it is
+  out of date then. A modifier key alone does not count. If a press has turned
+  the eclipse round, the picture shows the mode picked last. It then first
+  covers the page, in up to 200 ms, and fades once the page under it is back in
+  that mode. The page never swings to the other mode and back.
+- The switch is always as light as the page shows itself around it, also when
+  the picture fades early or a resize ends it. Its gold rays show only in the
+  dark.
+- Popovers, menus, tooltips, toasts, and dialogs lie over the switch and are
+  not dimmed.
+- A second press turns the eclipse round from where it is, easing over 240 ms.
+  However many presses, the page ends in the mode picked last.
+- So that no frame is lost to them, the sky, the dust, the float, and the wave
+  stand still until the moon has landed. On the way to Corpo mode the floating
+  cards ease to their anchors during the near-stop, before the light returns.
+- With `prefers-reduced-motion: reduce`, where the browser has no View
+  Transitions API, and when the system changes its own light or dark setting,
+  the mode changes at once. A tab that is hidden mid-way finishes at once.
+- At rest nothing is left of it: no frame, timer, or layer.
 
 ## Top bar and inspector
 
@@ -590,9 +663,12 @@ The top bar is 44 px of `--card` with a 1 px bottom border. On the left are the
 package name (14 px, 600) and the file names (12 px mono, muted). On the right,
 as ghost icon buttons: Find, the connection indicator (`wifi-off`, only while
 the server is unreachable), problems, the evaluator mark, Undo, Redo, History,
-the mode toggle, Settings (`settings`, the gear), and Keys. The mode toggle shows `sun` in Light mode and
-`moon-star` in Space mode, where it is pressed. Under 720 px the file names
-hide, under 480 px the evaluator hides, and nothing wraps.
+the mode switch, Settings (`settings`, the gear), and Keys. The mode switch is
+a 36 px glass pill (see [The eclipse](#the-eclipse)), pressed in Space mode;
+its tooltip names the mode and the one a press picks: "Corpo mode. Press for
+Space mode". Under 720 px the file names hide and an open Find field shrinks,
+under 480 px the evaluator hides, and up to 380 px wide the switch is 28 px
+tall, up to 340 px 24 px, where the Find field also drops its magnifier. Nothing wraps.
 
 The inspector is a 280 px `--card` panel at the canvas's right edge with a 1 px
 left border, shown while something is selected. Under 720 px it is a sheet at
@@ -609,7 +685,7 @@ Settings, the gear in the top bar, opens a `.popover` under it, 300 px wide
 (less on a narrow window), like History. It holds the Space mode effects
 that cost CPU or GPU while the editor is left alone or the pointer moves, so
 an author on a weaker machine can turn them down. Its heading is "Space mode
-effects", with a note at its right in Light mode ("Off in Light mode") and
+effects", with a note at its right in Corpo mode ("Off in Corpo mode") and
 under reduced motion ("Reduced motion on"): both still win over every
 setting. Groups are split by 1 px of `--border`. Each setting has a 12 px
 label and, under it, an 11 px `--muted-foreground` hint that says what it
@@ -641,10 +717,12 @@ author acts.
 - No continuously running animation: no pulse, shimmer, spinner, or marching
   dashes. The springs of the canvas stop when the graph is at rest. The one
   exception is Space mode's sky, the dust and float of its nodes, and the
-  wave through its wires, which move under the sky's limits.
+  wave through its wires, which move under the sky's limits. The eclipse runs
+  once for each press and ends.
 - No gradients, glows, or blur, outside the Space sky, the dust, the glow of
   a node pointed at, selected, or held, the flashlight on a wire, and the
-  wave through the wires, all in Space mode.
+  wave through the wires, all in Space mode, and outside the mode switch and
+  its eclipse.
 - No full sentences as permanent page text. No hint lines.
 - No raw hex colours, pixel radii, or font sizes outside `ui/tokens.css`.
 - No horizontal page scroll at any width down to 320 px. The canvas pans inside

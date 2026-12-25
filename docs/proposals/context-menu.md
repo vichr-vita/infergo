@@ -9,9 +9,9 @@ operation.
 
 The mocks below are the proposed CSS drawn over the real dev build.
 
-| Rule, Light | Fact, Space | Rule at 320 px |
+| Rule, Corpo | Fact, Space | Rule at 320 px |
 | --- | --- | --- |
-| ![Rule menu in Light mode](context-menu/rule-light.png) | ![Fact menu in Space mode](context-menu/fact-space.png) | ![Rule menu on a phone](context-menu/rule-phone.png) |
+| ![Rule menu in Corpo mode](context-menu/rule-light.png) | ![Fact menu in Space mode](context-menu/fact-space.png) | ![Rule menu on a phone](context-menu/rule-phone.png) |
 
 ## 1. Targets
 
@@ -262,7 +262,7 @@ canvas sent `pointerdown`, `pointerup`, and `click`, and no `contextmenu`.
 | Separator | 1 px of `--border`, 4 px above and below, across the whole menu. |
 | Motion | None. The menu appears and leaves at once, as the top bar popovers do. |
 | Touch | Rows are 36 px, as `.combo-option` is, and keys hide. |
-| Light and Space | Only tokens, so nothing is written per mode. In Space mode `--accent` is 6% white and `--shadow-lg` is the darker one. No glow, no blur. |
+| Corpo and Space | Only tokens, so nothing is written per mode. In Space mode `--accent` is 6% white and `--shadow-lg` is the darker one. No glow, no blur. |
 
 The CSS, for `src/ui/controls.css` after `.menu-row`:
 

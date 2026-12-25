@@ -2,7 +2,7 @@
 // each with how much it costs while the editor is left alone. main.ts calls
 // bindSettings() with the gear button and the `.popover` it opens. A change
 // applies at once and is kept for the next visit; Reset puts every effect back
-// to its default. The popover also opens in Light mode, where its heading says
+// to its default. The popover also opens in Corpo mode, where its heading says
 // the effects show only in Space mode.
 //
 // An effect with two states is a `.switch`; one with more is a `.segmented`
@@ -102,7 +102,7 @@ export function bindSettings(button: HTMLButtonElement, panel: HTMLElement) {
   const draw = () => {
     for (const row of [float, wave, ...waveChoices, ...others]) row.draw();
     for (const choice of waveChoices) choice.enable(effects().wave);
-    setText(note, currentTheme() !== 'space' ? 'Off in Light mode' : reduced.matches ? 'Reduced motion on' : '');
+    setText(note, currentTheme() !== 'space' ? 'Off in Corpo mode' : reduced.matches ? 'Reduced motion on' : '');
   };
   draw();
   document.addEventListener('infergo:effects', draw);

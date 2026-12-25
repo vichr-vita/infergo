@@ -392,8 +392,9 @@ export class Wave {
     this.#since = now;
   }
 
+  /** Steps again in `seconds`, rounded up to a whole millisecond: a step that comes early only sets another timer, for ever on a test's clock that stands still. */
   #after(seconds: number) {
-    this.#timer = window.setTimeout(() => { this.#timer = undefined; this.#step(); }, Math.max(0, seconds) * 1000);
+    this.#timer = window.setTimeout(() => { this.#timer = undefined; this.#step(); }, Math.ceil(Math.max(0, seconds) * 1000));
   }
 
   /** One frame of the waves, or the start of the next, and the timer of the next. Busy, it puts its lights out and waits for a beat. */
@@ -442,7 +443,7 @@ export class Wave {
       const stretch = stretchOf(path, centre - waveLook.radius, centre + waveLook.radius);
       if (!stretch) continue;
       this.#lit.push(light);
-      // Read only when there is a light to draw: Light mode has no such tokens, and clearing needs none.
+      // Read only when there is a light to draw: Corpo mode has no such tokens, and clearing needs none.
       const colours = this.#colours ??= readColours();
       // On the canvas, in CSS pixels.
       const at = pointAlong(path, centre);

@@ -1,7 +1,7 @@
 // The float of the nodes in Space mode. Every node card drifts a few units
 // around its anchor and back, slowly, as if nothing held it up: each on a
 // loop of its own, seeded from its key, so the graph never moves in step. The
-// saved positions never change, and nothing floats in Light mode or under
+// saved positions never change, and nothing floats in Corpo mode or under
 // prefers-reduced-motion. A card the author holds (pressed, dragged, selected,
 // renamed, or the end of a wire in hand) eases back to its anchor and floats
 // again when it is let go. Settings (effects.ts) can make the cards float on

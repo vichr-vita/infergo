@@ -123,12 +123,20 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 @media (max-width: 720px) {
   .topbar { padding-left: 12px; }
   .topbar-files { display: none; }
+  /* The open Find field gives way before anything else does. */
+  .topbar[data-find-open] .topbar-actions, .topbar[data-find-open] .find, .topbar[data-find-open] .find-field { flex: 0 1 auto; min-width: 0; }
+  .topbar[data-find-open] .find-field .field { flex: 0 1 auto; }
 }
 @media (max-width: 480px) {
   .evaluator, .topbar-divider { display: none; }
   .topbar[data-find-open] .topbar-title { display: none; }
   .topbar[data-find-open] .topbar-actions, .topbar[data-find-open] .find, .topbar[data-find-open] .find-field { flex: 1 1 auto; }
   .topbar[data-find-open] .find-field .field { width: 100%; }
+}
+@media (max-width: 340px) {
+  /* The field gives its magnifier's place to what is typed. */
+  .find-field > svg { display: none; }
+  .find-field .field { padding-left: 8px; padding-right: 32px; }
 }
 
 /* ---- Popovers the top bar opens ------------------------------------------------ */
@@ -222,11 +230,3 @@ h1, h2, h3, p { margin: 0; font: inherit; }
 .keys .kbd + .kbd { margin-left: 2px; }
 /* Between two bindings for one action, so their keys do not read as one chord. */
 .keys-sep { margin: 0 6px; color: var(--muted-foreground); }
-
-/* ---- Switching between Light and Space ------------------------------------- */
-
-/* theme.ts reveals the new mode in a circle that grows from the button, so the
-   browser's own cross-fade of the two snapshots is turned off. */
-::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-/* The instant the mode flips (theme.ts), no control or node fades to its new colours on its own. */
-:root.switching-theme *, :root.switching-theme *::before, :root.switching-theme *::after { transition: none !important; }
