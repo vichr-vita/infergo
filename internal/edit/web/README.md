@@ -211,9 +211,10 @@ The top bar (`#topbar`) sits over a workspace that holds the canvas
   live page is never seen in a mode that was turned away from. A browser may
   send all clicks to the root element while it takes the picture, so `theme.ts` hands
   one on the switch over afterwards. The picture has a hole at
-  the switch, which draws its own light: `PageLight.lightAt` says how light the
-  page is there, picture and live page together, so take the switch's light
-  from it and never from the timeline. The shade is at `z-index` 40 and the
+  the switch, which draws its own light: `shownLight` in `theme.ts` says how
+  light the page is there, from the picture's share and the mode the live page is
+  in at that moment, so take the switch's light from it and never from the
+  timeline. The shade is at `z-index` 40 and the
   switch at 41, below everything that opens over the page. `skyHeld()` keeps the sky,
   the dust, the float, and the wave still meanwhile, and `leavingSpace()` calls
   the floating cards to their anchors; `infergo:eclipse` says that one of them

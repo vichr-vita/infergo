@@ -85,7 +85,7 @@ const lightChanging = page => expect.poll(async () => (await leftovers(page)).pi
 /** The switch as it is drawn, to tell whether two moments look the same. Its size aside, it is drawn the same for the same moment. */
 const drawing = page => toggle(page).locator('svg').evaluate(svg => svg.outerHTML);
 
-/** The mean brightness, 0 to 255, of a box of empty page around each of `points`, as painted. */
+/** The mean brightness, 0 to 255, of a box around each of `points`, as painted. The box reaches `reach` pixels from the point, 6 unless it says otherwise. */
 async function brightness(page, points) {
   const shot = (await page.screenshot()).toString('base64');
   return page.evaluate(async ([data, at]) => {
@@ -96,8 +96,8 @@ async function brightness(page, points) {
     canvas.width = image.width; canvas.height = image.height;
     const context = canvas.getContext('2d');
     context.drawImage(image, 0, 0);
-    return at.map(({ x, y }) => {
-      const { data: pixels } = context.getImageData(x - 6, y - 6, 12, 12);
+    return at.map(({ x, y, reach = 6 }) => {
+      const { data: pixels } = context.getImageData(x - reach, y - reach, 2 * reach, 2 * reach);
       return pixels.reduce((sum, value, index) => (index % 4 === 3 ? sum : sum + value), 0) / (pixels.length / 4 * 3);
     });
   }, [shot, points]);
@@ -174,12 +174,28 @@ test('darkness closes in on the switch from the far corners, and light opens out
 });
 
 /**
+ * How much the switch's track may differ from the bar beside it in the same light: by day it is #f4f3f2 on #fff, and by
+ * night #0e0d0c on #111, which the shade dims at totality. The rest is rounding.
+ */
+const ownColour = 12, rounding = 3;
+
+/** The end of the switch's track that the thumb and the outline icon leave free, and the bar right beside it. */
+const trackAndBar = page => toggle(page).evaluate(button => {
+  const track = button.getBoundingClientRect(), thumb = button.querySelector('.eclipse-shadow').getBoundingClientRect();
+  const y = Math.round(track.y + track.height / 2), free = thumb.x + thumb.width / 2 < track.x + track.width / 2 ? 'right' : 'left';
+  return free === 'right'
+    ? [{ x: Math.floor(track.right) - 5, y, reach: 2 }, { x: Math.ceil(track.right) + 1, y, reach: 1 }]
+    : [{ x: Math.ceil(track.left) + 5, y, reach: 2 }, { x: Math.floor(track.left) - 1, y, reach: 1 }];
+});
+
+/** Expects the switch to be lit as the page is, given how bright its track and the bar beside it are. */
+const expectSameLight = (when, track, bar) => expect(Math.abs(track - bar), `${when}: the switch's track is ${track.toFixed(0)}, the bar beside it ${bar.toFixed(0)}`).toBeLessThanOrEqual(ownColour + rounding);
+
+/**
  * Presses the switch on a paused clock and stops `ms` later, with both modes on the page. Returns `agree`, which
- * runs the clock on by each of `steps` and expects the switch's empty track to be as light as the page under it.
+ * runs the clock on by each of `steps` and expects the switch to be lit as the page is.
  */
 async function pausedEclipse(page, ms) {
-  const box = await toggle(page).boundingBox();
-  const spots = [{ x: Math.round(box.x + box.width - 14), y: Math.round(box.y + box.height / 2) }, { x: Math.round(box.x + box.width / 2), y: 64 }];
   const picture = async run => { await page.clock.runFor(run); await lightChanging(page); await page.waitForTimeout(150); };
   const start = await theme(page) === 'light' ? 700 : 2650;
   await toggle(page).evaluate(button => button.click());
@@ -188,8 +204,8 @@ async function pausedEclipse(page, ms) {
   const agree = async (what, ...steps) => {
     for (const step of steps) {
       await page.clock.runFor(step);
-      const [track, around] = await brightness(page, spots);
-      expect(Math.abs(track - around), `${what}, ${step} ms on: the track is ${track.toFixed(0)}, the page ${around.toFixed(0)}`).toBeLessThan(25);
+      const [track, bar] = await brightness(page, await trackAndBar(page));
+      expectSameLight(`${what}, ${step} ms on`, track, bar);
     }
   };
   return { agree, picture };
@@ -242,78 +258,117 @@ for (const [from, to, ms] of [['light', 'space', 1200], ['space', 'light', 3100]
   });
 }
 
-/** Things an author does to the page that put the picture of it out of date. */
+/** Things an author does to the page that put the picture of it out of date. The pointer is over an empty spot, `x`, `y`. */
 const act = {
   wheel: page => page.mouse.wheel(0, 20),
   key: page => page.keyboard.press('ArrowDown'),
-  click: page => page.mouse.click(700, 600),
-  drag: async page => { await page.mouse.down(); await page.mouse.move(712, 604); await page.mouse.up(); },
+  click: (page, { x, y }) => page.mouse.click(x, y),
+  drag: async (page, { x, y }) => { await page.mouse.down(); await page.mouse.move(x + 12, y + 4); await page.mouse.up(); },
   resize: async page => {
-    const height = page.viewportSize().height === 900 ? 880 : 900;
-    await page.setViewportSize({ width: 1440, height });
-    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(height);
+    const { width, height } = page.viewportSize();
+    await page.setViewportSize({ width, height: height - 20 });
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(height - 20);
   },
 };
 
-// Whatever the author does, and however often they press, the page only ever gets nearer to the mode picked last.
-for (const from of ['light', 'space']) {
-  // The light changes from 733 ms to 2 s after the press to Space mode, and from 2.6 s to 4.1 s after the one to Corpo mode.
-  const changing = from === 'light' ? 1150 : 3100, dark = from === 'light' ? 2300 : 3900;
-  for (const [what, ...steps] of [
-    ['turned round, then a scroll', [changing, 'press'], [250, 'wheel']],
-    ['turned round late, then a drag when the light is back', [dark, 'press'], [from === 'light' ? 1700 : 1500, 'drag']],
-    ['turned round, then a resize', [changing, 'press'], [250, 'resize']],
-    ['a click, then turned round while the picture fades', [changing, 'click'], [100, 'press']],
-    ['turned round three times with a scroll between, then a key', [changing, 'press'], [200, 'wheel'], [100, 'press'], [300, 'press'], [200, 'key']],
-  ]) {
-    test(`no swing to the other mode and back, from ${from}: ${what}`, async ({ page, editor }) => {
-      // Only the light matters here, and the effects of Space mode are slow to draw without a graphics card.
-      await page.addInitScript(() => localStorage.setItem('infergo.effects', JSON.stringify({ float: 'off', wave: false, twinkle: false, dust: false })));
-      const errors = await openPaused(page, editor, from === 'light' ? 'light' : 'dark');
-      const box = await toggle(page).boundingBox();
-      // Empty page near the switch and in the far corner, the first and the last to change.
-      const spots = [{ x: Math.round(box.x + box.width / 2), y: 64 }, { x: 20, y: 640 }];
-      let target = from, nearest;
-      const away = async () => (await brightness(page, spots)).map(value => (target === 'light' ? 255 - value : value));
-      const press = async () => {
-        await toggle(page).evaluate(button => button.click());
-        target = target === 'light' ? 'space' : 'light';
-        nearest = await away();
-      };
-      /** Runs the clock on by `ms`, and gives the browser the time to take a picture whenever the page asks for one. */
-      const run = async (ms, look = true) => {
-        const step = look ? 100 : 200;
-        for (let left = ms; left > 0; left -= step) {
-          await page.clock.runFor(Math.min(step, left));
-          await page.waitForFunction(() => !window.taking);
-          if (!look) continue;
-          const now = await away();
-          // It may go on a little the old way while the clock turns round. A swing is most of the 255.
-          now.forEach((value, index) => expect(value, `${index ? 'far corner' : 'near the switch'}, on the way to ${target}: ${value.toFixed(0)} from it, and was ${nearest[index].toFixed(0)}`).toBeLessThan(nearest[index] + 45));
-          nearest = nearest.map((value, index) => Math.min(value, now[index]));
-        }
-      };
-      await page.evaluate(() => {
-        const start = document.startViewTransition.bind(document);
-        document.startViewTransition = change => {
-          window.taking = true;
-          const transition = start(change), taken = () => { window.taking = false; };
-          transition.ready.then(taken, taken);
-          return transition;
-        };
-      });
-      await press();
-      await run(steps[0][0], false);
-      nearest = await away();
-      for (const [index, [ms, what]] of steps.entries()) {
-        if (index) await run(ms);
-        if (what === 'press') await press();
-        else await act[what](page);
-      }
-      await run(900);
-      await finish(page);
+/**
+ * Opens the editor in mode `from` on a paused clock and watches the light. While the clock runs and is looked at, the page
+ * may only get nearer to the mode picked last, and the switch is always lit as the page is, until the eclipse has landed.
+ */
+async function watchLight(page, editor, from) {
+  // Only the light matters here: a small window without the effects of Space mode, which are slow to draw without a graphics card.
+  await page.setViewportSize({ width: 800, height: 500 });
+  await page.addInitScript(() => localStorage.setItem('infergo.effects', JSON.stringify({ float: 'off', wave: false, twinkle: false, dust: false })));
+  const errors = await openPaused(page, editor, from === 'light' ? 'light' : 'dark');
+  await page.evaluate(() => {
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = change => {
+      window.taking = true;
+      const transition = start(change), taken = () => { window.taking = false; };
+      transition.ready.then(taken, taken);
+      return transition;
+    };
+  });
+  const box = await toggle(page).boundingBox(), empty = await emptySpot(page);
+  await page.mouse.move(empty.x, empty.y);
+  // The top bar at the switch and the page's far corner, the first and the last to change.
+  const spots = [{ x: Math.round(box.x + box.width / 2), y: 1, reach: 1 }, { x: 14, y: 390 }];
+  let target = from, nearest = [255, 255], ms = 0;
+  const look = async () => {
+    const [track, bar, ...values] = await brightness(page, [...await trackAndBar(page), ...spots]);
+    const when = `${ms} ms after the first press, on the way to ${target}`;
+    expectSameLight(when, track, bar);
+    const away = values.map(value => (target === 'light' ? 255 - value : value));
+    // It may go on a little the old way while the clock turns round. A swing is most of the 255.
+    away.forEach((value, index) => expect(value, `${when}: ${index ? 'the far corner' : 'near the switch'} is ${value.toFixed(0)} from it, and was ${nearest[index].toFixed(0)}`).toBeLessThan(nearest[index] + 45));
+    nearest = nearest.map((value, index) => Math.min(value, away[index]));
+  };
+  /** Runs the clock on by `step`, and gives the browser the time to take a picture when the page asks for one. */
+  const tick = async step => {
+    await page.clock.runFor(step);
+    ms += step;
+    await page.waitForFunction(() => !window.taking);
+  };
+  return {
+    act: what => act[what](page, empty),
+    press: async () => {
+      if (!(await leftovers(page)).shade) ms = 0;
+      await toggle(page).evaluate(button => button.click());
+      target = target === 'light' ? 'space' : 'light';
+      nearest = [255, 255];
+      await look();
+    },
+    look,
+    /** Runs the clock to `until` ms after the first press, without a look at what every eclipse shows. */
+    skip: async until => { while (ms < until) await tick(Math.min(200, until - ms)); },
+    watch: async run => { for (let left = run; left > 0; left -= 100) { await tick(Math.min(100, left)); await look(); } },
+    /** Watches until the eclipse has landed, and once more at rest. */
+    land: async () => {
+      do { await tick(100); await look(); } while ((await leftovers(page)).shade);
       expect(await theme(page)).toBe(target);
       expect(errors).toEqual([]);
+    },
+  };
+}
+
+for (const from of ['light', 'space']) {
+  // The light changes from 733 ms to 2 s after the press to Space mode, and from 2.6 s to 4.1 s after the one to Corpo mode.
+  const [early, middle, late] = from === 'light' ? [800, 1150, 2300] : [2750, 3100, 4200];
+  for (const [when, ms] of [['as the light starts to change', early], ['half-way through the light', middle], ['when the light has changed', late]]) {
+    test(`from ${from}, turned round ${when}, the page goes straight to the mode picked last and the switch with it`, async ({ page, editor }) => {
+      test.setTimeout(120_000);
+      const light = await watchLight(page, editor, from);
+      // An odd number of turns ends where it began, so the last run is the one that does not.
+      for (const turns of [1, 3, 2]) {
+        await light.press();
+        await light.skip(ms - 100);
+        await light.watch(100);
+        for (let turn = 1; turn <= turns; turn++) {
+          await light.press();
+          if (turn < turns) await light.watch(300);
+        }
+        await light.land();
+      }
+    });
+  }
+
+  for (const [what, ...steps] of [
+    ['turned round, then a scroll', [middle, 'press'], [250, 'wheel']],
+    ['turned round late, then a drag when the light is back', [late, 'press'], [from === 'light' ? 1700 : 1800, 'drag']],
+    ['turned round, then a resize', [middle, 'press'], [250, 'resize']],
+    ['a click, then turned round while the picture fades', [middle, 'click'], [100, 'press']],
+    ['turned round three times with a scroll between, then a key', [middle, 'press'], [200, 'wheel'], [100, 'press'], [300, 'press'], [200, 'key']],
+  ]) {
+    test(`from ${from}, the page goes straight to the mode picked last and the switch with it: ${what}`, async ({ page, editor }) => {
+      const light = await watchLight(page, editor, from);
+      await light.press();
+      await light.skip(steps[0][0]);
+      for (const [index, [ms, what]] of steps.entries()) {
+        if (index) await light.watch(ms);
+        if (what === 'press') await light.press();
+        else await light.act(what);
+      }
+      await light.land();
     });
   }
 }
@@ -332,8 +387,12 @@ test('a second press counts while the browser takes the picture for the first', 
   await page.waitForFunction(() => window.taking, null, { polling: 10 });
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect.poll(() => mode(page).then(({ kept }) => kept)).toBe('light');
+  // The switch has the focus, as after any click on it, so the keyboard goes on from there.
+  await expect(toggle(page)).toBeFocused();
   await landed(page);
   expect(await mode(page)).toEqual(corpo);
+  await page.keyboard.press('Enter');
+  expect(await mode(page)).toMatchObject({ pressed: 'true', kept: 'space' });
   expect(errors).toEqual([]);
 });
 

@@ -56,6 +56,14 @@ export function currentTheme(): Theme {
 /** The picture that shows the page's old mode over the new one while the light changes, if there is one now. */
 let pageLight: PageLight | undefined;
 
+/** How light the page shows itself at `distance` from the switch while its light reaches `reach` (1 Corpo mode, 0 Space mode): the picture there, and the live page through it, each in the mode it is in. */
+function shownLight(reach: number, distance: number): number {
+  const share = pageLight?.share(reach, distance) ?? 0;
+  return share * lightness(pageLight?.theme) + (1 - share) * lightness(currentTheme());
+}
+
+const lightness = (theme: Theme | undefined) => (theme === 'light' ? 1 : 0);
+
 /** What an eclipse asks of the canvas now, if anything: its sky to stand still, or its cards to go to their anchors. */
 let asks: 'stillness' | 'anchors' | undefined;
 
@@ -120,7 +128,7 @@ export function bindThemeButton(button: HTMLButtonElement) {
 
   /** Draws the switch at rest in `target`. */
   const rest = () => {
-    const lit = target === 'light' ? 1 : 0;
+    const lit = lightness(target);
     draw(eclipseAt(target, eclipseEnd[target]), { track: [lit, lit, lit], thumb: lit });
   };
 
@@ -143,18 +151,27 @@ export function bindThemeButton(button: HTMLButtonElement) {
     ask(undefined);
   };
 
+  /** The browser takes the picture away. If it was the one that showed `target`, the page has to now. The switch follows at once. */
+  const losePicture = () => {
+    if (!flight || !pageLight) return;
+    if (pageLight.theme === target && pageLight.visible) apply(target);
+    dropPicture();
+    show(flight, 0);
+  };
+
   /** Shows the moment `flight` is at, `elapsed` ms after the last one shown. */
   const show = ({ to, ms }: Flight, elapsed: number) => {
     const now = eclipseAt(to, ms);
     ask(target === 'space' ? 'stillness' : to === 'space' || ms >= cardsHome ? 'anchors' : undefined);
     // Once its light is to change, the live page switches to `target` under a picture of the mode it was in. That
     // picture serves both ways and stays until the eclipse lands, transparent or not: taking one away costs a frame
-    // or two, which nobody sees at rest. One the browser dropped makes room for another, and so does one that cannot
-    // hide the live page's next switch: it shows the mode the page is in, or is out of date and not to be seen.
+    // or two, which nobody sees at rest. One that cannot hide the live page's next switch makes room for another: it
+    // shows the mode the page is in, or is out of date and not to be seen.
     const { start, end } = lightChange[to], leaving = currentTheme() !== target;
-    if (pageLight?.gone || (leaving && pageLight?.ready && (pageLight.theme === currentTheme() || (pageLight.stale && !pageLight.visible)))) dropPicture();
+    if (leaving && pageLight?.ready && (pageLight.theme === currentTheme() || (pageLight.stale && !pageLight.visible))) dropPicture();
     if (!pageLight && leaving && (to === target ? ms >= start : ms <= end)) {
-      pageLight = new PageLight(currentTheme(), button, () => apply(target));
+      const picture = pageLight = new PageLight(currentTheme(), button, () => apply(target));
+      void picture.over.then(() => { if (pageLight === picture) losePicture(); });
     }
     if (pageLight) {
       // A picture out of date goes, and the light with it, at once to `target`. Where the picture is what shows
@@ -168,9 +185,8 @@ export function bindThemeButton(button: HTMLButtonElement) {
     }
     shade.style.opacity = currentTheme() === 'space' ? String(now.dim) : '0';
     // The switch is as light as the page shows itself around it. The thumb's glass darkens a little ahead of the track.
-    const lightAt = (reach: number, distance: number) => pageLight?.lightAt(reach, distance) ?? (currentTheme() === 'light' ? 1 : 0);
-    const side = lightAt(now.reach, halfWidth(button.getBoundingClientRect()));
-    draw(now, { track: [side, lightAt(now.reach, 0), side], thumb: lightAt(now.reach - 0.08, 0) });
+    const side = shownLight(now.reach, halfWidth(button.getBoundingClientRect()));
+    draw(now, { track: [side, shownLight(now.reach, 0), side], thumb: shownLight(now.reach - 0.08, 0) });
   };
 
   const run = (last: number) => {
@@ -201,18 +217,15 @@ export function bindThemeButton(button: HTMLButtonElement) {
   // While the browser takes the picture, a click on the switch goes to the root element. It counts once the picture is taken.
   document.addEventListener('click', event => {
     if (event.target !== document.documentElement) return;
-    void pageLight?.taken.then(() => { if (button.contains(document.elementFromPoint(event.clientX, event.clientY))) press(); });
+    void pageLight?.taken.then(() => {
+      if (!button.contains(document.elementFromPoint(event.clientX, event.clientY))) return;
+      button.focus({ preventScroll: true, focusVisible: false });
+      press();
+    });
   });
-  // The browser drops the picture of a page that changes size, after this frame is drawn. So it goes here already, and the
-  // switch is redrawn with it. If it was the picture that showed `target`, the page has to now. One not taken yet has
-  // `apply` to come, and goes with the next frame.
-  addEventListener('resize', () => {
-    if (!flight || !pageLight) return;
-    if (pageLight.theme === target && pageLight.visible) apply(target);
-    if (!pageLight.ready) return;
-    dropPicture();
-    show(flight, 0);
-  });
+  // The browser drops the picture of a page that changes size, and may do so after this frame is drawn. So it goes here
+  // already. Before the page has changed under it both show the same, and it goes when that change is made.
+  addEventListener('resize', () => { if (pageLight?.changed) losePicture(); });
   // The system changed the mode while none was picked: there is no press to play the eclipse for.
   document.addEventListener('infergo:theme', () => {
     if (flight) return;

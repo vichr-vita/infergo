@@ -60,14 +60,16 @@ export const canTakePictures = () => typeof document.startViewTransition === 'fu
 
 /** One change of the page's mode under a picture of the old one. `show` it on every frame, and `drop` it at the end. */
 export class PageLight {
-  /** The picture was dropped, by the browser too (a resized page), and the live page shows. */
-  gone = false;
   /** Whether the author did something to the page that the picture does not show. */
   stale = false;
+  /** Whether the live page has had its `change`. */
+  changed = false;
   /** The mode in the picture. */
   readonly theme: Theme;
   /** Settles once the browser has taken the picture, or would not. Until then it sends every pointer event to the root element. */
   readonly taken: Promise<void>;
+  /** Settles once the picture is gone, whoever took it away. */
+  readonly over: Promise<void>;
   readonly #control: Element;
   readonly #transition: ViewTransition;
   /** What `show` sets on the picture, once there is one. Its animation runs nothing: it is paused, and keeps the picture for as long as it is there. */
@@ -81,6 +83,7 @@ export class PageLight {
   #aim: Aim | undefined;
   #left = 0;
   #shown = '';
+  #dropped = false;
 
   /** Takes the picture of the page in `theme`, then has `change` switch the live page. */
   constructor(theme: Theme, control: Element, change: () => void) {
@@ -90,10 +93,11 @@ export class PageLight {
     root.style.setProperty('view-transition-name', pictureName);
     this.#transition = document.startViewTransition(() => {
       root.style.setProperty('view-transition-name', 'none');
+      this.changed = true;
       change();
     });
     this.taken = this.#transition.ready.then(() => {
-      if (this.gone) return;
+      if (this.#dropped) return;
       this.#look = new KeyframeEffect(root, null, { duration: 1, fill: 'both', pseudoElement: `::view-transition-old(${pictureName})` });
       this.#hold = new Animation(this.#look);
       this.#hold.pause();
@@ -103,7 +107,7 @@ export class PageLight {
     document.addEventListener('wheel', this.#outdate, { capture: true, passive: true });
     document.addEventListener('keydown', this.#outdate, true);
     // Rejects only when `change` throws, which then also reaches the page's error handler.
-    void this.#transition.finished.finally(() => this.drop());
+    this.over = this.#transition.finished.finally(() => this.drop());
   }
 
   /** The author does something to the page. What went to the root element, while the picture was taken, did nothing. */
@@ -115,20 +119,14 @@ export class PageLight {
     this.stale = true;
   };
 
-  /** How much of the picture shows at `distance` from the switch while the light reaches `reach`. */
-  #kept(reach: number, distance: number): number {
+  /** The picture's share of what shows at `distance` from the switch while the light reaches `reach`: 1 where it hides the live page, 0 where only that shows. */
+  share(reach: number, distance: number): number {
     const lit = lightAt(reach, distance);
     return this.#everywhere + this.#lit * (this.theme === 'light' ? lit : 1 - lit);
   }
 
-  /** How light the page is at `distance` from the switch, picture and live page together: `lightAt(reach, distance)`, unless the picture is still arriving, clears, or covers. */
-  lightAt(reach: number, distance: number): number {
-    const kept = this.#kept(reach, distance);
-    return this.theme === 'light' ? kept : 1 - kept;
-  }
-
-  /** How much of the picture shows at the switch and at the far corner, one of which has the most of it and the other the least. */
-  get #ends() { return [this.#kept(this.#reach, 0), this.#kept(this.#reach, cornerDistance)] as const; }
+  /** The picture's share at the switch and at the far corner. One of them is its largest on the page and the other its smallest. */
+  get #ends() { return [this.share(this.#reach, 0), this.share(this.#reach, cornerDistance)] as const; }
 
   /** Whether the browser has taken the picture, and it lies over the page. */
   get ready() { return this.#look !== undefined; }
@@ -152,7 +150,7 @@ export class PageLight {
     this.#everywhere += (everywhere - this.#everywhere) * step;
     this.#lit += (lit - this.#lit) * step;
     this.#left -= elapsed;
-    const opacities = Array.from({ length: stops + 1 }, (_, index) => this.#kept(reach, index / stops * cornerDistance));
+    const opacities = Array.from({ length: stops + 1 }, (_, index) => this.share(reach, index / stops * cornerDistance));
     const control = this.#control.getBoundingClientRect();
     const { x, y, radiusX, radiusY } = light(control);
     const gradient = `radial-gradient(ellipse ${radiusX}px ${radiusY}px at ${x}px ${y}px, ${opacities.map(opacity => `rgb(0 0 0 / ${opacity.toFixed(4)})`).join(', ')})`;
@@ -165,8 +163,8 @@ export class PageLight {
 
   /** Takes the picture away at once. */
   drop() {
-    if (this.gone) return;
-    this.gone = true;
+    if (this.#dropped) return;
+    this.#dropped = true;
     this.#transition.skipTransition();
     this.#hold?.cancel();
     document.documentElement.style.removeProperty('view-transition-name');
